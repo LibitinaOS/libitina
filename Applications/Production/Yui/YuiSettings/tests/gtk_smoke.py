@@ -128,6 +128,12 @@ def navigate(name):
 
 
 window = main.SettingsWindow(None)
+assert window.open_section('bluetooth')
+assert window._sidebar_list.get_selected_row().page_name == 'bluetooth'
+assert window._stack.get_visible_child_name() == 'bluetooth'
+assert window._content_header.get_title() == 'Bluetooth'
+assert not window.open_section('lille')
+assert window._stack.get_visible_child_name() == 'bluetooth'
 assert window._shell_mode_row.get_active_id() == 'desktop'
 window._shell_mode_row.set_selected_index(1)
 assert config['shell'] == 'mobile'
@@ -462,6 +468,10 @@ assert window._leaflet.get_folded()
 assert width <= 400, width
 settle()
 assert window._content_header.get_title() == 'Wi-Fi'
+window._back_button.clicked()
+assert window._leaflet.get_visible_child() == window._sidebar_pane
+assert window.open_section('wifi')
+assert window._leaflet.get_visible_child() == window._content_pane
 for name in ['wifi', 'network', 'audio', 'display', 'accessibility']:
     page = navigate(name)
     settle()

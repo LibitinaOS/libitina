@@ -5,6 +5,20 @@ this directory, or install with `python3 Applications/install.py --environment
 Yui` from the repository root. The installer copies all page modules and bundles
 the shared Yui settings and display backends.
 
+Pass `--section` to open a specific page. From the app directory, for example:
+
+```sh
+./launch.sh --section wifi
+./launch.sh --section bluetooth
+```
+
+For an installed copy, pass the same option to its `launch.sh`. The command
+switches to the requested page if Settings is already open. Supported section
+IDs are `wifi`, `cellular`, `network`, `bluetooth`, `audio`, `wallpaper`,
+`appearance`, `display`, `power`, `datetime`, `accessibility`, `advanced`,
+and `about`. `lille` is available when enabled in the Yui configuration.
+Unknown or unavailable IDs return an error.
+
 Display includes brightness sliders for available Linux hardware backlights.
 Choose a percentage and click **Set brightness** to apply it immediately,
 independently of the monitor layout's Apply button. Requires `brightnessctl`

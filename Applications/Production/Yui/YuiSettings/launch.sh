@@ -1,3 +1,3 @@
 #!/bin/sh
 
-exec python3 main.py "$@"
+exec python3 "$(dirname "$0")/main.py" "$@"

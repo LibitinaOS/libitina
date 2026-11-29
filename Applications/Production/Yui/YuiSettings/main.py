@@ -296,7 +296,16 @@ class SettingsWindow(Handy.ApplicationWindow):
         header_group.add_header_bar(self._content_header)
         self._header_group = header_group
         self.add(self._leaflet)
+        self._leaflet.show_all()
         self._on_sidebar_row_selected(self._sidebar_list, self._sidebar_list.get_selected_row())
+
+    def open_section(self, name: str) -> bool:
+        for row in self._sidebar_list.get_children():
+            if row.page_name == name:
+                self._sidebar_list.select_row(row)
+                self._sidebar_list.emit("row-activated", row)
+                return True
+        return False
 
     def _make_sidebar(self) -> Gtk.ListBox:
         sidebar = Gtk.ListBox()
@@ -1154,20 +1163,54 @@ class SettingsApplication(Gtk.Application):
     def __init__(self):
         super().__init__(
             application_id="org.libitina.Yui.Settings",
-            flags=Gio.ApplicationFlags.FLAGS_NONE,
+            flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
+        )
+        self.add_main_option(
+            "section", 0, GLib.OptionFlags.NONE, GLib.OptionArg.STRING,
+            "Open a settings section (for example, wifi or bluetooth)", "SECTION",
         )
 
+    def do_startup(self) -> None:
+        Gtk.Application.do_startup(self)
+        Handy.init()
+
+    def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:
+        section = command_line.get_options_dict().lookup_value("section")
+        if len(command_line.get_arguments()) > 1:
+            error = "Unexpected positional arguments. Use --section SECTION to open a page."
+        elif section is None:
+            self.activate()
+            return 0
+        elif self._show_settings(section.get_string()):
+            return 0
+        else:
+            error = f"Unknown or unavailable settings section: {section.get_string()!r}"
+
+        if hasattr(command_line, "printerr_literal"):
+            command_line.printerr_literal(error + "\n")
+        else:
+            print(error, file=sys.stderr)
+        return 2
+
     def do_activate(self) -> None:
+        self._show_settings()
+
+    def _show_settings(self, section: str | None = None) -> bool:
         window = self.get_active_window()
-        if window is None:
+        new_window = window is None
+        if new_window:
             window = SettingsWindow(self)
+        if section is not None and not window.open_section(section):
+            if new_window:
+                window.destroy()
+            return False
         window.show_all()
         window.present()
+        return True
 
 
 def main() -> int:
     GLib.set_prgname("org.libitina.Yui.Settings")
-    Handy.init()
     return SettingsApplication().run(sys.argv)
 
 
