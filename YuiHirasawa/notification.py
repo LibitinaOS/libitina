@@ -95,6 +95,7 @@ class NotificationBanner(Gtk.Window):
     ICON_SIZE = 40
     WIDTH = 380
     MIN_HEIGHT = 118
+    MAX_BODY_HEIGHT = 88
 
     _css_installed = False
 
@@ -161,8 +162,9 @@ class NotificationBanner(Gtk.Window):
         self.appid = Gtk.Label()
         self.appid.set_xalign(0.0)
         self.appid.set_yalign(0.5)
-        self.appid.set_line_wrap(True)
-        self.appid.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self.appid.set_single_line_mode(True)
+        self.appid.set_ellipsize(Pango.EllipsizeMode.END)
+        self.appid.set_max_width_chars(24)
         self.appid.get_style_context().add_class("notification-appid")
         header.pack_start(self.appid, True, True, 0)
 
@@ -179,6 +181,9 @@ class NotificationBanner(Gtk.Window):
         self.title.set_yalign(0.5)
         self.title.set_line_wrap(True)
         self.title.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self.title.set_ellipsize(Pango.EllipsizeMode.END)
+        self.title.set_lines(2)
+        self.title.set_max_width_chars(24)
         self.title.set_selectable(False)
         self.title.get_style_context().add_class("notification-title")
         content.pack_start(self.title, False, False, 0)
@@ -191,11 +196,21 @@ class NotificationBanner(Gtk.Window):
         self.message.set_selectable(True)
         self.message.set_track_visited_links(True)
         self.message.get_style_context().add_class("notification-message")
-        content.pack_start(self.message, False, False, 0)
+        self.message_scroll = Gtk.ScrolledWindow()
+        self.message_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        self.message_scroll.set_max_content_height(self.MAX_BODY_HEIGHT)
+        self.message_scroll.set_propagate_natural_height(True)
+        self.message_scroll.get_style_context().add_class("notification-message-scroll")
+        self.message_scroll.add(self.message)
+        content.pack_start(self.message_scroll, False, False, 0)
 
         self.actions_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.actions_box.set_margin_top(2)
-        content.pack_start(self.actions_box, False, False, 0)
+        self.actions_scroll = Gtk.ScrolledWindow()
+        self.actions_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+        self.actions_scroll.add(self.actions_box)
+        self.actions_scroll.get_child().set_hscroll_policy(Gtk.ScrollablePolicy.NATURAL)
+        content.pack_start(self.actions_scroll, False, False, 0)
 
         self._on_invoke = None
         self._on_action = None
@@ -282,6 +297,10 @@ class NotificationBanner(Gtk.Window):
         .notification-title {
             font-size: 16px;
             font-weight: 600;
+        }
+
+        .notification-message-scroll scrollbar.vertical slider {
+            min-height: 12px;
         }
 
         .notification-root button {
@@ -450,8 +469,10 @@ class NotificationBanner(Gtk.Window):
 
     def set_notification(self, n: Notification):
         self.appid.set_text(n.app_name or "Unknown App")
-        self.title.set_text(n.summary or "")
+        # GTK applies its line limit per paragraph.
+        self.title.set_text(" ".join((n.summary or "").splitlines()))
         self._set_body_markup(n.body)
+        self.message_scroll.get_vadjustment().set_value(0)
 
         pixbuf = self._load_pixbuf(n.image_path) if n.image_path else None
         if pixbuf is None and n.image_data is not None:
@@ -491,7 +512,13 @@ class NotificationBanner(Gtk.Window):
                         break
 
             if not used_icon:
-                button.set_label(action_label or action_key)
+                label_text = action_label or action_key
+                button.set_label(label_text)
+                label = button.get_child()
+                label.set_single_line_mode(True)
+                label.set_ellipsize(Pango.EllipsizeMode.END)
+                label.set_max_width_chars(20)
+                button.set_tooltip_text(label_text)
 
             button.connect(
                 "clicked",
@@ -501,6 +528,8 @@ class NotificationBanner(Gtk.Window):
             self.actions_box.pack_start(button, False, False, 0)
             button.show_all()
 
+        self.actions_scroll.set_visible(bool(n.actions))
+        self.actions_scroll.get_hadjustment().set_value(0)
         self._update_size_for_content()
 
     def _update_size_for_content(self):
@@ -508,12 +537,8 @@ class NotificationBanner(Gtk.Window):
         self.set_size_request(self.WIDTH, self.MIN_HEIGHT)
         self.queue_resize()
 
-        try:
-            minimum, natural = self._slide.get_preferred_height_for_width(self.WIDTH)
-            target_height = max(self.MIN_HEIGHT, natural, minimum)
-        except Exception:
-            minimum, natural = self._slide.get_preferred_height()
-            target_height = max(self.MIN_HEIGHT, natural, minimum)
+        minimum, natural = self._slide.get_preferred_height_for_width(self.WIDTH)
+        target_height = max(self.MIN_HEIGHT, natural, minimum)
 
         self._layout_size = (self.WIDTH, target_height)
         self.resize(self.WIDTH, target_height)

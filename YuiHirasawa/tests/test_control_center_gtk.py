@@ -349,6 +349,35 @@ class ControlCenterGtkTests(unittest.TestCase):
         self.assertTrue(center.hide_notification(1))
         self.assertTrue(center.hide_notification(2))
 
+    def test_notification_size_stays_bounded_for_long_content(self):
+        center = self.Center()
+        self.addCleanup(center.hide_notification, 1)
+        notice = self.Notification('App ' * 200, '', '', '', 0,
+                                   [('open', 'Open'), ('long', 'Action ' * 200)] * 8, {})
+        for summary in ('a' * 2000, 'Long title ' * 200, 'Long title\n' * 200):
+            with self.subTest(summary=summary[:20]):
+                notice.summary = summary
+                notice.body = '<b>First line</b>\n' + 'Message details\n' * 200
+                center.show_notification(1, notice)
+                banner = center.notifications_by_id[1]['banner']
+                self.settle(lambda: banner.message.get_mapped()
+                            and banner.get_size() == banner.get_layout_size())
+                self.assertEqual(banner.get_allocated_width(), self.Banner.WIDTH)
+                self.assertLessEqual(banner.title.get_layout().get_line_count(), 2)
+                self.assertTrue(banner.title.get_layout().is_ellipsized())
+                self.assertLessEqual(banner.message_scroll.get_allocated_height(),
+                                     self.Banner.MAX_BODY_HEIGHT)
+                body_scroll = banner.message_scroll.get_vadjustment()
+                self.assertGreater(body_scroll.get_upper(), body_scroll.get_page_size())
+                action_scroll = banner.actions_scroll.get_hadjustment()
+                self.assertGreater(action_scroll.get_upper(), action_scroll.get_page_size())
+
+        tall_height = banner.get_allocated_height()
+        center.show_notification(1, self.Notification('Test app', '', 'Short title',
+                                                       'Short body', 0, [], {}))
+        self.settle(lambda: banner.get_size() == banner.get_layout_size())
+        self.assertLess(banner.get_allocated_height(), tall_height)
+
 
 if __name__ == '__main__':
     unittest.main()
