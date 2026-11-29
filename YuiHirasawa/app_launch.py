@@ -130,6 +130,41 @@ def launch_application(app, on_error, context=None) -> bool:
     return bool(success) and not reported
 
 
+def launch_settings(section, on_error) -> bool:
+    """Open a section in the user install, falling back to a system install."""
+    data_dirs = dict.fromkeys((GLib.get_user_data_dir(), *GLib.get_system_data_dirs(), '/usr/share'))
+    paths = iter(Path(data_dir) / 'libitina/applications/YuiSettings/launch.sh' for data_dir in data_dirs)
+    last_error = 'Yui Settings is not installed.'
+
+    def start():
+        nonlocal last_error
+        for path in paths:
+            if not path.is_file():
+                continue
+            launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.NONE)
+            launcher.set_cwd(str(path.parent))
+            try:
+                process = launcher.spawnv([str(path), '--section', section])
+            except GLib.Error as exc:
+                last_error = exc.message
+                continue
+            process.wait_check_async(None, finished, time.monotonic())
+            return True
+        on_error(last_error)
+        return False
+
+    def finished(process, result, started):
+        nonlocal last_error
+        try:
+            process.wait_check_finish(result)
+        except GLib.Error as exc:
+            if time.monotonic() - started <= STARTUP_SECONDS:
+                last_error = exc.message
+                start()
+
+    return start()
+
+
 def application_details(app) -> str:
     """Return copyable launch metadata and the original desktop file."""
     icon = app.get_icon()

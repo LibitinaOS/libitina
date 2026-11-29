@@ -2,9 +2,10 @@
 
 import threading
 
-from gi.repository import Gdk, GLib, Gtk, GtkLayerShell
+from gi.repository import Gdk, GLib, Gtk, GtkLayerShell, Pango
 
 import status_backend as backend
+from app_launch import launch_settings
 from power_menu import create_power_menu
 from lock_state import LockStateMonitor
 from shell_widgets import _prepare_launcher_dialog, round_window_corners, slide_panel_from_right, close_animated_panel, open_animated_panel
@@ -147,19 +148,21 @@ class StatusControls:
             # The taskbar's exclusive zone already reserves the space below us.
             GtkLayerShell.set_margin(self.dialog, GtkLayerShell.Edge.RIGHT, 8)
             GtkLayerShell.set_margin(self.dialog, GtkLayerShell.Edge.BOTTOM, 8)
-        width, height = 380, 540
+        width, height = 400, 480
         if self.parent.get_window():
             geometry = self.parent.get_display().get_monitor_at_window(self.parent.get_window()).get_geometry()
             width, height = min(width, geometry.width), min(height, geometry.height)
         self.dialog.set_default_size(width, height)
-        self.dialog.set_size_request(min(width, 380), min(height, 540))
-        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=12)
+        self.dialog.set_size_request(width, height)
+        self._style_panel()
+        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=10)
         scroller = Gtk.ScrolledWindow()
         scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroller.add(self.body)
         contents = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         contents.pack_start(scroller, True, True, 0)
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        footer.set_border_width(10)
         power = Gtk.MenuButton(label='Power')
         power.set_tooltip_text('Power options')
         power.set_popup(create_power_menu(self.dialog, self._dismiss_dialog))
@@ -194,86 +197,286 @@ class StatusControls:
         self.dialog = None
         # Keep already requested adjustments, even if the window is closed.
 
-    def _label(self, text):
+    def _style_panel(self):
+        self.dialog.get_style_context().add_class('yui-quick-settings')
+        provider = Gtk.CssProvider()
+        provider.load_from_data(b"""
+            .yui-quick-settings .yui-quick-title {
+                font-size: 1.35em;
+            }
+            .yui-quick-settings .yui-quick-tile,
+            .yui-quick-settings .yui-quick-levels {
+                background-image: none;
+                background-color: mix(@theme_bg_color, @theme_fg_color, 0.05);
+                border: 1px solid @borders;
+                border-radius: 8px;
+                padding: 8px 10px;
+            }
+            .yui-quick-settings .yui-quick-tile:hover {
+                border-color: @theme_fg_color;
+            }
+            .yui-quick-settings .yui-quick-tile:checked {
+                background-color: mix(@theme_bg_color, @theme_selected_bg_color, 0.20);
+                border-color: @theme_selected_bg_color;
+            }
+            .yui-quick-settings .yui-quick-tile:checked image {
+                color: mix(@theme_selected_bg_color, @theme_fg_color, 0.48);
+            }
+            .yui-quick-settings .yui-quick-tile:focus {
+                outline: 1px solid @theme_fg_color;
+                outline-offset: -4px;
+            }
+            .yui-quick-settings .yui-quick-tile:disabled {
+                opacity: 0.70;
+                border-color: @borders;
+            }
+            .yui-quick-settings .yui-quick-levels scale trough,
+            .yui-quick-settings .yui-quick-levels scale highlight {
+                min-height: 8px;
+                border-radius: 4px;
+            }
+            .yui-quick-settings .yui-quick-levels scale slider {
+                margin: -4px;
+            }
+        """)
+        screen = self.dialog.get_screen()
+        Gtk.StyleContext.add_provider_for_screen(screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.dialog.connect('destroy', lambda *_: Gtk.StyleContext.remove_provider_for_screen(screen, provider))
+
+    def _label(self, text, *classes):
         widget = Gtk.Label(label=text, xalign=0, wrap=True)
         widget.set_max_width_chars(36)
+        for style in classes:
+            widget.get_style_context().add_class(style)
         self.body.pack_start(widget, False, False, 0)
         return widget
 
-    def _switch(self, text, callback):
-        row = Gtk.Box(spacing=12)
-        row.pack_start(Gtk.Label(label=text, xalign=0), True, True, 0)
-        switch = Gtk.Switch(valign=Gtk.Align.CENTER)
-        row.pack_end(switch, False, False, 0)
-        switch.connect('notify::active', lambda widget, *_: callback(widget.get_active()))
-        self.body.pack_start(row, False, False, 0)
-        return switch
+    def _tile(self, key, title, icon, column, row, section, operation=None):
+        content = Gtk.Box(spacing=8)
+        image = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
+        image.set_pixel_size(20)
+        content.pack_start(image, False, False, 0)
+        labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.CENTER)
+        heading = Gtk.Label(label=title, xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        heading.get_style_context().add_class('heading')
+        labels.pack_start(heading, False, False, 0)
+        detail = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        detail.get_style_context().add_class('dim-label')
+        labels.pack_start(detail, False, False, 0)
+        content.pack_start(labels, True, True, 0)
 
-    def _scale(self, text, minimum, callback):
-        self._label(text)
+        if operation:
+            tile = Gtk.ToggleButton()
+            tile.add(content)
+            tile.get_accessible().set_name(title)
+
+            def toggled(button):
+                if not self._syncing:
+                    active = button.get_active()
+                    self._set_tile_detail(key, 'On' if active else 'Off', icon)
+                    self.change(key, lambda: operation(active))
+
+            tile.connect('toggled', toggled)
+        else:
+            tile = Gtk.Frame()
+            tile.set_shadow_type(Gtk.ShadowType.NONE)
+            tile.set_can_focus(True)
+            tile.add(content)
+        tile.set_size_request(-1, 62)
+        tile.get_style_context().add_class('yui-quick-tile')
+        target = Gtk.EventBox(visible_window=False)
+        target.add(tile)
+        self.tiles.attach(target, column, row, 1, 1)
+        self._add_tile_shortcuts(target, tile, section)
+        self.tile_details[key] = (tile, image, detail)
+        return tile
+
+    def _add_tile_shortcuts(self, target, tile, section):
+        def pressed(gesture, *_):
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            GLib.idle_add(self._open_settings, section)
+
+        long_press = Gtk.GestureLongPress.new(target)
+        long_press.set_button(Gdk.BUTTON_PRIMARY)
+        long_press.set_touch_only(False)
+        long_press.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        long_press.connect('pressed', pressed)
+        right_click = Gtk.GestureMultiPress.new(target)
+        right_click.set_button(Gdk.BUTTON_SECONDARY)
+        right_click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        right_click.connect('pressed', pressed)
+        self.tile_gestures.extend((long_press, right_click))
+
+        def open_from_keyboard(_tile):
+            self._open_settings(section)
+            return True
+
+        tile.connect('popup-menu', open_from_keyboard)
+
+    def _open_settings(self, section):
+        if self.locked or not self.dialog:
+            return GLib.SOURCE_REMOVE
+
+        def failed(detail):
+            if self.alive and not self.locked:
+                self.error = f'Could not open Yui Settings. {detail}'
+                if not self.dialog:
+                    self.show()
+                if self.dialog and self._built:
+                    self._sync()
+
+        if launch_settings(section, failed):
+            self._dismiss_dialog()
+        return GLib.SOURCE_REMOVE
+
+    def _set_tile_detail(self, key, text, icon):
+        tile, image, detail = self.tile_details[key]
+        image.set_from_icon_name(icon, Gtk.IconSize.BUTTON)
+        detail.set_text(text)
+        tile.get_parent().set_tooltip_text(f'{text}\nHold or right-click to open Settings')
+        if isinstance(tile, Gtk.ToggleButton):
+            tile.get_accessible().set_description(text)
+
+    def _level_label(self, text):
+        label = Gtk.Label(label=text, xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        label.get_style_context().add_class('heading')
+        return label
+
+    def _scale(self, text, icon, minimum, callback):
+        row = Gtk.Box(spacing=6)
+        image = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
+        row.pack_start(image, False, False, 0)
         scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, minimum, 100, 1)
         scale.set_digits(0)
-        scale.set_hexpand(True)
-        scale.set_size_request(-1, 36)
+        scale.set_value_pos(Gtk.PositionType.RIGHT)
+        scale.get_accessible().set_name(text)
+        scale.connect('format-value', lambda _widget, value: f'{value:.0f}%')
         scale.connect('value-changed', lambda widget: callback(round(widget.get_value())))
-        self.body.pack_start(scale, False, False, 0)
-        return scale
+        row.pack_start(scale, True, True, 0)
+        return row, scale
+
+    def _build_brightness(self):
+        title = self._level_label('Brightness')
+        self.brightness_picker = Gtk.ComboBoxText()
+        self.brightness_picker.get_accessible().set_name('Backlight device')
+        self.brightness_picker.get_cells()[0].set_property('ellipsize', Pango.EllipsizeMode.END)
+        self.brightness_picker.set_no_show_all(True)
+        self.brightness_picker.connect('changed', self._select_backlight)
+        header = Gtk.Box(spacing=8)
+        header.pack_start(title, False, False, 0)
+        header.pack_end(self.brightness_picker, True, True, 0)
+        self.levels.pack_start(header, False, False, 0)
+        self.brightness_stack = Gtk.Stack()
+        unavailable = Gtk.Label(label='Brightness control unavailable', xalign=0, wrap=True)
+        unavailable.get_style_context().add_class('dim-label')
+        self.brightness_stack.add_named(unavailable, 'unavailable')
+        self.levels.pack_start(self.brightness_stack, False, False, 0)
+        self.brightness = {}
+
+    def _select_backlight(self, picker):
+        name = picker.get_active_id()
+        self.brightness_stack.set_visible_child_name(f'device:{name}' if name else 'unavailable')
+
+    def _sync_brightness(self):
+        devices = {device['name']: device['percent']
+                   for device in self.data.get('brightness', {}).get('devices', [])}
+        if list(devices) != list(self.brightness):
+            selected = self.brightness_picker.get_active_id()
+            for name in self.brightness.keys() - devices.keys():
+                self.brightness.pop(name).get_parent().destroy()
+            for name in devices.keys() - self.brightness.keys():
+                row, self.brightness[name] = self._scale(
+                    f'Brightness · {name}', 'display-brightness-symbolic', 1,
+                    lambda value, name=name: self.change(
+                        'brightness:' + name, lambda: backend.services.set_brightness(name, value), True))
+                self.brightness_stack.add_named(row, f'device:{name}')
+                row.show_all()
+            self.brightness = {name: self.brightness[name] for name in devices}
+            self.brightness_picker.remove_all()
+            for name in devices:
+                self.brightness_picker.append(name, name)
+            if selected in devices:
+                self.brightness_picker.set_active_id(selected)
+            else:
+                self.brightness_picker.set_active(0 if devices else -1)
+            self._select_backlight(self.brightness_picker)
+            self.brightness_picker.set_visible(len(devices) > 1)
+        for name, percent in devices.items():
+            widget = self.brightness[name]
+            key = 'brightness:' + name
+            if key not in self.pending and key not in self.delays and not widget.has_focus():
+                widget.set_value(percent)
 
     def _build(self):
-        self.volume = self._scale('Volume (%)', 0, lambda value:
-                                  self.change('volume', lambda: backend.set_volume(value), True))
-        self.mute = self._switch('Mute', lambda active:
-                                 self.change('mute', lambda: backend.set_muted(active)))
-        self.wifi = self._switch('Wi-Fi', lambda active:
-                                 self.change('wifi', lambda: backend.set_wifi(active)))
-        self.bluetooth = self._switch('Bluetooth', lambda active:
-                                      self.change('bluetooth', lambda: backend.set_bluetooth(
-                                          self.data.get('bt', {}).get('adapters', []), active)))
-        self.brightness = {}
-        for device in self.data.get('brightness', {}).get('devices', []):
-            name = device['name']
-            self.brightness[name] = self._scale(f'Brightness · {name} (%)', 1,
-                lambda value, name=name: self.change('brightness:' + name,
-                    lambda: backend.services.set_brightness(name, value), True))
-        if not self.brightness:
-            self._label('Brightness control unavailable')
-        self.network_label = self._label('')
-        self.battery_label = self._label('')
-        self.status = self._label('')
+        self.levels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.levels.get_style_context().add_class('yui-quick-levels')
+        self.body.pack_start(self.levels, False, False, 0)
+        self._build_brightness()
+        self.levels.pack_start(self._level_label('Volume'), False, False, 0)
+        row, self.volume = self._scale('Volume', 'audio-volume-medium-symbolic', 0, lambda value:
+                                      self.change('volume', lambda: backend.set_volume(value), True))
+        self.levels.pack_start(row, False, False, 0)
+
+        self.tiles = Gtk.Grid(column_homogeneous=True, column_spacing=8, row_spacing=8)
+        self.body.pack_start(self.tiles, False, False, 0)
+        self.tile_details = {}
+        self.tile_gestures = []
+        self.wifi = self._tile('wifi', 'Wi-Fi', 'network-wireless-symbolic', 0, 0, 'wifi', backend.set_wifi)
+        self.bluetooth = self._tile('bluetooth', 'Bluetooth', 'bluetooth-active-symbolic', 1, 0, 'bluetooth',
+                                   lambda active: backend.set_bluetooth(
+                                       self.data.get('bt', {}).get('adapters', []), active))
+        self.mute = self._tile('mute', 'Sound', 'audio-volume-muted-symbolic', 0, 1, 'audio', backend.set_muted)
+        self._tile('battery', 'Battery', 'battery-missing-symbolic', 1, 1, 'power')
+        self.network_label = self._label('', 'dim-label')
+        self.status = self._label('', 'dim-label')
+        self.network_label.set_no_show_all(True)
+        self.status.set_no_show_all(True)
         self._built = True
         self.body.show_all()
+
+    def _sync_toggle(self, key, widget, active, supported, detail, icon):
+        widget.set_sensitive(supported)
+        if key in self.pending or key in self.delays:
+            return
+        widget.set_active(supported and active)
+        self._set_tile_detail(key, detail if supported else 'Unavailable', icon)
 
     def _sync(self):
         self._syncing = True
         try:
-            for key, widget, value_key in [('volume', self.volume, 'volume'), ('mute', self.mute, 'muted'),
-                                          ('wifi', self.wifi, 'wifi'), ('bluetooth', self.bluetooth, 'powered')]:
-                category = {'volume': 'audio', 'mute': 'audio', 'wifi': 'network', 'bluetooth': 'bt'}[key]
-                state = self.data.get(category, {})
-                supported = value_key in state
-                if key == 'wifi':
-                    supported = supported and state.get('wireless', False)
-                if key == 'bluetooth':
-                    supported = supported and bool(state.get('adapters'))
-                widget.set_sensitive(supported)
-                if supported and key not in self.pending and key not in self.delays:
-                    if isinstance(widget, Gtk.Scale):
-                        if not widget.has_focus():
-                            widget.set_value(state[value_key])
-                    else:
-                        widget.set_active(state[value_key])
-            for device in self.data.get('brightness', {}).get('devices', []):
-                widget = self.brightness.get(device['name'])
-                key = 'brightness:' + device['name']
-                if widget and key not in self.pending and key not in self.delays and not widget.has_focus():
-                    widget.set_value(device['percent'])
-            names = {device['name'] for device in self.data.get('brightness', {}).get('devices', [])}
-            for name, widget in self.brightness.items():
-                widget.set_sensitive(name in names)
-            self.network_label.set_text(self.data.get('network', {}).get('text', ''))
-            self.battery_label.set_text(self.data.get('pwr', {}).get('text', ''))
+            audio = self.data.get('audio', {})
+            network = self.data.get('network', {})
+            bluetooth = self.data.get('bt', {})
+            battery = self.data.get('pwr', {})
+            self.volume.set_sensitive('volume' in audio)
+            if ('volume' in audio and 'volume' not in self.pending and 'volume' not in self.delays
+                    and not self.volume.has_focus()):
+                self.volume.set_value(audio['volume'])
+            muted = audio.get('muted', False)
+            self._sync_toggle('mute', self.mute, muted, 'muted' in audio,
+                              'Muted' if muted else 'Sound on',
+                              'audio-volume-muted-symbolic' if muted else 'audio-volume-high-symbolic')
+            wifi_on = network.get('wifi', False)
+            network_icon = network.get('icon', 'network-wireless-symbolic')
+            other_connection = network_icon in ('network-wired-symbolic', 'network-transmit-receive-symbolic')
+            wifi_detail = network.get('text', 'On') if not other_connection else 'On'
+            self._sync_toggle('wifi', self.wifi, wifi_on, 'wifi' in network and network.get('wireless', False),
+                              wifi_detail if wifi_on else 'Off',
+                              network_icon if network_icon.startswith('network-wireless') else 'network-wireless-symbolic')
+            bt_on = bluetooth.get('powered', False)
+            bt_detail = bluetooth.get('text', 'On').removeprefix('Bluetooth · ')
+            self._sync_toggle('bluetooth', self.bluetooth, bt_on,
+                              'powered' in bluetooth and bool(bluetooth.get('adapters')),
+                              bt_detail if bt_on else 'Off',
+                              bluetooth.get('icon', 'bluetooth-active-symbolic'))
+            self._set_tile_detail('battery', 'Unavailable' if battery.get('error') else battery.get('text', 'Unavailable'),
+                                  battery.get('icon', 'battery-missing-symbolic'))
+            self._sync_brightness()
+            self.network_label.set_text(network.get('text', '') if other_connection else '')
+            self.network_label.set_visible(bool(self.network_label.get_text()))
             errors = [state['text'] for state in self.data.values() if state.get('error')]
             self.status.set_text(self.error or '\n'.join(errors))
+            self.status.set_visible(bool(self.status.get_text()))
         finally:
             self._syncing = False
 
