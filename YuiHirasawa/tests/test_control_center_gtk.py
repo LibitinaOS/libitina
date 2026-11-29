@@ -44,6 +44,16 @@ class ControlCenterGtkTests(unittest.TestCase):
         exec(compile(ast.Module(body=[control], type_ignores=[]), 'control_center.py', 'exec'), namespace)
         cls.Controls = namespace['StatusControls']
         cls.launch_settings = namespace['launch_settings']
+        layout = ast.parse((root / 'mobile_layout.py').read_text())
+        inset = next(node for node in layout.body if isinstance(node, ast.FunctionDef)
+                     and node.name == 'inset_content')
+        shade = ast.parse((root / 'mobile_control_center.py').read_text())
+        mobile_controls = next(node for node in shade.body if isinstance(node, ast.ClassDef))
+        namespace['load_layout'] = lambda: dict.fromkeys(
+            ('safe_inset_top', 'safe_inset_bottom', 'safe_inset_left', 'safe_inset_right'), 0)
+        exec(compile(ast.Module(body=[inset, mobile_controls], type_ignores=[]),
+                     'mobile_control_center.py', 'exec'), namespace)
+        cls.MobileControls = namespace['MobileStatusControls']
         tree = ast.parse((root / 'desktop.py').read_text())
         launcher = next(node for node in tree.body if isinstance(node, ast.ClassDef)
                         and node.name == 'ApplicationLauncher')
@@ -136,9 +146,10 @@ class ControlCenterGtkTests(unittest.TestCase):
         self.controls.volume.set_value(55)
         self.assertEqual(self.controls.volume.get_value(), 55)
         panel = self.stack.get_child_by_name('open')
-        close = panel.get_children()[-1]
+        footer = panel.get_children()[-1]
+        close = next(button for button in footer.get_children() if button.get_label() == 'Close')
         # The close button must occupy the bottom of the panel, not be clipped.
-        self.assertGreater(close.get_allocation().y, panel.get_allocated_height() / 2)
+        self.assertGreater(footer.get_allocation().y, panel.get_allocated_height() / 2)
         self.assertGreater(close.get_allocated_height(), 1)
         output = os.environ.get('YUI_GTK_QA_DIR')
         if output:
@@ -195,6 +206,21 @@ class ControlCenterGtkTests(unittest.TestCase):
         from gi.repository import Gdk
         self.assertTrue(self.controls._key(None, SimpleNamespace(keyval=Gdk.KEY_Escape)))
         self.settle(lambda: self.controls.dialog is None)
+
+    def test_mobile_shade_builds_with_and_without_backlights(self):
+        shade = self.MobileControls(self.parent, 20)
+        for devices in ([], [{'name': 'panel', 'percent': 30}, {'name': 'keyboard', 'percent': 60}]):
+            with self.subTest(devices=devices):
+                shade.data = {'brightness': {'devices': devices}}
+                shade.show()
+                self.settle(lambda: shade._animation is None)
+                self.assertTrue(shade.volume.get_mapped())
+                self.assertEqual(shade.brightness_picker.get_mapped(), bool(devices))
+                if devices:
+                    self.assertEqual(shade.brightness_picker.get_active_id(), 'panel')
+                else:
+                    self.assertEqual(shade.brightness_stack.get_visible_child_name(), 'unavailable')
+                shade.dialog.destroy()
 
     def test_tile_shortcuts_open_sections_without_toggling_and_click_still_toggles(self):
         self.open_panel()

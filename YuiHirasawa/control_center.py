@@ -359,7 +359,8 @@ class StatusControls:
         title = self._level_label('Brightness')
         self.brightness_picker = Gtk.ComboBoxText()
         self.brightness_picker.get_accessible().set_name('Backlight device')
-        self.brightness_picker.get_cells()[0].set_property('ellipsize', Pango.EllipsizeMode.END)
+        for renderer in self.brightness_picker.get_cells():
+            renderer.set_property('ellipsize', Pango.EllipsizeMode.END)
         self.brightness_picker.set_no_show_all(True)
         self.brightness_picker.connect('changed', self._select_backlight)
         header = Gtk.Box(spacing=8)
