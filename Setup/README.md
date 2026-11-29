@@ -34,7 +34,7 @@ session and sudo rule, marks setup complete, and reboots. Normal boots show the
 GTK greeter. Provisioning writes a durable `/var/lib/libitina-setup-in-progress`
 marker before changing the system and removes it on success. If provisioning fails
 or is interrupted, the next OOBE session shows a warning recommending reinstallation
-before opening the wizard. “Shut Down” powers off; “Continue” opens setup again.
+before openine3g the wizard. “Shut Down” powers off; “Continue” opens setup again.
 The warning remains on subsequent attempts until provisioning succeeds. Each OOBE
 session discards the previous password export so closing the wizard cannot silently
 retry old settings. A failed service restarts LightDM; inspect

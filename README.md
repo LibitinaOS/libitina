@@ -1,29 +1,29 @@
 # Project Libitina
-Project Libitina is a project to make Linux on mobile phones appeal to regular users while also having options that are performant on low power devices / devices without graphics acceleration.
+LibitinaOS is a project to share a common Linux operating system and shell among many class of devices, such as phones, laptops, desktops, handhelds, and other devices.
 
 > [!WARNING]
-> You really ahouldn't be using this on your main device right now, as it is very early in development.
+> You really ahouldn't be using this on your main device right now, as it is very early in development and is missing many features most people would need from a system.
 
 # Bases
-There are 2 base operating system options available, Nura and Debian.
+There are 4 base operating system options that we currently test with, Debian, Nura, Arch Linux ARM, and Alpine, although the components can run on many Linux distros.
+
+## Debian
+Debian GNU/Linux is the main Linux distro used by LibitinaOS, and is the distro that official LibitinaOS images built with BuildTool use. 
 
 ## Nura
 Nura, formerly postmarketOS, is a Linux distro that is made for mobile devices.
-
-## Debian
-Debian is a Linux distro.
  
+## Arch Linux ARM
+Arch Linux ARM is a version of the popular Arch Linux distro for ARM based system. Currently, this is supported due to it being one of the only distro options supported by Aurora Linux.
+
+## Alpine
+Alpine is the base of Nura, and is itself a very minimal Linux distro. Currently only supported for the 2nd generation Amazon Echo Dot (biscut).
+
 # Tested devices
-Currently, this project has only been tested on the LG Google Nexus 5 (hammerhead) running Nura edge and the Phosh shell.
+* LG Google Nexus 5 (hammerhead)
+    * Tested with Nura
+* Apple MacBook Neo
+    * Tested with Arch Linux
 
-# The 2 interfaces
-This project aims to support 2 interface options, Yui and Phosh
-
-## Phosh
-From the [Phosh about page](https://phosh.mobi/about/):
-> The Phosh project aims to provide a daily-usable, robust and easy to use graphical user environment for mobile devices running mainline Linux. The name is a portmanteau of phone and shell as phosh was one of the first components developed by the project. It hence coined the whole project’s name and is still one of its core components.
-
-Phosh is mostly based on GNOME/GTK (although it is only loosely related to GNOME as a DE) and was created by Purism for the Librem 5. We provide it as a user interface option for Libitina as it's an intuitive mobile shell with active community work and features most people would expect from a mobile device.
-
-## Yui
-Yui is a custom mobile shell specifically designed for the extreme low end of devices (e.g devices without DRM support). It is written in python and uses GTK 3 and Layer Shell, and runs on top of the labwc compositor. For most other usecases, use Phosh instead.
+# YuiHirasawa, the shell
+YuiHirasawa is the main shell of the system, responsible for the desktop wallpaper, application launcher, control center, etc.
