@@ -53,9 +53,12 @@ update automatically. The preference is stored as `"clock_format": "12h"` or
 `"clock_format": "24h"` in `~/.config/yui/config.json`.
 
 Click or tap any of these four buttons to open **Control Center**. It provides
-volume and hardware brightness sliders, mute, Wi-Fi, and Bluetooth switches,
-plus connection and battery status. Slider changes apply immediately after a
-short pause. Close the window with **Close** or Escape. Unavailable controls are
+volume and brightness sliders and quick settings tiles for Wi-Fi, Bluetooth,
+Sound, and Battery. Choose a backlight next to **Brightness** when more than
+one is available. Tap the Sound tile to toggle mute. Hold or right-click a
+tile to open its page in Yui Settings. Control Center tries the user install
+before the system install. Slider changes apply after a short pause.
+Close the window with **Close** or Escape. Unavailable controls are
 disabled or marked unavailable, and failed changes display their error.
 Brightness requires a supported Linux backlight and `brightnessctl`; external
 monitor DDC/CI is not supported. Wi-Fi uses NetworkManager, audio uses

@@ -38,10 +38,12 @@ class ControlCenterGtkTests(unittest.TestCase):
                        and node.name == 'StatusControls')
         namespace.update(Gdk=Gdk, GtkLayerShell=Mock(), backend=Mock(),
                          LockStateMonitor=lambda changed: (changed(False), Mock())[1],
+                         launch_settings=Mock(return_value=False),
                          create_power_menu=Mock(side_effect=lambda *args: Gtk.Menu()),
                          _prepare_launcher_dialog=lambda *args: None)
         exec(compile(ast.Module(body=[control], type_ignores=[]), 'control_center.py', 'exec'), namespace)
         cls.Controls = namespace['StatusControls']
+        cls.launch_settings = namespace['launch_settings']
         tree = ast.parse((root / 'desktop.py').read_text())
         launcher = next(node for node in tree.body if isinstance(node, ast.ClassDef)
                         and node.name == 'ApplicationLauncher')
@@ -163,23 +165,54 @@ class ControlCenterGtkTests(unittest.TestCase):
         self.settle(lambda: not self.stack.get_transition_running())
         self.assertEqual(self.stack.get_visible_child_name(), 'open')
 
-    def test_long_content_scrolls_and_switch_signals_still_work(self):
+    def test_brightness_picker_keeps_one_slider_visible_and_follows_available_devices(self):
         self.controls.data['brightness']['devices'] = [
-            {'name': f'display {i}', 'percent': 60} for i in range(12)]
+            {'name': 'internal', 'percent': 30}, {'name': 'external', 'percent': 60}]
         self.open_panel()
         self.settle(lambda: not self.stack.get_transition_running())
-        panel = self.stack.get_child_by_name('open')
-        scroller = panel.get_children()[0]
-        adjustment = scroller.get_vadjustment()
-        self.assertGreater(adjustment.get_upper(), adjustment.get_page_size())
-        adjustment.set_value(adjustment.get_upper() - adjustment.get_page_size())
-        self.assertGreater(adjustment.get_value(), 0)
+        picker = self.controls.brightness_picker
+        self.assertTrue(picker.get_visible())
+        self.assertEqual(picker.get_active_id(), 'internal')
+        self.assertTrue(self.controls.brightness['internal'].get_mapped())
+        self.assertFalse(self.controls.brightness['external'].get_mapped())
+        picker.set_active_id('external')
+        slider = self.controls.brightness['external']
+        self.assertTrue(slider.get_mapped())
+        self.assertEqual(slider.get_value(), 60)
         with patch.object(self.controls, 'change') as change:
-            self.controls.wifi.set_active(False)
-            self.assertEqual(change.call_args.args[0], 'wifi')
+            slider.set_value(65)
+            self.assertEqual(change.call_args.args[0], 'brightness:external')
+        self.controls.data['brightness']['devices'].reverse()
+        self.controls._sync()
+        self.assertEqual(picker.get_active_id(), 'external')
+        self.controls.data['brightness']['devices'].pop(0)
+        self.controls._sync()
+        self.assertFalse(picker.get_visible())
+        self.assertEqual(picker.get_active_id(), 'internal')
+        self.controls.data['brightness']['devices'].clear()
+        self.controls._sync()
+        self.assertEqual(self.controls.brightness_stack.get_visible_child_name(), 'unavailable')
         from gi.repository import Gdk
         self.assertTrue(self.controls._key(None, SimpleNamespace(keyval=Gdk.KEY_Escape)))
         self.settle(lambda: self.controls.dialog is None)
+
+    def test_tile_shortcuts_open_sections_without_toggling_and_click_still_toggles(self):
+        self.open_panel()
+        self.settle(lambda: not self.stack.get_transition_running())
+        self.launch_settings.reset_mock()
+        with patch.object(self.controls, 'change') as change:
+            for index, section in enumerate(('wifi', 'bluetooth', 'audio', 'power')):
+                for gesture_offset, args in ((0, (0.0, 0.0)), (1, (1, 0.0, 0.0))):
+                    self.launch_settings.reset_mock()
+                    gesture = self.controls.tile_gestures[index * 2 + gesture_offset]
+                    gesture.emit('pressed', *args)
+                    self.settle(lambda: self.launch_settings.called)
+                    self.launch_settings.assert_called_once()
+                    self.assertEqual(self.launch_settings.call_args.args[0], section)
+            change.assert_not_called()
+            self.controls.wifi.clicked()
+            self.assertFalse(self.controls.wifi.get_active())
+            self.assertEqual(change.call_args.args[0], 'wifi')
 
     def test_launcher_slides_up_and_reopens_after_escape(self):
         launcher = self.Launcher()
