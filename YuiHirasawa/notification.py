@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import argparse
 import html
 import logging
 import os
@@ -29,6 +30,7 @@ from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango
 
 from panel_animation import sliding_stack
 from lille import LilleProtection
+from settings import SHELL_OPTIONS, load_config
 
 LOGGER = logging.getLogger("pixelnotify")
 # PyGObject initializes GTK when it is imported. A failed display connection
@@ -99,11 +101,12 @@ class NotificationBanner(Gtk.Window):
 
     _css_installed = False
 
-    def __init__(self, monitor=None):
+    def __init__(self, monitor=None, *, mobile=False, width=WIDTH):
         super().__init__(type=Gtk.WindowType.TOPLEVEL)
 
-        self._uses_layer_shell = GTK_LAYER_SHELL_AVAILABLE
-        self._layout_size = (self.WIDTH, self.MIN_HEIGHT)
+        self._mobile = mobile
+        self._uses_layer_shell = GTK_LAYER_SHELL_AVAILABLE and GtkLayerShell.is_supported()
+        self._layout_size = (width, self.MIN_HEIGHT)
 
         self.set_decorated(False)
         self.set_resizable(False)
@@ -115,16 +118,15 @@ class NotificationBanner(Gtk.Window):
         self.set_can_focus(False)
         self.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
         self.set_app_paintable(True)
-        self.set_size_request(self.WIDTH, self.MIN_HEIGHT)
+        self.set_size_request(width, self.MIN_HEIGHT)
         self.get_style_context().add_class("notification-banner")
 
         if self._uses_layer_shell:
             GtkLayerShell.init_for_window(self)
             GtkLayerShell.set_layer(self, GtkLayerShell.Layer.OVERLAY)
-            GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.RIGHT, True)
-            GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.BOTTOM, True)
-            GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.LEFT, False)
-            GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.TOP, False)
+            GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.RIGHT, not mobile)
+            GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.BOTTOM, not mobile)
+            GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.TOP, mobile)
             GtkLayerShell.set_exclusive_zone(self, 0)
             GtkLayerShell.set_keyboard_mode(
                 self,
@@ -223,13 +225,14 @@ class NotificationBanner(Gtk.Window):
         # been populated and positioned by the notification center.
         root.show_all()
         self.icon.hide()
-        self._slide = sliding_stack(
-            self, Gtk.StackTransitionType.SLIDE_LEFT,
-            Gtk.StackTransitionType.SLIDE_RIGHT,
-        )
+        if mobile:
+            enter, leave = Gtk.StackTransitionType.SLIDE_DOWN, Gtk.StackTransitionType.SLIDE_UP
+        else:
+            enter, leave = Gtk.StackTransitionType.SLIDE_LEFT, Gtk.StackTransitionType.SLIDE_RIGHT
+        self._slide = sliding_stack(self, enter, leave)
         self._slide.show()
 
-    def place(self, x, y, width, height, monitor_geometry):
+    def place(self, x, y, width, height, monitor_geometry, workarea_top=None):
         """Position the banner on both Wayland and traditional desktops."""
         x = int(x)
         y = int(y)
@@ -238,7 +241,11 @@ class NotificationBanner(Gtk.Window):
 
         self._layout_size = (width, height)
 
-        if self._uses_layer_shell:
+        if self._uses_layer_shell and self._mobile:
+            # Layer shell already positions us below the reserved status bar.
+            top = y - (monitor_geometry.y if workarea_top is None else workarea_top)
+            GtkLayerShell.set_margin(self, GtkLayerShell.Edge.TOP, top)
+        elif self._uses_layer_shell:
             right_margin = (
                 monitor_geometry.x + monitor_geometry.width - (x + width)
             )
@@ -534,14 +541,15 @@ class NotificationBanner(Gtk.Window):
 
     def _update_size_for_content(self):
         # Ask GTK for the natural height at our fixed width.
-        self.set_size_request(self.WIDTH, self.MIN_HEIGHT)
+        width, _ = self._layout_size
+        self.set_size_request(width, self.MIN_HEIGHT)
         self.queue_resize()
 
-        minimum, natural = self._slide.get_preferred_height_for_width(self.WIDTH)
+        minimum, natural = self._slide.get_preferred_height_for_width(width)
         target_height = max(self.MIN_HEIGHT, natural, minimum)
 
-        self._layout_size = (self.WIDTH, target_height)
-        self.resize(self.WIDTH, target_height)
+        self._layout_size = (width, target_height)
+        self.resize(width, target_height)
 
     def _on_button_press(self, _widget, event):
         # Buttons consume their own clicks before they get here.
@@ -570,7 +578,8 @@ class NotificationCenter:
     REASON_DISMISSED = 2
     REASON_CLOSED = 3
 
-    def __init__(self):
+    def __init__(self, shell_type="desktop"):
+        self.mobile = shell_type == "mobile"
         self.active_notifications = []
         self.notifications_by_id = {}
         self.on_notification_closed = None
@@ -581,6 +590,11 @@ class NotificationCenter:
             self.monitor_geometry,
             self.screen_geometry,
         ) = self._get_monitor_areas()
+        self.banner_width = NotificationBanner.WIDTH
+        if self.mobile:
+            self.banner_width = max(
+                1, min(self.banner_width, self.screen_geometry.width - 2 * self.MARGIN)
+            )
 
         self._sound_player = None
         if GST_AVAILABLE:
@@ -612,27 +626,33 @@ class NotificationCenter:
         return monitor, geometry, workarea
 
     def _target_x(self):
+        if self.mobile:
+            return self.screen_geometry.x + (self.screen_geometry.width - self.banner_width) // 2
         return (
             self.screen_geometry.x
             + self.screen_geometry.width
-            - NotificationBanner.WIDTH
+            - self.banner_width
             - self.MARGIN
         )
 
     def _target_y(self, index, height=None):
+        offset = sum(item["height"] + self.SPACING for item in self.active_notifications[:index])
+        if self.mobile:
+            return self.screen_geometry.y + self.MARGIN + offset
+
         if height is None:
             if index < len(self.active_notifications):
                 height = self.active_notifications[index]["height"]
             else:
                 height = NotificationBanner.MIN_HEIGHT
 
-        y = self.screen_geometry.y + self.screen_geometry.height - self.MARGIN
-        for item in self.active_notifications[:index]:
-            y -= item["height"] + self.SPACING
-        return y - height
+        bottom = self.screen_geometry.y + self.screen_geometry.height - self.MARGIN
+        return bottom - offset - height
 
-    def _place_banner(self, banner, x, y, width, height):
-        banner.place(x, y, width, height, self.monitor_geometry)
+    def _place_banner(self, banner, index):
+        width, height = banner.get_layout_size()
+        banner.place(self._target_x(), self._target_y(index, height), width, height,
+                     self.monitor_geometry, self.screen_geometry.y)
 
     def _resolve_timeout_ms(self, n: Notification):
         if n.resident or n.timeout == 0:
@@ -701,28 +721,14 @@ class NotificationCenter:
         existing = self.notifications_by_id.get(notification_id)
 
         if existing is not None:
-            current_index = self.active_notifications.index(existing)
             existing["banner"].set_notification(n)
-            existing["height"] = max(
-                NotificationBanner.MIN_HEIGHT,
-                existing["banner"].get_layout_size()[1],
-            )
-
-            self._place_banner(
-                existing["banner"],
-                self._target_x(),
-                self._target_y(current_index, existing["height"]),
-                NotificationBanner.WIDTH,
-                existing["height"],
-            )
-
             existing["activation_token"] = n.activation_token
             self._apply_timer(existing, n)
             self._play_sound(n)
             self._reflow_notifications()
             return
 
-        banner = NotificationBanner(self.monitor)
+        banner = NotificationBanner(self.monitor, mobile=self.mobile, width=self.banner_width)
         banner.set_handlers(
             on_invoke=lambda nid=notification_id: self.invoke_action(nid, "default"),
             on_action=lambda action_key, nid=notification_id: self.invoke_action(
@@ -736,23 +742,12 @@ class NotificationCenter:
         )
         banner.set_notification(n)
 
-        banner_height = max(
-            NotificationBanner.MIN_HEIGHT,
-            banner.get_layout_size()[1],
-        )
-
-        self._place_banner(
-            banner,
-            self._target_x(),
-            self._target_y(len(self.active_notifications), banner_height),
-            NotificationBanner.WIDTH,
-            banner_height,
-        )
+        self._place_banner(banner, len(self.active_notifications))
 
         notification_item = {
             "id": notification_id,
             "banner": banner,
-            "height": banner_height,
+            "height": banner.get_layout_size()[1],
             "timer_source": None,
             "close_reason": self.REASON_CLOSED,
             "activation_token": n.activation_token,
@@ -830,16 +825,8 @@ class NotificationCenter:
     def _reflow_notifications(self):
         for index, item in enumerate(self.active_notifications):
             banner = item["banner"]
-            width, height = banner.get_layout_size()
-            item["height"] = max(NotificationBanner.MIN_HEIGHT, height)
-
-            self._place_banner(
-                banner,
-                self._target_x(),
-                self._target_y(index, item["height"]),
-                NotificationBanner.WIDTH,
-                item["height"],
-            )
+            item["height"] = banner.get_layout_size()[1]
+            self._place_banner(banner, index)
 
 
 # -----------------------------
@@ -1074,7 +1061,7 @@ def display_ready():
     return False
 
 
-def main():
+def main(shell_type=None):
     logging.basicConfig(
         level=logging.INFO,
         format="%(levelname)s pixelnotify: %(message)s",
@@ -1082,6 +1069,9 @@ def main():
 
     if not display_ready():
         return 1
+
+    if shell_type is None:
+        shell_type = load_config()["shell"]
 
     # dbus-python and GTK now share the same GLib main loop directly.
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
@@ -1103,7 +1093,7 @@ def main():
         return 1
 
     protection = LilleProtection(owner=False)
-    center = NotificationCenter()
+    center = NotificationCenter(shell_type)
     _service = NotificationService(session_bus, center)
 
     LOGGER.info(
@@ -1122,4 +1112,6 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    parser = argparse.ArgumentParser(description="Run the Yui notification daemon.")
+    parser.add_argument("--type", choices=SHELL_OPTIONS, help="override the configured Yui shell")
+    raise SystemExit(main(parser.parse_args().type))
