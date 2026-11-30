@@ -47,6 +47,14 @@ volume, and battery icons every three seconds. Icons show Wi-Fi signal strength
 or wired/disconnected state, audio level/mute, and battery level/charging.
 Battery status uses UPower's combined system battery, excluding peripherals.
 
+Choose **TV** in **Yui Settings → Appearance → Yui mode** and log out and back in.
+You can also set `"shell": "tv"` in `~/.config/yui/config.json`. TV mode opens a
+fullscreen app grid over your Yui wallpaper and uses your preferred clock format.
+Navigate with the arrow keys and press Enter or Space to open the focused app.
+Press Up from the first row for Power options, F11 to toggle fullscreen, and
+Escape to minimize the launcher. Press Super to bring it back in the YuiHirasawa
+Labwc session. Run `python3 YuiHirasawa/tv.py --windowed` to preview the layout.
+
 In **Yui Settings → Date & Time → Time format**, choose **12-hour** or
 **24-hour** (the default). The desktop taskbar, mobile status bar, and lock screen
 update automatically. The preference is stored as `"clock_format": "12h"` or
@@ -158,7 +166,7 @@ and a `wlr-randr` version supporting `--json`. The Debian installer installs
 `wlr-randr`; an older version without JSON support must be upgraded. Custom modes
 and adaptive sync remain subject to compositor and hardware support.
 
-Both desktop and mobile launchers show an error dialog when an application cannot
+Yui launchers show an error dialog when an application cannot
 be started or activated, or when its directly launched process exits abnormally
 within ten seconds. The dialog names the application and displays the error or
 exit status. Normal exits do not show a dialog. Programs that detach into a
@@ -172,7 +180,7 @@ Entries without an `Exec` command continue to use D-Bus activation.
 The Debian installer includes foot; existing installations need the `foot` package.
 The checks require PyGObject (`python3-gi` on Debian).
 
-Right-click an application in either launcher to choose **Open** or **Details**.
+Right-click an application in the launcher to choose **Open** or **Details**.
 Open behaves like a left click. Details opens a selectable debug view with the
 desktop ID, desktop file location and contents, command, executable, working
 directory, icon, startup WM class, categories, MIME types, terminal/D-Bus flags,
@@ -181,7 +189,7 @@ and whether Yui is configured to use software rendering for that app.
 In YuiSettings, **Advanced → Software rendering** lets you add and remove exact
 desktop IDs, including `.desktop`. Copy the ID from the launcher's Details view.
 The list is saved as `software_rendering_apps` in `~/.config/yui/config.json`.
-Both launchers read it on every launch, including retries in foot, without a
+Launchers read it on every launch, including retries in foot, without a
 shell restart. Close any existing instance before relaunching the app.
 
 Listed apps receive `LIBGL_ALWAYS_SOFTWARE=1`, `GSK_RENDERER=cairo`, and
@@ -190,7 +198,7 @@ Apps with D-Bus activation use their desktop file's `Exec` command directly so
 the process receives these environment variables. Applications using other
 rendering engines or ignoring these variables may need their own settings.
 
-Wallpaper is shared by desktop and mobile modes. In YuiSettings → Wallpaper,
+Wallpaper is shared by all shell modes. In YuiSettings → Wallpaper,
 choose Zohran, Shibuya, or a custom image file. Changes apply within one second;
 images fill the screen with a centered crop. Disabling wallpaper uses black.
 Unreadable or removed custom images fall back to Zohran.
@@ -249,7 +257,7 @@ The keyboard uses its own reserved screen area alongside the lock screen.
 The locker remains a layer-shell prototype, not a compositor-enforced session
 lock; these changes do not add the Wayland session-lock protocol.
 
-Lille theft protection is available in both shell layouts. Its dedicated Settings
+Lille theft protection is available in all shell modes. Its dedicated Settings
 section appears only when `enable_lille_config` is `true`. This controls visibility
 of its settings, independently of whether protection itself is enabled. All Lille
 options live in Settings → Lille. Configure `~/.config/yui/config.json`, for example:
