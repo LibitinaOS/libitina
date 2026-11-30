@@ -10,6 +10,7 @@ gi.require_version("GtkLayerShell", "0.1")
 from gi.repository import Gdk, GLib, Gtk, GtkLayerShell, Pango
 
 from backend import ApplicationCatalog, WaylandWindowCollector
+from control_center import StatusControls
 from launcher_control import LauncherControl
 from lock_state import LockStateMonitor
 from power_menu import create_power_menu
@@ -32,7 +33,7 @@ button.yui-tv-tile {
     font-size: 17px;
     padding: 8px;
 }
-button.yui-tv-tile:focus {
+button.yui-tv-tile:focus, .yui-tv-header button:focus {
     border-color: #8cc8ff;
     background: #344b62;
 }
@@ -79,15 +80,27 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
         content.pack_start(frame, True, True, 0)
 
         header = Gtk.Box(spacing=16)
+        header.get_style_context().add_class("yui-tv-header")
         heading = Gtk.Label(label="Applications", xalign=0)
         heading.get_style_context().add_class("yui-tv-heading")
         header.pack_start(heading, True, True, 0)
         header.pack_start(ClockLabel(), False, False, 0)
+
+        self._status_controls = StatusControls(self, 24)
+        self._gear = Gtk.Button(tooltip_text="Control Center", sensitive=False)
+        gear_icon = Gtk.Image.new_from_icon_name("emblem-system-symbolic", Gtk.IconSize.BUTTON)
+        gear_icon.set_pixel_size(24)
+        self._gear.add(gear_icon)
+        self._gear.get_accessible().set_name("Control Center")
+        self._gear.connect("clicked", self._status_controls.show)
+        header.pack_start(self._gear, False, False, 0)
+
         self._power = Gtk.MenuButton()
         self._power.set_tooltip_text("Power options")
         self._power.add(Gtk.Image.new_from_icon_name("system-shutdown-symbolic", Gtk.IconSize.BUTTON))
         self._power.set_popup(create_power_menu(self, lambda: None))
         header.pack_start(self._power, False, False, 0)
+        self._header_buttons = (self._gear, self._power)
         frame.pack_start(header, False, False, 0)
 
         self._scroll = Gtk.ScrolledWindow()
@@ -99,7 +112,8 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
         self._scroll.add(self._grid)
         self._tiles = [self._app_tile(app) for app in self._applications()]
         self._layout_tiles(6)
-        self.set_focus(self._tiles[0] if self._tiles else self._power)
+        if self._tiles:
+            self.set_focus(self._tiles[0])
         self._scroll.connect("size-allocate", self._on_resize)
 
         self.connect("key-press-event", self._on_key_press)
@@ -170,21 +184,24 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
 
         dy, dx = ARROWS[key]
         focused = self.get_focus()
-        if not self._tiles:
-            self._power.grab_focus()
-        elif focused not in self._tiles:
-            if focused != self._power or dy > 0:
+        if focused in self._header_buttons:
+            if dy > 0 and self._tiles:
                 (self._last_tile or self._tiles[0]).grab_focus()
-        else:
+            elif dx:
+                index = self._header_buttons.index(focused)
+                self._header_buttons[max(0, min(index + dx, 1))].grab_focus()
+        elif focused in self._tiles:
             row, column = divmod(self._tiles.index(focused), self._columns)
             if row == 0 and dy < 0:
                 self._last_tile = focused
-                self._power.grab_focus()
+                self._gear.grab_focus()
             else:
                 last_row = (len(self._tiles) - 1) // self._columns
                 row = min(row + dy, last_row)
                 column = max(0, min(column + dx, self._columns - 1))
                 self._tiles[min(row * self._columns + column, len(self._tiles) - 1)].grab_focus()
+        else:
+            (self._tiles[0] if self._tiles else self._gear).grab_focus()
         return True
 
     def _launch_app(self, _button, app):
@@ -193,6 +210,7 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
 
     def _set_locked(self, locked):
         self._locked = locked
+        self._gear.set_sensitive(not locked)
         if locked:
             self.hide()
         else:
@@ -203,7 +221,7 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
             return
         self.show_all()
         if self.get_focus() is None:
-            (self._tiles[0] if self._tiles else self._power).grab_focus()
+            (self._tiles[0] if self._tiles else self._gear).grab_focus()
         self.present()
         # A D-Bus Open call has no Wayland input serial for GTK activation.
         if self._windows is not None:

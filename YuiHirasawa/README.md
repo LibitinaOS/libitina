@@ -51,8 +51,9 @@ Choose **TV** in **Yui Settings → Appearance → Yui mode** and log out and ba
 You can also set `"shell": "tv"` in `~/.config/yui/config.json`. TV mode opens a
 fullscreen app grid over your Yui wallpaper and uses your preferred clock format.
 Navigate with the arrow keys and press Enter or Space to open the focused app.
-Press Up from the first row for Power options, F11 to toggle fullscreen, and
-Escape to minimize the launcher. Press Super to bring it back in the YuiHirasawa
+Press Up from the first row to focus the Control Center gear, then Enter to open
+it or Right to reach Power options. Press F11 to toggle fullscreen, Escape to
+minimize the launcher, and Super to bring it back in the YuiHirasawa
 Labwc session. Run `python3 YuiHirasawa/tv.py --windowed` to preview the layout.
 
 In **Yui Settings → Date & Time → Time format**, choose **12-hour** or
