@@ -1,6 +1,5 @@
 """Mobile shell layout and interactions."""
 
-from datetime import datetime
 from typing import Callable
 import math
 import weakref
@@ -24,9 +23,10 @@ from mobile_layout import load_layout, inset_content
 from mobile_control_center import MobileStatusControls
 from launcher_control import LauncherControl
 from lock_state import LockStateMonitor
-from settings import format_clock_time, load_config
-from app_launch import launch_application, launch_in_foot
-from shell_widgets import SystemTray, _fixed_icon_image, show_error_dialog, attach_application_menu
+from shell_widgets import (
+    ClockLabel, SystemTray, _fixed_icon_image, application_icon, attach_application_menu,
+    launch_from_launcher,
+)
 from wallpaper import Wallpaper
 
 
@@ -506,9 +506,7 @@ class ApplicationLauncher(Gtk.Window, ApplicationCatalog):
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         content.set_halign(Gtk.Align.CENTER)
         content.set_valign(Gtk.Align.CENTER)
-        icon = app.get_icon()
-        image = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.DIALOG) if icon else \
-            Gtk.Image.new_from_icon_name("application-x-executable", Gtk.IconSize.DIALOG)
+        image = application_icon(app, Gtk.IconSize.DIALOG)
         image.set_pixel_size(self.ICON_SIZE)
         content.pack_start(image, False, False, 0)
         label = Gtk.Label(label=app.get_display_name())
@@ -528,20 +526,11 @@ class ApplicationLauncher(Gtk.Window, ApplicationCatalog):
         if (self._page_drag_moved or self._page_drag_claimed
                 or GLib.get_monotonic_time() < self._launch_blocked_until):
             return
-        if launch_application(
-            app, lambda title, detail: self._show_error(title, detail, app),
-            self.get_display().get_app_launch_context()
-        ):
-            if not self._locked_open:
-                self.hide()
+        launch_from_launcher(self, app, self._hide_after_launch)
 
-    def _show_error(self, title: str, detail: str, app=None) -> None:
-        retry = (
-            lambda: launch_in_foot(app, self.get_display().get_app_launch_context())
-        ) if app is not None else None
-        if show_error_dialog(self, title, detail, on_retry=retry):
-            if not self._locked_open:
-                self.hide()
+    def _hide_after_launch(self):
+        if not self._locked_open:
+            self.hide()
 
     def _on_key_press(self, _window: Gtk.Window, event: Gdk.EventKey) -> bool:
         if event.keyval == Gdk.KEY_Escape:
@@ -603,9 +592,7 @@ class StatusBar(Gtk.Window):
                       left=self.layout["status_bar_padding_left"],
                       right=self.layout["status_bar_padding_right"])
         frame.pack_start(bar, True, True, 0)
-        self._clock = Gtk.Label()
-        self._clock.get_style_context().add_class("clock")
-        bar.pack_start(self._clock, False, False, 0)
+        bar.pack_start(ClockLabel(), False, False, 0)
 
         status_icons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         self._status_controls = MobileStatusControls(self, self.STATUS_ICON_SIZE)
@@ -616,14 +603,6 @@ class StatusBar(Gtk.Window):
 
         self.set_size_request(-1, self.HEIGHT)
         self.resize(1, 1)
-        self._update_clock()
-        GLib.timeout_add_seconds(1, self._update_clock)
-
-    def _update_clock(self) -> bool:
-        now = datetime.now()
-        self._clock.set_text(format_clock_time(now, load_config()["clock_format"]))
-        self._clock.set_tooltip_text(now.strftime("%A, %B %e, %Y"))
-        return True
 
 
 class RunningWindow(Gtk.Window, ApplicationCatalog):

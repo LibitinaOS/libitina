@@ -1,7 +1,6 @@
 """Desktop shell layout and interactions."""
 
 import getpass
-from datetime import datetime
 
 import gi
 
@@ -20,9 +19,11 @@ from control_center import StatusControls
 from power_menu import create_power_menu
 from launcher_control import LauncherControl
 from lock_state import LockStateMonitor
-from settings import format_clock_time, load_config
-from app_launch import launch_application, launch_in_foot
-from shell_widgets import SystemTray, _fixed_icon_image, show_error_dialog, attach_application_menu, round_window_corners, animate_window_from_edge, close_animated_panel, open_animated_panel
+from shell_widgets import (
+    ClockLabel, SystemTray, _fixed_icon_image, animate_window_from_edge, application_icon,
+    attach_application_menu, close_animated_panel, launch_from_launcher, open_animated_panel,
+    round_window_corners,
+)
 
 
 class ApplicationLauncher(Gtk.Window, ApplicationCatalog):
@@ -88,10 +89,7 @@ class ApplicationLauncher(Gtk.Window, ApplicationCatalog):
         button = Gtk.Button()
         button.get_style_context().add_class("application-button")
         content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
-        icon = app.get_icon()
-        image = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.MENU) if icon else \
-            Gtk.Image.new_from_icon_name("application-x-executable", Gtk.IconSize.MENU)
-        content.pack_start(image, False, False, 0)
+        content.pack_start(application_icon(app, Gtk.IconSize.MENU), False, False, 0)
         content.pack_start(Gtk.Label(label=app.get_display_name(), xalign=0), True, True, 0)
         button.add(content)
         button.connect("clicked", self._launch_app, app)
@@ -100,21 +98,10 @@ class ApplicationLauncher(Gtk.Window, ApplicationCatalog):
         return row
 
     def _launch_app(self, _button: Gtk.Button, app: Gio.DesktopAppInfo) -> None:
-        if launch_application(
-            app, lambda title, detail: self._show_error(title, detail, app),
-            self.get_display().get_app_launch_context()
-        ):
-            close_animated_panel(self)
+        launch_from_launcher(self, app, lambda: close_animated_panel(self))
 
     def _power_menu(self) -> Gtk.Menu:
-        return create_power_menu(self, lambda: close_animated_panel(self), self._show_error)
-
-    def _show_error(self, title: str, detail: str, app=None) -> None:
-        retry = (
-            lambda: launch_in_foot(app, self.get_display().get_app_launch_context())
-        ) if app is not None else None
-        if show_error_dialog(self, title, detail, on_retry=retry):
-            close_animated_panel(self)
+        return create_power_menu(self, lambda: close_animated_panel(self))
 
     def _on_key_press(self, _window: Gtk.Window, event: Gdk.EventKey) -> bool:
         if event.keyval == Gdk.KEY_Escape:
@@ -183,9 +170,7 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         for kind in ("network", "bt", "audio", "pwr"):
             status_buttons.pack_start(self._status_controls.button(kind), False, False, 0)
         status_box.pack_start(status_buttons, False, False, 0)
-        self._clock = Gtk.Label()
-        self._clock.get_style_context().add_class("clock")
-        status_box.pack_start(self._clock, False, False, 0)
+        status_box.pack_start(ClockLabel(), False, False, 0)
         bar.pack_end(status_box, False, False, 0)
         self.add(bar)
 
@@ -194,8 +179,6 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         # the left/right anchors still make the compositor provide full width.
         self.set_size_request(-1, self.HEIGHT)
         self.resize(1, 1)
-        self._update_clock()
-        GLib.timeout_add_seconds(1, self._update_clock)
         GLib.timeout_add(100, self._refresh_tick)
         self._lock_watch = LockStateMonitor(self._set_screen_locked)
         self.connect("destroy", lambda *_: self._lock_watch.close())
@@ -209,12 +192,6 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
             self._launcher.hide()
         else:
             self.show_all()
-
-    def _update_clock(self) -> bool:
-        now = datetime.now()
-        self._clock.set_text(format_clock_time(now, load_config()["clock_format"]))
-        self._clock.set_tooltip_text(now.strftime("%A, %B %e, %Y"))
-        return True
 
     def _install_css(self):
         provider = Gtk.CssProvider()

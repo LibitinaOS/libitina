@@ -1,6 +1,7 @@
 """Shared GTK tray presentation and fixed-size icon rendering."""
 
 import os
+from datetime import datetime
 from pathlib import Path
 
 import gi
@@ -12,8 +13,46 @@ gi.require_version("GtkLayerShell", "0.1")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, GtkLayerShell
 
 from trayback import StatusNotifierHost, TRAY_ICON_SIZE, TrayItem
-from app_launch import application_details
+from app_launch import application_details, launch_application, launch_in_foot
 from panel_animation import sliding_stack
+from settings import format_clock_time, load_config
+
+
+class ClockLabel(Gtk.Label):
+    def __init__(self):
+        super().__init__()
+        self.get_style_context().add_class("clock")
+        self._update()
+        timer = GLib.timeout_add_seconds(1, self._update)
+        self.connect("destroy", lambda *_: GLib.source_remove(timer))
+
+    def _update(self):
+        now = datetime.now()
+        self.set_text(format_clock_time(now, load_config()["clock_format"]))
+        self.set_tooltip_text(now.strftime("%A, %B %e, %Y"))
+        return GLib.SOURCE_CONTINUE
+
+
+def application_icon(app, icon_size):
+    icon = app.get_icon()
+    if icon is not None:
+        return Gtk.Image.new_from_gicon(icon, icon_size)
+    return Gtk.Image.new_from_icon_name("application-x-executable", icon_size)
+
+
+def launch_from_launcher(parent, app, on_started=None):
+    def context():
+        launch_context = parent.get_display().get_app_launch_context()
+        launch_context.set_timestamp(Gtk.get_current_event_time())
+        return launch_context
+
+    def on_error(title, detail):
+        if (show_error_dialog(parent, title, detail, on_retry=lambda: launch_in_foot(app, context()))
+                and on_started is not None):
+            on_started()
+
+    if launch_application(app, on_error, context()) and on_started is not None:
+        on_started()
 
 
 def round_window_corners(window: Gtk.Window, radius: int = 12) -> None:
@@ -92,7 +131,7 @@ def open_animated_panel(window: Gtk.Window) -> None:
 
 
 def attach_application_menu(button: Gtk.Button, parent: Gtk.Window, app, on_open) -> None:
-    """Offer the same Open and Details actions in either launcher layout."""
+    """Offer Open and Details actions on an application button."""
     menu = Gtk.Menu()
     menu.attach_to_widget(button, None)
     open_item = Gtk.MenuItem(label="Open")
@@ -122,6 +161,8 @@ def attach_application_menu(button: Gtk.Button, parent: Gtk.Window, app, on_open
 
 def _prepare_launcher_dialog(dialog: Gtk.Dialog, parent: Gtk.Window, namespace: str) -> None:
     """Keep dialogs visible and focused above the launcher's layer surface."""
+    if not GtkLayerShell.is_layer_window(parent):
+        return
     GtkLayerShell.init_for_window(dialog)
     GtkLayerShell.set_layer(dialog, GtkLayerShell.Layer.OVERLAY)
     GtkLayerShell.set_namespace(dialog, namespace)
@@ -179,6 +220,7 @@ def show_error_dialog(parent: Gtk.Window, title: str, detail: str,
     dialog = Gtk.MessageDialog(
         transient_for=parent,
         modal=True,
+        destroy_with_parent=True,
         message_type=Gtk.MessageType.ERROR,
         buttons=Gtk.ButtonsType.CLOSE,
         text=title,

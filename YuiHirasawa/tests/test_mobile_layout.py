@@ -84,7 +84,7 @@ def bar_class(name, layout):
                      load_layout=lambda: layout, inset_content=inset_content,
                      MobileStatusControls=Mock(), ApplicationLauncher=Mock(),
                      LauncherControl=Mock(), RunningWindow=Mock(), KeyboardVisibilityMonitor=Mock(),
-                     LockStateMonitor=Mock())
+                     ClockLabel=Mock(), LockStateMonitor=Mock())
     exec(compile(ast.Module(body=[node], type_ignores=[]), 'mobile.py', 'exec'), namespace)
     return namespace[name], namespace
 

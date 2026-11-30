@@ -135,7 +135,7 @@ class DesktopTaskbarLockTests(unittest.TestCase):
                          ApplicationCatalog=type('Catalog', (), {}), WindowInfo=object,
                          WaylandWindowCollector=Mock(), ApplicationLauncher=Mock(),
                          LauncherControl=Mock(), SystemTray=Mock(), StatusControls=Mock(),
-                         LockStateMonitor=Mock())
+                         ClockLabel=Mock(), LockStateMonitor=Mock())
         exec(compile(ast.Module(body=[node], type_ignores=[]), 'desktop.py', 'exec'), namespace)
         bar = namespace['Taskbar']()
         self.assertTrue(bar._screen_locked)

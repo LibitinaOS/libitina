@@ -67,7 +67,7 @@ def set_wallpaper(value: str, *, lock_screen: bool = False) -> None:
     save_config(config)
 
 
-SHELL_OPTIONS = ("desktop", "mobile")
+SHELL_OPTIONS = ("desktop", "mobile", "tv")
 CLOCK_FORMAT_OPTIONS = ("24h", "12h")
 
 
@@ -222,7 +222,7 @@ def save_config(config: Mapping[str, Any]) -> None:
     lock_wallpaper = validate_wallpaper(config.get("lock_wallpaper", "zohran"))
     shell = config.get("shell", DEFAULT_CONFIG["shell"])
     if shell not in SHELL_OPTIONS:
-        raise ValueError("shell must be 'desktop' or 'mobile'")
+        raise ValueError(f"shell must be one of {', '.join(SHELL_OPTIONS)}")
     clock_format = config.get("clock_format", DEFAULT_CONFIG["clock_format"])
     if clock_format not in CLOCK_FORMAT_OPTIONS:
         raise ValueError("clock_format must be '24h' or '12h'")
@@ -276,7 +276,7 @@ def set_wallpaper_enabled(enabled: bool) -> None:
 def set_shell(shell: str) -> None:
     """Choose the shell to launch next time Yui starts."""
     if shell not in SHELL_OPTIONS:
-        raise ValueError("shell must be 'desktop' or 'mobile'")
+        raise ValueError(f"shell must be one of {', '.join(SHELL_OPTIONS)}")
     config = load_config()
     config["shell"] = shell
     save_config(config)

@@ -76,7 +76,9 @@ class PowerMenuTests(unittest.TestCase):
     def test_lock_runs_without_confirmation(self):
         self.activate('Lock')
         self.gtk.MessageDialog.assert_not_called()
-        self.module.run_session_action.assert_called_once_with(('loginctl', 'lock-session'))
+        self.module.run_session_action.assert_called_once_with(
+            (sys.executable, str(Path(self.module.__file__).with_name('locker.py').resolve()))
+        )
         self.success.assert_called_once_with()
 
     def test_confirmed_actions_use_same_confirmation_and_commands(self):

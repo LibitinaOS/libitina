@@ -26,7 +26,7 @@ from machine_info import machine_details
 from settings import (
     load_config, set_shell, set_software_rendering_apps, set_wallpaper_enabled,
     wallpaper_enabled, set_wallpaper,
-    save_config, MOBILE_LAYOUT_DEFAULTS,
+    save_config, MOBILE_LAYOUT_DEFAULTS, SHELL_OPTIONS,
 )
 
 
@@ -482,12 +482,13 @@ class SettingsWindow(Handy.ApplicationWindow):
         shell_group = group(page.body, "Yui mode")
         self._saved_shell_mode = load_config()["shell"]
         self._shell_mode_row = choice_row(
-            shell_group, "Mode", [("desktop", "Desktop"), ("mobile", "Mobile")],
+            shell_group, "Mode", [(mode, mode.upper() if mode == "tv" else mode.title())
+                                  for mode in SHELL_OPTIONS],
             active=self._saved_shell_mode, changed=self._on_shell_mode_changed,
         )
         self._shell_mode_status = action_row(
             shell_group, "Log out and back in to apply mode changes.",
-            "Mobile mode opens windows maximized without server-side decorations.",
+            "TV mode opens a fullscreen launcher with arrow-key navigation.",
         )
         style_group = group(page.body, "Style")
         self._dark_mode_checkbox = switch_row(style_group, "Dark appearance", False)
@@ -528,7 +529,7 @@ class SettingsWindow(Handy.ApplicationWindow):
             set_shell(shell)
         except (OSError, ValueError) as exc:
             self._shell_mode_row.set_selected_index(
-                0 if self._saved_shell_mode == "desktop" else 1
+                SHELL_OPTIONS.index(self._saved_shell_mode)
             )
             self._shell_mode_status.set_title("Could not save Yui mode.")
             self._shell_mode_status.set_subtitle(str(exc))
@@ -536,7 +537,7 @@ class SettingsWindow(Handy.ApplicationWindow):
             self._saved_shell_mode = shell
             self._shell_mode_status.set_title("Saved. Log out and back in to apply.")
             self._shell_mode_status.set_subtitle(
-                "Mobile mode opens windows maximized without server-side decorations."
+                "TV mode opens a fullscreen launcher with arrow-key navigation."
             )
 
     def _add_advanced_page(self) -> None:

@@ -1,5 +1,8 @@
 """Power actions shared by the desktop launcher and both control centers."""
 
+from pathlib import Path
+import sys
+
 from gi.repository import GLib, Gtk
 
 from backend import run_session_action
@@ -39,7 +42,7 @@ def create_power_menu(parent, on_success, on_error=None):
 
         # ("Lock", ("loginctl", "lock-session"), False), # todo: add logind integration to our locker
         # for now we simply call the locker itself
-        ("Lock", ("python3", "locker.py"), False),
+        ("Lock", (sys.executable, str(Path(__file__).with_name("locker.py").resolve())), False),
         # todo: add a log out option
 
         # power options
