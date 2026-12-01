@@ -41,6 +41,7 @@ THEME_VARIANTS = (
     (ADWAITA_THEME, ADWAITA_DARK_THEME),
     (DELETESCAPE_THEME, DELETESCAPE_DARK_THEME),
 )
+GTK_CONFIG_DIRECTORIES = ("gtk-3.0", "gtk-4.0")
 DEFAULT_ACCENT = "#FF00AA"
 PALETTE_COLORS = {
     "bg": "Background",
@@ -122,21 +123,29 @@ def dark_mode_enabled(settings: Gio.Settings) -> bool:
 
 def save_gtk_theme(theme: str, dark: bool) -> None:
     """Set the GTK fallback used in sessions without a settings daemon."""
-    path = Path(GLib.get_user_config_dir()) / "gtk-3.0" / "settings.ini"
-    config = GLib.KeyFile()
-    if path.exists():
-        config.load_from_file(
-            str(path), GLib.KeyFileFlags.KEEP_COMMENTS | GLib.KeyFileFlags.KEEP_TRANSLATIONS
-        )
-    config.set_string("Settings", "gtk-theme-name", theme)
-    config.set_boolean("Settings", "gtk-application-prefer-dark-theme", dark)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    config.save_to_file(str(path))
+    for directory in GTK_CONFIG_DIRECTORIES:
+        path = Path(GLib.get_user_config_dir()) / directory / "settings.ini"
+        config = GLib.KeyFile()
+        if path.exists():
+            config.load_from_file(
+                str(path), GLib.KeyFileFlags.KEEP_COMMENTS | GLib.KeyFileFlags.KEEP_TRANSLATIONS
+            )
+        config.set_string("Settings", "gtk-theme-name", theme)
+        config.set_boolean("Settings", "gtk-application-prefer-dark-theme", dark)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        config.save_to_file(str(path))
 
 
 def update_palette_overrides(colors: dict[str, str] | None = None) -> set[str]:
     """Save palette overrides together or comment out all active palette overrides."""
-    path = Path(GLib.get_user_config_dir()) / "gtk-3.0" / "gtk.css"
+    changed = set()
+    for directory in GTK_CONFIG_DIRECTORIES:
+        path = Path(GLib.get_user_config_dir()) / directory / "gtk.css"
+        changed.update(update_palette_stylesheet(path, colors))
+    return changed
+
+
+def update_palette_stylesheet(path: Path, colors: dict[str, str] | None) -> set[str]:
     stylesheet = Gio.File.new_for_path(str(path))
     try:
         _, css, etag = stylesheet.load_contents(None)

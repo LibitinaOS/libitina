@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=X-GNOME-Metatheme
 Name=DeletescapeUi-Dark
-Comment=Deletescape UI for GTK 3
+Comment=Deletescape UI for GTK 3 and GTK 4
 
 [X-GNOME-Metatheme]
 GtkTheme=DeletescapeUi-Dark

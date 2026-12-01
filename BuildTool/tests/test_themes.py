@@ -21,6 +21,8 @@ class ThemeTests(unittest.TestCase):
             with patch.object(builder, 'run') as run:
                 builder.install_desktop_appearance(root)
             for name in ('DeletescapeUi', 'DeletescapeUi-Dark'):
+                for stylesheet in ('gtk.css', 'gtk-dark.css'):
+                    self.assertTrue((root / 'usr/share/themes' / name / 'gtk-4.0' / stylesheet).is_file())
                 for asset in (source / name).rglob('*'):
                     if asset.is_file():
                         installed = root / 'usr/share/themes' / name / asset.relative_to(source / name)
@@ -28,12 +30,14 @@ class ThemeTests(unittest.TestCase):
             font_dir = 'usr/share/fonts/truetype/inclusive-sans'
             for font in fonts.glob('*.ttf'):
                 self.assertEqual((root / font_dir / font.name).read_bytes(), font.read_bytes())
-            for path in ('etc/gtk-3.0/settings.ini', 'etc/skel/.config/gtk-3.0/settings.ini'):
-                settings = (root / path).read_text()
-                self.assertIn('gtk-theme-name=DeletescapeUi\n', settings)
-                self.assertIn('gtk-application-prefer-dark-theme=false\n', settings)
-            self.assertIn('gtk-font-name=Inclusive Sans 11\n',
-                          (root / 'etc/gtk-3.0/settings.ini').read_text())
+            for toolkit in ('gtk-3.0', 'gtk-4.0'):
+                system = root / 'etc' / toolkit / 'settings.ini'
+                skeleton = root / 'etc/skel/.config' / toolkit / 'settings.ini'
+                for path in (system, skeleton):
+                    settings = path.read_text()
+                    self.assertIn('gtk-theme-name=DeletescapeUi\n', settings)
+                    self.assertIn('gtk-application-prefer-dark-theme=false\n', settings)
+                self.assertIn('gtk-font-name=Inclusive Sans 11\n', system.read_text())
             override = (root / 'usr/share/glib-2.0/schemas/99_libitina.gschema.override').read_text()
             self.assertIn("gtk-theme='DeletescapeUi'", override)
             self.assertIn("font-name='Inclusive Sans 11'", override)

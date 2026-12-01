@@ -155,21 +155,30 @@ gtk_dir = Path(temporary.name) / 'gtk-3.0'
 gtk_dir.mkdir(exist_ok=True)
 gtk_ini = gtk_dir / 'settings.ini'
 gtk_ini.write_text('[Settings]\ngtk-icon-theme-name=hicolor\n')
+gtk4_dir = Path(temporary.name) / 'gtk-4.0'
+gtk4_dir.mkdir()
+gtk4_ini = gtk4_dir / 'settings.ini'
+gtk4_ini.write_text('[Settings]\ngtk-decoration-layout=:close\n')
 window._dark_mode_checkbox.set_active(False)
 assert interface.get_string(main.GTK_THEME_KEY) == main.DELETESCAPE_THEME
 assert 'gtk-application-prefer-dark-theme=false' in gtk_ini.read_text()
+assert 'gtk-theme-name=DeletescapeUi\n' in gtk4_ini.read_text()
 
 user_css = gtk_dir / 'gtk.css'
+gtk4_css = gtk4_dir / 'gtk.css'
 existing_rules = '@define-color example #123456;\n/*\n @define-color accent #ABCDEF;\n*/\n'
 manual_accent = ' @define-color accent #765432;\n'
 user_css.write_text(existing_rules + manual_accent)
+gtk4_css.write_text(existing_rules)
 accent_button = row(window._stack.get_child_by_name('appearance'), 'Accent color').get_activatable_widget()
 for value in ('#123ABC', '#00C3FF'):
     color = Gdk.RGBA()
     color.parse(value)
     accent_button.set_rgba(color)
     accent_button.emit('color-set')
-    assert user_css.read_text() == existing_rules + manual_accent + f'@define-color accent {value}; /* Yui Settings */\n'
+    rule = f'@define-color accent {value}; /* Yui Settings */\n'
+    assert user_css.read_text() == existing_rules + manual_accent + rule
+    assert gtk4_css.read_text() == existing_rules + rule
     assert window._current_palette_color('accent', {}).equal(color)
 
 window._dark_mode_checkbox.set_active(True)
@@ -177,6 +186,8 @@ assert interface.get_string(main.GTK_THEME_KEY) == main.DELETESCAPE_DARK_THEME
 assert interface.get_string(main.COLOR_SCHEME_KEY) == 'prefer-dark'
 assert 'gtk-application-prefer-dark-theme=true' in gtk_ini.read_text()
 assert 'gtk-icon-theme-name=hicolor' in gtk_ini.read_text()
+assert 'gtk-theme-name=DeletescapeUi-Dark\n' in gtk4_ini.read_text()
+assert 'gtk-decoration-layout=:close' in gtk4_ini.read_text()
 assert window._current_palette_color('accent', {}).equal(color)
 advanced = window._stack.get_child_by_name('advanced')
 row(advanced, 'Advanced color changer').activate()
@@ -199,6 +210,12 @@ reset_colors.clicked()
 assert user_css.read_text() == (
     existing_rules
     + ' /* @define-color accent #765432; */\n'
+    + '/* @define-color bg #212335; */ /* Yui Settings */\n'
+    + '/* @define-color fg #F2F4F9; */ /* Yui Settings */\n'
+    + '/* @define-color accent #FF8800; */ /* Yui Settings */\n'
+)
+assert gtk4_css.read_text() == (
+    existing_rules
     + '/* @define-color bg #212335; */ /* Yui Settings */\n'
     + '/* @define-color fg #F2F4F9; */ /* Yui Settings */\n'
     + '/* @define-color accent #FF8800; */ /* Yui Settings */\n'

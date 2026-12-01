@@ -33,9 +33,10 @@ class ValidationTests(unittest.TestCase):
                     patch.object(provision.os, 'chown'), patch.object(provision, 'run') as run:
                 account = SimpleNamespace(pw_dir=home, pw_name='alice', pw_uid=1000, pw_gid=1000)
                 provision.apply_appearance(account, mode)
-                settings = (Path(home) / '.config/gtk-3.0/settings.ini').read_text()
-                self.assertIn(f'gtk-theme-name={theme}\n', settings)
-                self.assertIn(f'gtk-application-prefer-dark-theme={prefer_dark}\n', settings)
+                for toolkit in ('gtk-3.0', 'gtk-4.0'):
+                    settings = (Path(home) / '.config' / toolkit / 'settings.ini').read_text()
+                    self.assertIn(f'gtk-theme-name={theme}\n', settings)
+                    self.assertIn(f'gtk-application-prefer-dark-theme={prefer_dark}\n', settings)
                 values = [call.args[-2:] for call in run.call_args_list]
                 self.assertEqual(values, [('gtk-theme', theme), ('color-scheme', color_scheme)])
 

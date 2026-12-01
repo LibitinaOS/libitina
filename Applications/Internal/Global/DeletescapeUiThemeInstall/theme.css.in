@@ -1,4 +1,4 @@
-/* GTK 3.24. Container spacing and sizing belong to the application.
+/* Container spacing and sizing belong to the application.
    Geometry below is limited to controls and their internal CSS nodes. */
 * {
   box-shadow: none; text-shadow: none; -gtk-icon-shadow: none;
@@ -154,7 +154,6 @@ row:disabled { color: @muted; }
 row:focus, flowboxchild:focus { outline: 1px solid @accent; outline-offset: -1px; }
 row:selected label, row:selected .dim-label { color: @fg; }
 treeview header button { border-radius: 0; border-color: @divider; }
-treeview { -GtkTreeView-expander-size: 16; }
 .sidebar { background-color: @panel; }
 menu, .menu, popover.background {
   background-color: @panel2; color: @fg; border: 1px solid @divider;
@@ -190,4 +189,6 @@ spinner:checked { animation: spin 1s linear infinite; }
 @keyframes spin { to { -gtk-icon-transform: rotate(1turn); } }
 paned > separator { background-color: @divider; min-width: 1px; min-height: 1px; }
 rubberband { background-color: alpha(@accent, 0.2); border: 1px solid @accent; }
+/* GTK 3 only */
+treeview { -GtkTreeView-expander-size: 16; }
 *:disabled { -gtk-icon-effect: dim; }

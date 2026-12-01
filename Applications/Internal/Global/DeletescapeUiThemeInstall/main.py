@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-button, current-user GTK3 theme installer."""
+"""One-button, current-user GTK theme installer."""
 from pathlib import Path
 import os
 import shutil
@@ -55,7 +55,7 @@ def main():
         title = Gtk.Label(label='Deletescape UI')
         title.get_style_context().add_class('title')
         layout.pack_start(title, False, False, 0)
-        description = Gtk.Label(label='Install the light and dark GTK3 themes for your user.')
+        description = Gtk.Label(label='Install the light and dark themes for GTK 3 and GTK 4.')
         description.set_line_wrap(True)
         layout.pack_start(description, False, False, 0)
         button = Gtk.Button(label='Install themes')

@@ -376,8 +376,9 @@ def install_desktop_appearance(root):
     settings = ('[Settings]\ngtk-theme-name=DeletescapeUi\n'
                 'gtk-application-prefer-dark-theme=false\n')
     # Keep the GTK font fallback system-wide so provisioning can rewrite user theme settings.
-    write(root, '/etc/gtk-3.0/settings.ini', settings + f'gtk-font-name={interface_font}\n')
-    write(root, '/etc/skel/.config/gtk-3.0/settings.ini', settings)
+    for toolkit in ('gtk-3.0', 'gtk-4.0'):
+        write(root, f'/etc/{toolkit}/settings.ini', settings + f'gtk-font-name={interface_font}\n')
+        write(root, f'/etc/skel/.config/{toolkit}/settings.ini', settings)
     write(root, '/usr/share/glib-2.0/schemas/99_libitina.gschema.override',
           "[org.gnome.desktop.interface]\ngtk-theme='DeletescapeUi'\ncolor-scheme='default'\n"
           f"font-name='{interface_font}'\n")

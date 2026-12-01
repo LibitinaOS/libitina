@@ -88,13 +88,16 @@ def apply_appearance(account, mode):
     dark = mode == 'dark'
     theme = 'DeletescapeUi-Dark' if dark else 'DeletescapeUi'
     home = Path(account.pw_dir)
-    directory = home / '.config' / 'gtk-3.0'
-    directory.mkdir(parents=True, exist_ok=True)
-    settings = directory / 'settings.ini'
-    settings.write_text(f'[Settings]\ngtk-theme-name={theme}\n'
-                        f'gtk-application-prefer-dark-theme={str(dark).lower()}\n')
-    for path in (home / '.config', directory, settings):
-        os.chown(path, account.pw_uid, account.pw_gid)
+    config = home / '.config'
+    for toolkit in ('gtk-3.0', 'gtk-4.0'):
+        directory = config / toolkit
+        directory.mkdir(parents=True, exist_ok=True)
+        settings = directory / 'settings.ini'
+        settings.write_text(f'[Settings]\ngtk-theme-name={theme}\n'
+                            f'gtk-application-prefer-dark-theme={str(dark).lower()}\n')
+        for path in (directory, settings):
+            os.chown(path, account.pw_uid, account.pw_gid)
+    os.chown(config, account.pw_uid, account.pw_gid)
     # Write the user's GSettings database with their own session bus and HOME.
     for key, value in (('gtk-theme', theme),
                        ('color-scheme', 'prefer-dark' if dark else 'default')):
