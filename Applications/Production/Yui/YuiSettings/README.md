@@ -41,6 +41,11 @@ directly. Monitor edits are staged until **Apply** is selected in the header.
 In a monitor's options, enable **Custom resolution** to enter a mode such as
 `1600x900@75Hz` directly. Disable it to return to the advertised-mode dropdown.
 
+Under **Advanced → Appearance**, **GTK 4 appearance** offers Full Deletescape UI,
+Custom accent only, and Off. Custom accent only uses the saved accent with
+native GTK 4 and libadwaita styles. Off disables Yui's GTK 4 overrides. Reopen
+GTK 4 apps to apply changes.
+
 Available controls:
 
 * **About:** a Machine section shows make, model, processor and logical CPU

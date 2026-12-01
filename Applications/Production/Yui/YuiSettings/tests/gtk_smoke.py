@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import sys
 import time
 import tempfile
@@ -13,7 +14,7 @@ os.environ['GSETTINGS_BACKEND'] = 'memory'
 os.environ['XDG_CONFIG_HOME'] = temporary.name
 os.environ['XDG_DATA_HOME'] = temporary.name
 theme_source = Path(__file__).resolve().parents[4] / 'Internal/Global/DeletescapeUiThemeInstall/themes'
-(Path(temporary.name) / 'themes').symlink_to(theme_source, target_is_directory=True)
+shutil.copytree(theme_source, Path(temporary.name) / 'themes')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import gi
 gi.require_version('Gtk', '3.0')
@@ -301,6 +302,60 @@ assert all(f'@define-color {name} {value}; /* Yui Settings */' in user_css.read_
            for name, value in exported.items())
 palette_editor.response(Gtk.ResponseType.CLOSE)
 reset_colors.clicked()
+
+gtk4_choice = window._gtk4_appearance_row
+installed_theme = Path(temporary.name) / 'themes' / main.DELETESCAPE_THEME
+linked_theme = installed_theme / 'gtk-4.0/gtk.css'
+regular_css = f'@import url("{linked_theme.as_uri()}");\n' + existing_rules
+gtk4_css.write_text(regular_css + '@define-color accent #00AAFF; /* Yui Settings */\n'
+                    '@define-color bg #212335; /* Yui Settings */\n')
+gtk3_before_mode = (user_css.read_bytes(), gtk_ini.read_bytes())
+gtk4_choice.set_selected_index(1)
+assert gtk4_choice.get_active_id() == 'accent'
+assert main.gtk4_appearance.load_profile() == ('accent', {'accent': '#00AAFF', 'bg': '#212335'})
+assert '@define-color accent_bg_color #00AAFF;' in gtk4_css.read_text()
+assert '@define-color bg ' not in gtk4_css.read_text()
+assert 'DeletescapeUi/gtk-4.0/' not in gtk4_css.read_text()
+assert existing_rules in gtk4_css.read_text()
+assert 'gtk-theme-name=Adwaita\n' in gtk4_ini.read_text()
+assert interface.get_string(main.GTK_THEME_KEY) == 'DeletescapeUi-GTK3'
+alias = Path(temporary.name) / 'themes/DeletescapeUi-GTK3'
+assert (alias / 'gtk-3.0').resolve() == (installed_theme / 'gtk-3.0').resolve()
+assert not (alias / 'gtk-4.0').exists()
+assert (user_css.read_bytes(), gtk_ini.read_bytes()) == gtk3_before_mode
+
+gtk4_choice.set_selected_index(2)
+assert gtk4_choice.get_active_id() == 'off'
+assert '@define-color accent_bg_color' not in gtk4_css.read_text()
+assert existing_rules in gtk4_css.read_text()
+window._dark_mode_checkbox.set_active(True)
+assert interface.get_string(main.GTK_THEME_KEY) == 'DeletescapeUi-Dark-GTK3'
+assert 'gtk-theme-name=Adwaita-dark\n' in gtk4_ini.read_text()
+window._apply_palette({'accent': '#AA0066'})
+assert '@define-color accent_bg_color' not in gtk4_css.read_text()
+gtk4_choice.set_selected_index(1)
+assert '@define-color accent_bg_color #AA0066;' in gtk4_css.read_text()
+gtk4_choice.set_selected_index(0)
+assert gtk4_choice.get_active_id() == 'full'
+assert 'DeletescapeUi-Dark/gtk-4.0/gtk.css' in gtk4_css.read_text()
+assert '@define-color accent #AA0066;' in gtk4_css.read_text()
+assert '@define-color bg #212335;' in gtk4_css.read_text()
+assert interface.get_string(main.GTK_THEME_KEY) == main.DELETESCAPE_DARK_THEME
+window._dark_mode_checkbox.set_active(False)
+assert 'DeletescapeUi/gtk-4.0/gtk.css' in gtk4_css.read_text()
+reset_colors.clicked()
+assert main.gtk4_appearance.load_profile() == ('full', {})
+assert '@define-color accent #AA0066;' not in gtk4_css.read_text()
+gtk4_before_error = (gtk4_css.read_bytes(), gtk4_ini.read_bytes())
+with patch.object(main.gtk4_appearance, 'save_profile', side_effect=OSError('Read-only config')):
+    with patch.object(window, '_show_appearance_error') as show_error:
+        gtk4_choice.set_selected_index(2)
+        show_error.assert_called_once()
+assert gtk4_choice.get_active_id() == 'full'
+assert interface.get_string(main.GTK_THEME_KEY) == main.DELETESCAPE_THEME
+assert (gtk4_css.read_bytes(), gtk4_ini.read_bytes()) == gtk4_before_error
+print('GTK 4 appearance modes preserve GTK 3 and save, suspend, and reset the custom accent', flush=True)
+
 window.get_settings().reset_property('gtk-theme-name')
 window.get_settings().reset_property('gtk-application-prefer-dark-theme')
 interface.set_string(main.GTK_THEME_KEY, original_theme)
