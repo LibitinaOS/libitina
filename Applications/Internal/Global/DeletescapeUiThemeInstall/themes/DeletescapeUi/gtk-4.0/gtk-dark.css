@@ -256,6 +256,56 @@ windowcontrols button {
 windowcontrols button:hover { background-color: @panel2; border-color: @divider; }
 windowcontrols button > image { background-color: transparent; padding: 0; }
 
+/* Nautilus sizes its location stack to the tallest page, including search. */
+.nautilus-pathbar,
+.nautilus-pathbar + box.linked,
+entry.nautilus-query-editor {
+  min-height: 2.5em;
+  margin: 0;
+  border: none;
+  border-radius: 2px;
+  background-color: @panel2;
+  box-shadow: inset 0 0 0 1px @divider;
+}
+.nautilus-pathbar + box.linked:focus-within,
+entry.nautilus-query-editor:focus-within {
+  box-shadow: inset 0 0 0 1px @accent;
+  outline: none;
+}
+.nautilus-pathbar .nautilus-path-button,
+.nautilus-pathbar > menubutton > button,
+.nautilus-pathbar + box.linked > button,
+.nautilus-pathbar + box.linked > entry {
+  min-height: 0;
+  padding: 0 8px;
+  margin: 0;
+  border: none;
+  border-radius: 2px;
+  background: none;
+  box-shadow: none;
+}
+.nautilus-pathbar > menubutton > button,
+.nautilus-pathbar + box.linked > button {
+  min-width: 2.5em;
+  padding: 0;
+}
+.nautilus-pathbar .nautilus-path-button:hover,
+.nautilus-pathbar > menubutton > button:hover,
+.nautilus-pathbar > menubutton > button:checked,
+.nautilus-pathbar + box.linked > button:hover {
+  background-color: alpha(@fg, 0.1);
+}
+.nautilus-pathbar + box.linked > entry:focus-within { outline: none; }
+entry.nautilus-query-editor {
+  padding: 0 4px;
+}
+entry.nautilus-query-editor > button,
+entry.nautilus-query-editor > menubutton > button {
+  min-height: 0;
+  margin: 0;
+  padding: 0 4px;
+}
+
 dropdown > button {
   background-color: transparent; color: @fg; border: 1px solid @muted;
   border-radius: 2px; padding: 6px 10px; min-height: 22px;
