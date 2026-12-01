@@ -1,0 +1,8 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Peppy
+Comment=Dean Herbert
+Categories=System;PackageManager;
+X-Purism-FormFactor=Workstation;Mobile;
+StartupWMClass=org.libitina.Peppy
