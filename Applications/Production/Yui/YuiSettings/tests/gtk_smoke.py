@@ -220,6 +220,28 @@ assert gtk4_css.read_text() == (
     + '/* @define-color fg #F2F4F9; */ /* Yui Settings */\n'
     + '/* @define-color accent #FF8800; */ /* Yui Settings */\n'
 )
+
+linked_stylesheet = gtk4_dir / 'linked.css'
+theme_path = Path(temporary.name) / 'linked theme' / 'gtk.css'
+theme_path.parent.mkdir()
+theme_css = (theme_source / main.DELETESCAPE_DARK_THEME / 'gtk-4.0/gtk.css').read_bytes()
+theme_path.write_bytes(theme_css)
+linked_stylesheet.symlink_to(Path('..') / theme_path.parent.name / theme_path.name)
+assert main.update_palette_stylesheet(linked_stylesheet, None) == set()
+assert linked_stylesheet.is_symlink() and theme_path.read_bytes() == theme_css
+assert main.update_palette_stylesheet(linked_stylesheet, {'accent': '#00AAFF'}) == {'accent'}
+theme_import = f'@import url("{theme_path.as_uri()}");\n'
+assert linked_stylesheet.read_text() == theme_import + '@define-color accent #00AAFF; /* Yui Settings */\n'
+assert main.update_palette_stylesheet(linked_stylesheet, None) == {'accent'}
+assert linked_stylesheet.read_text() == theme_import + '/* @define-color accent #00AAFF; */ /* Yui Settings */\n'
+assert theme_path.read_bytes() == theme_css
+
+copied_stylesheet = gtk4_dir / 'copied.css'
+copied_stylesheet.write_bytes(theme_css)
+main.update_palette_stylesheet(copied_stylesheet, {'accent': '#00AAFF'})
+assert main.update_palette_stylesheet(copied_stylesheet, None) == {'accent'}
+assert copied_stylesheet.read_bytes() == theme_css + b'/* @define-color accent #00AAFF; */ /* Yui Settings */\n'
+
 default_accent = Gdk.RGBA()
 default_accent.parse(main.DEFAULT_ACCENT)
 assert accent_button.get_rgba().equal(default_accent)
