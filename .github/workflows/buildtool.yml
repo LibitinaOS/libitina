@@ -23,6 +23,18 @@ jobs:
             runner: ubuntu-26.04-arm
         build:
           - variant: main
+            format: img
+            flags: ''
+          - variant: main-recovery
+            format: img
+            flags: --recovery
+          - variant: holo
+            format: img
+            flags: --holo
+          - variant: holo-recovery
+            format: img
+            flags: --holo --recovery
+          - variant: main
             format: qcow2
             flags: ''
           - variant: main-recovery
@@ -73,8 +85,11 @@ jobs:
       - name: Upload image
         uses: actions/upload-artifact@v7
         with:
+          name: ${{ env.ARTIFACT }}
           path: ${{ runner.temp }}/${{ env.ARTIFACT }}
-          archive: false
+          # Compress raw images so their unallocated space stays small in downloads.
+          archive: ${{ matrix.build.format == 'img' }}
+          compression-level: 1
           if-no-files-found: error
           overwrite: true
           retention-days: 7
