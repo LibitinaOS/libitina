@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    name: ${{ matrix.release }} / ${{ matrix.target.arch }} / ${{ matrix.build.variant }} (${{ matrix.build.format }})
+    name: ${{ matrix.release }} / ${{ matrix.target.arch }} / ${{ matrix.build.variant }} (${{ matrix.build.format }})${{ matrix.debug && ' [debug]' || '' }}
     runs-on: ${{ matrix.target.runner }}
     strategy:
       fail-fast: false
@@ -55,9 +55,10 @@ jobs:
           - variant: holo
             format: zip
             flags: --holo
+        debug: [false, true]
 
     env:
-      ARTIFACT: libitina-${{ matrix.release }}-${{ matrix.target.arch }}-${{ matrix.build.variant }}.${{ matrix.build.format }}
+      ARTIFACT: libitina-${{ matrix.release }}-${{ matrix.target.arch }}-${{ matrix.build.variant }}${{ matrix.debug && '-debug' || '' }}.${{ matrix.build.format }}
 
     steps:
       - uses: actions/checkout@v7
@@ -77,8 +78,12 @@ jobs:
           ARCH: ${{ matrix.target.arch }}
           FORMAT: ${{ matrix.build.format }}
           BUILD_FLAGS: ${{ matrix.build.flags }}
+          DEBUG_BUILD: ${{ matrix.debug }}
         run: |
           read -r -a flags <<< "$BUILD_FLAGS"
+          if [[ "$DEBUG_BUILD" == true ]]; then
+            flags+=(--debug)
+          fi
           sudo python3 BuildTool/main.py "$FORMAT" "$RUNNER_TEMP/$ARTIFACT" \
             --work-dir "$RUNNER_TEMP" --release "$RELEASE" --arch "$ARCH" "${flags[@]}"
 
