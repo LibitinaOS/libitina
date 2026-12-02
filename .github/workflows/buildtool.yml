@@ -1,0 +1,80 @@
+name: BuildTool
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.release }} / ${{ matrix.target.arch }} / ${{ matrix.build.variant }} (${{ matrix.build.format }})
+    runs-on: ${{ matrix.target.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        release: [trixie, forky]
+        target:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+        build:
+          - variant: main
+            format: qcow2
+            flags: ''
+          - variant: main-recovery
+            format: qcow2
+            flags: --recovery
+          - variant: holo
+            format: qcow2
+            flags: --holo
+          - variant: holo-recovery
+            format: qcow2
+            flags: --holo --recovery
+          - variant: main
+            format: zip
+            flags: ''
+          - variant: recovery
+            format: zip
+            flags: --recovery
+          - variant: holo
+            format: zip
+            flags: --holo
+
+    env:
+      ARTIFACT: libitina-${{ matrix.release }}-${{ matrix.target.arch }}-${{ matrix.build.variant }}.${{ matrix.build.format }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            debian-archive-keyring debootstrap dosfstools e2fsprogs parted qemu-utils squashfs-tools
+
+      - name: Build image
+        shell: bash
+        env:
+          RELEASE: ${{ matrix.release }}
+          ARCH: ${{ matrix.target.arch }}
+          FORMAT: ${{ matrix.build.format }}
+          BUILD_FLAGS: ${{ matrix.build.flags }}
+        run: |
+          read -r -a flags <<< "$BUILD_FLAGS"
+          sudo python3 BuildTool/main.py "$FORMAT" "$RUNNER_TEMP/$ARTIFACT" \
+            --work-dir "$RUNNER_TEMP" --release "$RELEASE" --arch "$ARCH" "${flags[@]}"
+
+      - name: Upload image
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/${{ env.ARTIFACT }}
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
