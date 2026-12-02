@@ -41,6 +41,7 @@ class HoloTests(unittest.TestCase):
     def test_session_prefers_gamescope_and_falls_back_to_labwc(self):
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(builder, 'seed_holo_steam') as seed, \
+                patch.object(builder, 'update_holo_steam') as update, \
                 patch.object(builder, 'run',
                              return_value=SimpleNamespace(stdout='  Candidate: 3.16.22\n')) as run:
             root = Path(directory)
@@ -49,10 +50,7 @@ class HoloTests(unittest.TestCase):
             self.assertIn('gamescope', run.call_args_list[1].args)
             self.assertIn('lsof', run.call_args_list[1].args)
             self.assertIn('xvfb', run.call_args_list[1].args)
-            run.assert_any_call('chroot', root, 'runuser', '-u', 'steamos', '--',
-                                'timeout', '--kill-after=30s', '20m', 'xvfb-run', '-a',
-                                '/usr/local/bin/libitina-steam', '-clientbeta', 'steamdeck_publicbeta',
-                                '-forcesteamupdate', '-exitsteam')
+            update.assert_called_once_with(root)
             run.assert_any_call('chroot', root, 'useradd', '--create-home', '--user-group',
                                 '--shell', '/bin/bash', 'steamos')
             run.assert_any_call('chroot', root, 'chpasswd', input='steamos:gaben\n')
@@ -130,6 +128,45 @@ class HoloTests(unittest.TestCase):
             self.assertEqual(result, 0)
             self.assertIn('labwc labwc --session /usr/bin/foot', log)
             self.assertNotIn('libitina-steam', log)
+
+    def test_amd64_update_uses_noninteractive_zenity_and_cleans_it_up(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'tmp').mkdir()
+            as_steamos = ('chroot', root, 'runuser', '-u', 'steamos', '--')
+
+            def run_update(*args, **kwargs):
+                if args[6] == 'sh':
+                    return
+                self.assertEqual(args[:10], (*as_steamos, 'timeout', '--kill-after=30s', '20m', 'env'))
+                self.assertEqual(args[11:], ('dbus-run-session', '--', 'xvfb-run', '-a',
+                                             '/usr/local/bin/libitina-steam', '-clientbeta',
+                                             'steamdeck_publicbeta', '-forcesteamupdate', '-exitsteam'))
+                self.assertEqual(kwargs['stdin'], subprocess.DEVNULL)
+                guest_dir = args[10].removeprefix('PATH=').split(':', 1)[0]
+                zenity = root / guest_dir.lstrip('/') / 'zenity'
+                self.assertEqual(zenity.parent.stat().st_mode & 0o777, 0o755)
+                progress = subprocess.run([zenity, '--auto-close', '--progress'], input='20\n100\n',
+                                          capture_output=True, text=True, check=True, timeout=5)
+                self.assertEqual(progress.stdout.splitlines(), [
+                    'Steam Zenity argument: --auto-close', 'Steam Zenity argument: --progress',
+                    '20', '100',
+                ])
+                message = subprocess.run([zenity, '--error', '--text=Steam setup failed', '--width=450'],
+                                         capture_output=True, text=True, check=True, timeout=5)
+                self.assertEqual(message.stdout.splitlines(), [
+                    'Steam Zenity argument: --error', 'Steam Zenity argument: --text=Steam setup failed',
+                    'Steam Zenity argument: --width=450',
+                ])
+                self.assertEqual(message.stderr, '')
+
+            with patch.object(builder, 'run', side_effect=run_update) as run:
+                builder.update_holo_steam(root)
+                self.assertEqual(run.call_count, 2)
+                manifest_check = run.call_args.args
+                self.assertEqual(manifest_check[:8], (*as_steamos, 'sh', '-ec'))
+                self.assertIn('steam_client_*.installed', manifest_check[-1])
+            self.assertEqual(list((root / 'tmp').iterdir()), [])
 
     def test_arm64_client_is_configured_after_verified_extraction(self):
         archive = b'steam archive'

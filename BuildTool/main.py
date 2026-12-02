@@ -497,9 +497,25 @@ exit 42
 def update_holo_steam(root):
     # Use Steam's updater so the image also contains its installed package state.
     as_steamos = ('chroot', root, 'runuser', '-u', 'steamos', '--')
-    run(*as_steamos, 'timeout', '--kill-after=30s', '20m', 'xvfb-run', '-a',
-        '/usr/local/bin/libitina-steam', '-clientbeta', STEAM_CLIENT_BETA,
-        '-forcesteamupdate', '-exitsteam')
+    # Steam discovers Zenity on PATH and waits for it during runtime setup.
+    # Send dialog arguments and progress to the build log.
+    with tempfile.TemporaryDirectory(prefix='steam-update-', dir=root / 'tmp') as directory:
+        update_dir = Path(directory)
+        update_dir.chmod(0o755)
+        write(update_dir, '/zenity', '''#!/bin/sh
+printf 'Steam Zenity argument: %s\\n' "$@"
+for argument do
+    if [ "$argument" = --progress ]; then
+        exec cat
+    fi
+done
+''', 0o755)
+        guest_dir = '/' + update_dir.relative_to(root).as_posix()
+        run(*as_steamos, 'timeout', '--kill-after=30s', '20m', 'env',
+            f'PATH={guest_dir}:/usr/sbin:/usr/bin:/sbin:/bin',
+            'dbus-run-session', '--', 'xvfb-run', '-a', '/usr/local/bin/libitina-steam',
+            '-clientbeta', STEAM_CLIENT_BETA, '-forcesteamupdate', '-exitsteam',
+            stdin=subprocess.DEVNULL)
     run(*as_steamos, 'sh', '-ec', '''
 for manifest in "$HOME"/.local/share/Steam/package/steam_client_*.installed; do
     if [ -s "$manifest" ]; then
