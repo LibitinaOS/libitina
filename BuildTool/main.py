@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Build Debian rootfs ZIPs, expandable raw images, or sparse 20-GiB QCOW2 disks.
+"""Build Debian rootfs tarballs, expandable raw images, or sparse 20-GiB QCOW2 disks.
 
 Linux amd64/arm64 host, root privileges, Debian amd64/arm64 guest, UEFI boot.
 Cross builds require QEMU user emulation registered with binfmt_misc (F flag).
 Host requires: debootstrap, coreutils, mount, util-linux, parted, udev,
                e2fsprogs, dosfstools, qemu-utils (for qcow2), git, python3,
-               squashfs-tools (for --recovery), sfdisk (for --rootless).
+               GNU tar and gzip (for tar.gz), squashfs-tools (for --recovery),
+               sfdisk (for --rootless).
 Guest packages (including GRUB) are installed automatically.
 
 WARNING: Builds use loop devices and mount namespaces; run on a trusted Linux host.
@@ -25,7 +26,6 @@ import socket
 import subprocess
 import sys
 import tempfile
-import zipfile
 
 GIB = 1024 ** 3
 MIB = 1024 ** 2
@@ -786,24 +786,15 @@ touch /var/lib/home-partition-expanded
     link.symlink_to('../expand-home.service')
 
 
-def make_zip(root, output):
-    # ZIP does not faithfully represent all Unix metadata (e.g. device nodes,
-    # ownership, capabilities). This is a convenience archive, not a perfect backup.
-    with zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_DEFLATED,
-                         compresslevel=6, allowZip64=True) as z:
-        for base, dirs, files in os.walk(root, followlinks=False):
-            for name in dirs + files:
-                p = Path(base) / name
-                rel = p.relative_to(root).as_posix()
-                if p.is_symlink():
-                    info = zipfile.ZipInfo(rel)
-                    info.create_system = 3
-                    info.external_attr = (p.lstat().st_mode & 0xFFFF) << 16
-                    z.writestr(info, os.readlink(p))
-                elif p.is_file():
-                    z.write(p, rel)
-                elif p.is_dir():
-                    z.write(p, rel + '/')
+def make_tarball(root, output):
+    with output.open('xb') as archive:
+        try:
+            run('tar', '--create', '--gzip', '--file=-', '--format=pax',
+                '--numeric-owner', '--acls', '--xattrs', '--sparse',
+                '--directory', root, '.', stdout=archive)
+        except BaseException:
+            output.unlink()
+            raise
 
 
 def create_raw(path, size_gib, root_gib, recovery=False):
@@ -915,7 +906,7 @@ def finalize_output(output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('format', choices=['zip', 'img', 'qcow2'])
+    parser.add_argument('format', choices=['tar.gz', 'img', 'qcow2'])
     parser.add_argument('output', type=Path)
     parser.add_argument('--arch', choices=TARGETS, default='amd64',
                         help='guest architecture (default amd64); supports cross builds')
@@ -927,7 +918,7 @@ def main():
     parser.add_argument('--root-size', type=int, default=10,
                         help='system partition size in GiB (default 10)')
     parser.add_argument('--recovery', action='store_true',
-                        help='build a RecoveryOS ZIP or add a bootable recovery partition to a disk')
+                        help='build a RecoveryOS tarball or add a bootable recovery partition to a disk')
     parser.add_argument('--rootless', action='store_true',
                         help='use a read-only system partition with a persistent /home-backed overlay (img and qcow2)')
     parser.add_argument('--holo', action='store_true',
@@ -944,12 +935,13 @@ def main():
                         help='allow /tmp and RAM filesystems; default to TMPDIR when --work-dir is omitted')
     parser.add_argument('--_mount-namespace', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
+    is_archive = args.format == 'tar.gz'
     if args.holo_autologin and not args.holo:
         parser.error('--holo-autologin requires --holo')
-    if args.rootless and args.format == 'zip':
+    if args.rootless and is_archive:
         parser.error('--rootless requires an img or qcow2 disk image')
-    if args.holo and args.recovery and args.format == 'zip':
-        parser.error('--holo requires a main system image; ZIP with --recovery contains RecoveryOS only')
+    if args.holo and args.recovery and is_archive:
+        parser.error('--holo requires a main system image. tar.gz with --recovery contains RecoveryOS only')
     if os.geteuid() != 0:
         parser.error('must run as root on Linux')
     if sys.platform != 'linux':
@@ -962,21 +954,23 @@ def main():
     if args.size is None:
         args.size = 20 if args.format == 'qcow2' else 16
     recovery_mib = RECOVERY_MIB if args.recovery else 0
-    if args.format != 'zip' and args.size * 1024 <= 513 + args.root_size * 1024 + recovery_mib + 512:
+    if not is_archive and args.size * 1024 <= 513 + args.root_size * 1024 + recovery_mib + 512:
         extra = ' + 2 GiB for RecoveryOS' if args.recovery else ''
         parser.error(f'image too small: need ESP + root{extra} + at least 512 MiB for /home')
     commands = ['debootstrap', 'chroot', 'mount', 'umount', 'git', 'findmnt']
-    if args.format != 'zip':
+    if is_archive:
+        commands += ['tar', 'gzip']
+    else:
         commands += ['parted', 'losetup', 'udevadm', 'mkfs.vfat', 'mkfs.ext4']
     if args.rootless:
         commands.append('sfdisk')
-    if args.format != 'zip' and (args.rootless or args.recovery):
+    if not is_archive and (args.rootless or args.recovery):
         commands.append('blkid')
     if args.format == 'qcow2':
         commands.append('qemu-img')
     if args.recovery:
         commands.append('mksquashfs')
-        if args.format != 'zip':
+        if not is_archive:
             commands += ['cp', 'dd']
     for command in commands:
         require(command)
@@ -994,12 +988,12 @@ def main():
     with build_directory(work_dir) as temp:
         root = Path(temp) / 'root'
         root.mkdir()
-        if args.format == 'zip' and args.recovery:
-            make_zip(build_recovery(temp, args), args.output)
-        elif args.format == 'zip':
+        if is_archive and args.recovery:
+            make_tarball(build_recovery(temp, args), args.output)
+        elif is_archive:
             bootstrap(root, args)
             install_guest(root, args, False)
-            make_zip(root, args.output)
+            make_tarball(root, args.output)
         else:
             raw = args.output if args.format == 'img' else Path(temp) / 'disk.img'
             build_disk(root, args, raw, args.format == 'img')

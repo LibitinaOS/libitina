@@ -10,9 +10,9 @@ from test_cleanup import builder
 
 
 class RootlessTests(unittest.TestCase):
-    def test_rejects_zip_before_starting_the_build(self):
+    def test_rejects_tarball_before_starting_the_build(self):
         result = subprocess.run(
-            [builder.sys.executable, builder.__file__, 'zip', 'output.zip', '--rootless'],
+            [builder.sys.executable, builder.__file__, 'tar.gz', 'output.tar.gz', '--rootless'],
             capture_output=True, text=True,
         )
         self.assertEqual(result.returncode, 2)

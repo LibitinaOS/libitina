@@ -20,7 +20,7 @@ jobs:
             runner: ubuntu-26.04
           - arch: arm64
             runner: ubuntu-26.04-arm
-        format: [img, qcow2, zip]
+        format: [img, qcow2, tar.gz]
         variant: [main, main-recovery, holo, holo-recovery, recovery]
         debug: [false, true]
         rootless: [false, true]
@@ -29,11 +29,11 @@ jobs:
             variant: recovery
           - format: qcow2
             variant: recovery
-          - format: zip
+          - format: tar.gz
             variant: main-recovery
-          - format: zip
+          - format: tar.gz
             variant: holo-recovery
-          - format: zip
+          - format: tar.gz
             rootless: true
 
     env:
@@ -48,7 +48,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            debian-archive-keyring debootstrap dosfstools e2fsprogs fdisk parted qemu-utils squashfs-tools
+            debian-archive-keyring debootstrap dosfstools e2fsprogs fdisk gzip parted qemu-utils squashfs-tools tar
 
       - name: Build image
         shell: bash

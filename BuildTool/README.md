@@ -12,7 +12,7 @@ The light `DeletescapeUi` theme is the default through GTK settings and GSetting
 Skeleton home settings apply it to `defaultuser0` and accounts created by setup.
 
 Run on a Linux amd64 or arm64 host as root. The default target remains amd64.
-ZIP, raw IMG and QCOW2 outputs support `--arch amd64` and `--arch arm64`.
+Tarballs, raw IMG and QCOW2 outputs support `--arch amd64` and `--arch arm64`.
 Completed output files belong to the user and group that invoked `sudo`, with
 permissions `0644` (owner read/write, everyone else read). When run directly as
 root, output files remain owned by root.
@@ -20,7 +20,7 @@ root, output files remain owned by root.
 On Debian, install the common host tools:
 
 ```sh
-sudo apt install python3 git debootstrap coreutils mount util-linux parted udev e2fsprogs dosfstools qemu-utils
+sudo apt install python3 git debootstrap coreutils mount util-linux parted udev e2fsprogs dosfstools qemu-utils tar gzip
 ```
 
 To cross-build on Debian Trixie, also enable QEMU user emulation:
@@ -40,7 +40,17 @@ loop devices, and filesystem mounts.
 ```sh
 sudo python3 BuildTool/main.py qcow2 ./libitina-arm64.qcow2 --arch arm64
 sudo python3 BuildTool/main.py img ./libitina-arm64.img --arch arm64
-sudo python3 BuildTool/main.py zip ./libitina-arm64.zip --arch arm64
+sudo python3 BuildTool/main.py tar.gz ./libitina-arm64.tar.gz --arch arm64
+```
+
+Root filesystem tarballs preserve numeric ownership, permissions, links, device
+nodes, ACLs and extended attributes such as file capabilities. To restore that
+metadata, extract as root into an empty directory on a filesystem that supports it.
+
+```sh
+mkdir libitina-root
+sudo tar --extract --gzip --file=libitina-arm64.tar.gz --directory=libitina-root \
+  --numeric-owner --same-permissions --acls --xattrs --xattrs-include='*'
 ```
 
 Cross builds use debootstrap's foreign stage followed by an emulated second stage.
@@ -102,9 +112,7 @@ recent session. SSH login for `steamos` uses a public key from
 
 Use amd64 for Steam Deck and Steam Machine development and arm64 for Steam
 Frame development. These are generic UEFI images. Device boot, Frame VR
-integration, and game compatibility still need hardware validation. Use a disk
-image to preserve ownership or restore ownership from the guest's account
-database after extracting a rootfs ZIP.
+integration, and game compatibility still need hardware validation.
 
 ## Semi-immutable disk images
 
@@ -155,7 +163,7 @@ Install `squashfs-tools` on the build host, then pass `--recovery`:
 ```sh
 sudo apt install squashfs-tools
 sudo python3 BuildTool/main.py qcow2 ./libitina.qcow2 --recovery --hostname libitina
-sudo python3 BuildTool/main.py zip ./recovery.zip --recovery --hostname libitina
+sudo python3 BuildTool/main.py tar.gz ./recovery.tar.gz --recovery --hostname libitina
 ```
 
 IMG and QCOW2 builds reserve 2 GiB for a separate RecoveryOS partition. Select
@@ -165,7 +173,7 @@ partition comes before `/home`, so `/home` can still expand on a flashed IMG.
 These builds download the Debian base once and copy it locally before installing
 each system's packages.
 
-A ZIP build with `--recovery` contains the standalone RecoveryOS
+A tarball build with `--recovery` contains the standalone RecoveryOS
 `recovery.squashfs`, `vmlinuz`, and `initrd.img`. To boot it with your own
 bootloader, place the SquashFS image on a dedicated partition and boot the
 included kernel and initramfs with `root=PARTUUID=<partition-uuid> rootfstype=squashfs ro`.

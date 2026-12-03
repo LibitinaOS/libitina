@@ -81,7 +81,7 @@ class ArchitectureTests(unittest.TestCase):
                 patch.object(builder, 'run', return_value=SimpleNamespace(stdout='test\n')) as run:
             root = Path(temp)
             args = SimpleNamespace(arch='arm64', release='trixie', mirror='http://example.test',
-                                   output=root / 'output.zip', hostname='guest')
+                                   output=root / 'output.tar.gz', hostname='guest')
             builder.bootstrap(root, args)
             calls = [call.args for call in run.call_args_list]
             first = next(call for call in calls if call[0] == 'debootstrap')
