@@ -139,8 +139,9 @@ class HoloTests(unittest.TestCase):
                 if args[6] == 'sh':
                     return
                 self.assertEqual(args[:10], (*as_steamos, 'timeout', '--kill-after=30s', '20m', 'env'))
-                self.assertEqual(args[11:], ('dbus-run-session', '--', 'xvfb-run', '-a',
-                                             '/usr/local/bin/libitina-steam', '-clientbeta',
+                self.assertEqual(args[11:], ('STEAM_RUNTIME_LOGGER=0', 'dbus-run-session', '--',
+                                             'xvfb-run', '-a', '/usr/local/bin/libitina-steam',
+                                             '--run', './ubuntu12_32/steam', '-clientbeta',
                                              'steamdeck_publicbeta', '-forcesteamupdate', '-exitsteam'))
                 self.assertEqual(kwargs['stdin'], subprocess.DEVNULL)
                 guest_dir = args[10].removeprefix('PATH=').split(':', 1)[0]
