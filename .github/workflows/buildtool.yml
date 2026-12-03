@@ -1,5 +1,4 @@
-name: BuildTool
-
+name: Build images
 on:
   push:
     branches: [main]
@@ -10,7 +9,7 @@ permissions:
 
 jobs:
   build:
-    name: ${{ matrix.release }} / ${{ matrix.target.arch }} / ${{ matrix.build.variant }} (${{ matrix.build.format }})${{ matrix.debug && ' [debug]' || '' }}
+    name: ${{ matrix.release }} / ${{ matrix.target.arch }} / ${{ matrix.variant }} (${{ matrix.format }})${{ matrix.rootless && ' [rootless]' || '' }}${{ matrix.debug && ' [debug]' || '' }}
     runs-on: ${{ matrix.target.runner }}
     strategy:
       fail-fast: false
@@ -21,44 +20,24 @@ jobs:
             runner: ubuntu-26.04
           - arch: arm64
             runner: ubuntu-26.04-arm
-        build:
-          - variant: main
-            format: img
-            flags: ''
-          - variant: main-recovery
-            format: img
-            flags: --recovery
-          - variant: holo
-            format: img
-            flags: --holo
-          - variant: holo-recovery
-            format: img
-            flags: --holo --recovery
-          - variant: main
-            format: qcow2
-            flags: ''
-          - variant: main-recovery
-            format: qcow2
-            flags: --recovery
-          - variant: holo
-            format: qcow2
-            flags: --holo
-          - variant: holo-recovery
-            format: qcow2
-            flags: --holo --recovery
-          - variant: main
-            format: zip
-            flags: ''
-          - variant: recovery
-            format: zip
-            flags: --recovery
-          - variant: holo
-            format: zip
-            flags: --holo
+        format: [img, qcow2, zip]
+        variant: [main, main-recovery, holo, holo-recovery, recovery]
         debug: [false, true]
+        rootless: [false, true]
+        exclude:
+          - format: img
+            variant: recovery
+          - format: qcow2
+            variant: recovery
+          - format: zip
+            variant: main-recovery
+          - format: zip
+            variant: holo-recovery
+          - format: zip
+            rootless: true
 
     env:
-      ARTIFACT: libitina-${{ matrix.release }}-${{ matrix.target.arch }}-${{ matrix.build.variant }}${{ matrix.debug && '-debug' || '' }}.${{ matrix.build.format }}
+      ARTIFACT: libitina-${{ matrix.release }}-${{ matrix.target.arch }}-${{ matrix.variant }}${{ matrix.rootless && '-rootless' || '' }}${{ matrix.debug && '-debug' || '' }}.${{ matrix.format }}
 
     steps:
       - uses: actions/checkout@v7
@@ -69,18 +48,28 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            debian-archive-keyring debootstrap dosfstools e2fsprogs parted qemu-utils squashfs-tools
+            debian-archive-keyring debootstrap dosfstools e2fsprogs fdisk parted qemu-utils squashfs-tools
 
       - name: Build image
         shell: bash
         env:
           RELEASE: ${{ matrix.release }}
           ARCH: ${{ matrix.target.arch }}
-          FORMAT: ${{ matrix.build.format }}
-          BUILD_FLAGS: ${{ matrix.build.flags }}
+          FORMAT: ${{ matrix.format }}
+          VARIANT: ${{ matrix.variant }}
           DEBUG_BUILD: ${{ matrix.debug }}
+          ROOTLESS: ${{ matrix.rootless }}
         run: |
-          read -r -a flags <<< "$BUILD_FLAGS"
+          flags=()
+          if [[ "$VARIANT" == holo* ]]; then
+            flags+=(--holo)
+          fi
+          if [[ "$VARIANT" == *recovery ]]; then
+            flags+=(--recovery)
+          fi
+          if [[ "$ROOTLESS" == true ]]; then
+            flags+=(--rootless)
+          fi
           if [[ "$DEBUG_BUILD" == true ]]; then
             flags+=(--debug)
           fi
@@ -93,7 +82,7 @@ jobs:
           name: ${{ env.ARTIFACT }}
           path: ${{ runner.temp }}/${{ env.ARTIFACT }}
           # Compress raw images so their unallocated space stays small in downloads.
-          archive: ${{ matrix.build.format == 'img' }}
+          archive: ${{ matrix.format == 'img' }}
           compression-level: 1
           if-no-files-found: error
           overwrite: true
