@@ -138,6 +138,11 @@ class HoloTests(unittest.TestCase):
             with self.subTest(valid=valid), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 (root / 'tmp').mkdir()
+                steam = root / 'home/steamos/.local/share/Steam'
+                launchers = {'steam.sh': b'#!/bin/bash\n',
+                             'ubuntu12_32/steam': b'\x7fELF',
+                             'steamrt64/steamwebhelper': b'\x7fELF'}
+                assets = {'public/README': b'Steam', 'steamrt64/example.so': b'\x7fELF'}
 
                 def stage_client(*args, **kwargs):
                     if args[2:6] != ('runuser', '-u', 'steamos', '--'):
@@ -146,6 +151,14 @@ class HoloTests(unittest.TestCase):
                     command = args[6]
                     self.assertIn(command, {'mkdir', 'curl', 'dpkg-deb', 'cp', 'tar',
                                             'bsdtar', 'test', 'tee', 'ln'})
+                    if command == 'bsdtar' and Path(args[8]).name == files[0]:
+                        for name, contents in (launchers | assets).items():
+                            path = steam / name
+                            path.parent.mkdir(parents=True, exist_ok=True)
+                            path.write_bytes(contents)
+                            path.chmod(0o644)
+                    if command == 'test':
+                        subprocess.run(['test', '-x', root / args[-1].lstrip('/')], check=True)
                     if command != 'curl':
                         return
                     if '-o' not in args:
@@ -163,6 +176,10 @@ class HoloTests(unittest.TestCase):
                         self.assertEqual([Path(args[8]).name for args in extractions], files[:-1])
                         run.assert_any_call('chroot', root, 'runuser', '-u', 'steamos', '--',
                                             'test', '-x', '/home/steamos/.local/share/Steam/ubuntu12_32/steam')
+                        for name in launchers:
+                            self.assertEqual((steam / name).stat().st_mode & 0o777, 0o744)
+                        for name in assets:
+                            self.assertEqual((steam / name).stat().st_mode & 0o777, 0o644)
                     else:
                         with self.assertRaisesRegex(RuntimeError, 'checksum mismatch'):
                             builder.seed_holo_steam(root, 'amd64')

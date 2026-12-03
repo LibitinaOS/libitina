@@ -385,6 +385,17 @@ def install_desktop_appearance(root):
     run('chroot', root, 'glib-compile-schemas', '/usr/share/glib-2.0/schemas')
 
 
+def restore_amd64_steam_executables(steam):
+    # Valve's amd64 ZIPs omit Unix execute bits on launchers and helpers.
+    for path in steam.rglob('*'):
+        if path.suffix not in ('', '.sh') or path.is_symlink() or not path.is_file():
+            continue
+        with path.open('rb') as payload:
+            header = payload.read(4)
+        if header == b'\x7fELF' or header.startswith(b'#!'):
+            path.chmod(path.stat().st_mode | 0o100)
+
+
 def seed_holo_steam(root, arch):
     steam = '/home/steamos/.local/share/Steam'
     links = '/home/steamos/.steam'
@@ -401,7 +412,6 @@ def seed_holo_steam(root, arch):
             bootstrap = f'{staging}/usr/lib/steam/bootstraplinux_ubuntu12_32.tar.xz'
             run(*as_steamos, 'cp', bootstrap, f'{steam}/bootstrap.tar.xz')
             run(*as_steamos, 'tar', '-xf', f'{steam}/bootstrap.tar.xz', '-C', steam)
-            run(*as_steamos, 'test', '-x', f'{steam}/steam.sh')
         # Stage the beta without launching the desktop client in the build chroot.
         platform = 'ubuntu12' if arch == 'amd64' else 'linuxarm64'
         client = 'bins_ubuntu12' if arch == 'amd64' else 'bins_linuxarm64_linuxarm64'
@@ -426,6 +436,8 @@ def seed_holo_steam(root, arch):
             run(*as_steamos, 'bsdtar', '-xf', f'{staging}/{filename[1]}',
                 '-C', steam, '-s', r',\\,/,g')
         if arch == 'amd64':
+            restore_amd64_steam_executables(root / steam.lstrip('/'))
+            run(*as_steamos, 'test', '-x', f'{steam}/steam.sh')
             run(*as_steamos, 'test', '-x', f'{steam}/ubuntu12_32/steam')
         else:
             run(*as_steamos, 'sh', '-ec', r'''
