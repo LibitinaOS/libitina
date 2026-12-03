@@ -77,10 +77,10 @@ sudo python3 BuildTool/main.py img ./libitina-holo-arm64.img --holo --arch arm64
 ```
 
 The build prepares `/home/steamos/.local/share/Steam` and `~/.steam` links
-owned by `steamos`. The amd64 build installs Debian's Steam launcher and
-stages Valve's Steam bootstrap, then runs Steam's client updater as
-`steamos`. The arm64 build installs the native client and shared packages
-directly from Valve's current Steam Deck public beta manifest. All Steam sessions use
+owned by `steamos`. Both architectures stage the native client and shared
+packages from Valve's Steam Deck public beta manifest and verify each archive
+before extraction. The amd64 build also installs Debian's Steam launcher and
+keeps Valve's bootstrap archive for first launch. All Steam sessions use
 `-steamdeck -steamos3 -gamepadui -clientbeta steamdeck_publicbeta`. Steam can
 verify or update the client and download additional runtimes on first launch.
 Players sign in to their own Steam accounts.

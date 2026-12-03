@@ -402,28 +402,32 @@ def seed_holo_steam(root, arch):
             run(*as_steamos, 'cp', bootstrap, f'{steam}/bootstrap.tar.xz')
             run(*as_steamos, 'tar', '-xf', f'{steam}/bootstrap.tar.xz', '-C', steam)
             run(*as_steamos, 'test', '-x', f'{steam}/steam.sh')
+        # Stage the beta without launching the desktop client in the build chroot.
+        platform = 'ubuntu12' if arch == 'amd64' else 'linuxarm64'
+        client = 'bins_ubuntu12' if arch == 'amd64' else 'bins_linuxarm64_linuxarm64'
+        cdn = 'https://client-update.steamstatic.com'
+        manifest = run(*as_steamos, *curl, f'{cdn}/steam_client_{STEAM_CLIENT_BETA}_{platform}',
+                       capture=True).stdout
+        blocks = dict(re.findall(r'"([a-z0-9_]+)"\s*\{([^{}]*)\}', manifest))
+        if client not in blocks:
+            raise RuntimeError(f'Steam {STEAM_CLIENT_BETA} manifest has no native {arch} client')
+        for package, block in blocks.items():
+            if not package.endswith(('_all', f'_{platform}')):
+                continue
+            filename = re.search(r'"file"\s+"([a-z0-9_]+\.zip\.[0-9a-f]{40}(?:_[a-z0-9_]+)?)"', block)
+            checksum = re.search(r'"sha2"\s+"([0-9a-f]{64})"', block)
+            if filename is None or checksum is None:
+                raise RuntimeError(f'Invalid Steam {arch} manifest entry: {package}')
+            run(*as_steamos, *curl, '-o', f'{staging}/{filename[1]}', f'{cdn}/{filename[1]}')
+            with (Path(directory) / filename[1]).open('rb') as download:
+                if hashlib.file_digest(download, 'sha256').hexdigest() != checksum[1]:
+                    raise RuntimeError(f'Steam {arch} archive checksum mismatch: {filename[1]}')
+            # Valve's ZIP entries can use backslashes as path separators.
+            run(*as_steamos, 'bsdtar', '-xf', f'{staging}/{filename[1]}',
+                '-C', steam, '-s', r',\\,/,g')
+        if arch == 'amd64':
+            run(*as_steamos, 'test', '-x', f'{steam}/ubuntu12_32/steam')
         else:
-            cdn = 'https://client-update.steamstatic.com'
-            manifest = run(*as_steamos, *curl, f'{cdn}/steam_client_{STEAM_CLIENT_BETA}_linuxarm64',
-                           capture=True).stdout
-            # Install shared assets and all ARM64 packages from the current client build.
-            blocks = dict(re.findall(r'"([a-z0-9_]+)"\s*\{([^{}]*)\}', manifest))
-            if 'bins_linuxarm64_linuxarm64' not in blocks:
-                raise RuntimeError(f'Steam {STEAM_CLIENT_BETA} manifest has no native arm64 client')
-            for package, block in blocks.items():
-                if not package.endswith(('_all', '_linuxarm64')):
-                    continue
-                filename = re.search(r'"file"\s+"([a-z0-9_]+\.zip\.[0-9a-f]{40}(?:_[a-z0-9_]+)?)"', block)
-                checksum = re.search(r'"sha2"\s+"([0-9a-f]{64})"', block)
-                if filename is None or checksum is None:
-                    raise RuntimeError(f'Invalid Steam arm64 manifest entry: {package}')
-                run(*as_steamos, *curl, '-o', f'{staging}/{filename[1]}', f'{cdn}/{filename[1]}')
-                with (Path(directory) / filename[1]).open('rb') as download:
-                    if hashlib.file_digest(download, 'sha256').hexdigest() != checksum[1]:
-                        raise RuntimeError(f'Steam arm64 archive checksum mismatch: {filename[1]}')
-                # Valve's ZIP entries can use backslashes as path separators.
-                run(*as_steamos, 'bsdtar', '-xf', f'{staging}/{filename[1]}',
-                    '-C', steam, '-s', r',\\,/,g')
             run(*as_steamos, 'sh', '-ec', r'''
 cd "$1"
 touch .steam-enable-steamrt64-client
@@ -441,15 +445,15 @@ ln -sfnT ../.local/share/Steam/linuxarm64 "$2/sdkarm64"
 
 def configure_holo(root, arch, *, autologin=False, debug=False):
     packages = ['alsa-ucm-conf', 'curl', 'fonts-dejavu-core', 'libgl1-mesa-dri', 'mesa-vulkan-drivers',
-                'lsof', 'pipewire-pulse', 'steam-devices', 'xwayland']
+                'lsof', 'pipewire-pulse', 'steam-devices', 'xwayland', 'libarchive-tools']
     if arch == 'amd64':
-        packages += ['steam-installer', 'steam-libs-i386:i386', 'xauth', 'xvfb',
+        packages += ['steam-installer', 'steam-libs-i386:i386',
                      'libgl1-mesa-dri:i386', 'mesa-vulkan-drivers:i386',
                      'firmware-amd-graphics', 'firmware-atheros', 'firmware-mediatek',
                      'firmware-realtek']
         launch = 'exec /usr/games/steam "$@"\n'
     else:
-        packages += ['libarchive-tools', 'libatomic1', 'libgtk2.0-0t64', 'libibus-1.0-5',
+        packages += ['libatomic1', 'libgtk2.0-0t64', 'libibus-1.0-5',
                      'libnss3', 'libopenal1', 'libva-x11-2', 'libvpx-dev', 'libxss1', 'libxtst6']
         launch = '''client="$HOME/.local/share/Steam/steamrtarm64"
 export LD_LIBRARY_PATH="$client:/usr/local/lib/libitina-steam${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -489,45 +493,7 @@ exit 42
     seed_holo_steam(root, arch)
 
     write(root, '/usr/local/bin/libitina-steam', '#!/bin/sh\n' + launch, 0o755)
-    if arch == 'amd64':
-        update_holo_steam(root)
     install_holo_sessions(root, gamescope_available, autologin)
-
-
-def update_holo_steam(root):
-    # Run the bootstrap updater inside the Steam Runtime so it records installed
-    # packages without running the desktop launcher's host requirements checks.
-    as_steamos = ('chroot', root, 'runuser', '-u', 'steamos', '--')
-    # Steam discovers Zenity on PATH and waits for it during runtime setup.
-    # Send dialog arguments and progress to the build log.
-    with tempfile.TemporaryDirectory(prefix='steam-update-', dir=root / 'tmp') as directory:
-        update_dir = Path(directory)
-        update_dir.chmod(0o755)
-        write(update_dir, '/zenity', '''#!/bin/sh
-printf 'Steam Zenity argument: %s\\n' "$@"
-for argument do
-    if [ "$argument" = --progress ]; then
-        exec cat
-    fi
-done
-''', 0o755)
-        guest_dir = '/' + update_dir.relative_to(root).as_posix()
-        run(*as_steamos, 'timeout', '--kill-after=30s', '20m', 'env',
-            f'PATH={guest_dir}:/usr/sbin:/usr/bin:/sbin:/bin',
-            'STEAM_RUNTIME_LOGGER=0',
-            'dbus-run-session', '--', 'xvfb-run', '-a', '/usr/local/bin/libitina-steam',
-            '--run', './ubuntu12_32/steam', '-clientbeta', STEAM_CLIENT_BETA,
-            '-forcesteamupdate', '-exitsteam',
-            stdin=subprocess.DEVNULL)
-    run(*as_steamos, 'sh', '-ec', '''
-for manifest in "$HOME"/.local/share/Steam/package/steam_client_*.installed; do
-    if [ -s "$manifest" ]; then
-        exit 0
-    fi
-done
-echo 'Steam updater did not record an installed client manifest' >&2
-exit 1
-''')
 
 
 def install_holo_sessions(root, gamescope_available, autologin):

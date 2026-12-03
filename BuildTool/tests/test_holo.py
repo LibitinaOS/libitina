@@ -41,7 +41,6 @@ class HoloTests(unittest.TestCase):
     def test_session_prefers_gamescope_and_falls_back_to_labwc(self):
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(builder, 'seed_holo_steam') as seed, \
-                patch.object(builder, 'update_holo_steam') as update, \
                 patch.object(builder, 'run',
                              return_value=SimpleNamespace(stdout='  Candidate: 3.16.22\n')) as run:
             root = Path(directory)
@@ -49,8 +48,7 @@ class HoloTests(unittest.TestCase):
             seed.assert_called_once_with(root, 'amd64')
             self.assertIn('gamescope', run.call_args_list[1].args)
             self.assertIn('lsof', run.call_args_list[1].args)
-            self.assertIn('xvfb', run.call_args_list[1].args)
-            update.assert_called_once_with(root)
+            self.assertIn('libarchive-tools', run.call_args_list[1].args)
             run.assert_any_call('chroot', root, 'useradd', '--create-home', '--user-group',
                                 '--shell', '/bin/bash', 'steamos')
             run.assert_any_call('chroot', root, 'chpasswd', input='steamos:gaben\n')
@@ -129,45 +127,46 @@ class HoloTests(unittest.TestCase):
             self.assertIn('labwc labwc --session /usr/bin/foot', log)
             self.assertNotIn('libitina-steam', log)
 
-    def test_amd64_update_uses_noninteractive_zenity_and_cleans_it_up(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'tmp').mkdir()
-            as_steamos = ('chroot', root, 'runuser', '-u', 'steamos', '--')
+    def test_amd64_stages_verified_beta_packages_without_running_steam(self):
+        archive = b'client package'
+        checksum = hashlib.sha256(archive).hexdigest()
+        packages = ('steam_ubuntu12', 'bins_ubuntu12', 'steamui_websrc_all', 'bins_linuxarm64')
+        files = [f'{package}.zip.{"a" * 40}' for package in packages]
+        manifest = '\n'.join(f'"{package}" {{ "file" "{filename}" "sha2" "{checksum}" }}'
+                             for package, filename in zip(packages, files))
+        for valid in (True, False):
+            with self.subTest(valid=valid), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / 'tmp').mkdir()
 
-            def run_update(*args, **kwargs):
-                if args[6] == 'sh':
-                    return
-                self.assertEqual(args[:10], (*as_steamos, 'timeout', '--kill-after=30s', '20m', 'env'))
-                self.assertEqual(args[11:], ('STEAM_RUNTIME_LOGGER=0', 'dbus-run-session', '--',
-                                             'xvfb-run', '-a', '/usr/local/bin/libitina-steam',
-                                             '--run', './ubuntu12_32/steam', '-clientbeta',
-                                             'steamdeck_publicbeta', '-forcesteamupdate', '-exitsteam'))
-                self.assertEqual(kwargs['stdin'], subprocess.DEVNULL)
-                guest_dir = args[10].removeprefix('PATH=').split(':', 1)[0]
-                zenity = root / guest_dir.lstrip('/') / 'zenity'
-                self.assertEqual(zenity.parent.stat().st_mode & 0o777, 0o755)
-                progress = subprocess.run([zenity, '--auto-close', '--progress'], input='20\n100\n',
-                                          capture_output=True, text=True, check=True, timeout=5)
-                self.assertEqual(progress.stdout.splitlines(), [
-                    'Steam Zenity argument: --auto-close', 'Steam Zenity argument: --progress',
-                    '20', '100',
-                ])
-                message = subprocess.run([zenity, '--error', '--text=Steam setup failed', '--width=450'],
-                                         capture_output=True, text=True, check=True, timeout=5)
-                self.assertEqual(message.stdout.splitlines(), [
-                    'Steam Zenity argument: --error', 'Steam Zenity argument: --text=Steam setup failed',
-                    'Steam Zenity argument: --width=450',
-                ])
-                self.assertEqual(message.stderr, '')
+                def stage_client(*args, **kwargs):
+                    if args[2:6] != ('runuser', '-u', 'steamos', '--'):
+                        self.assertEqual(args[2], 'chown')
+                        return
+                    command = args[6]
+                    self.assertIn(command, {'mkdir', 'curl', 'dpkg-deb', 'cp', 'tar',
+                                            'bsdtar', 'test', 'tee', 'ln'})
+                    if command != 'curl':
+                        return
+                    if '-o' not in args:
+                        self.assertTrue(args[-1].endswith('/steam_client_steamdeck_publicbeta_ubuntu12'))
+                        return SimpleNamespace(stdout=manifest)
+                    if args[-1].endswith('.deb'):
+                        return
+                    download = root / args[args.index('-o') + 1].lstrip('/')
+                    download.write_bytes(archive if valid else b'corrupt')
 
-            with patch.object(builder, 'run', side_effect=run_update) as run:
-                builder.update_holo_steam(root)
-                self.assertEqual(run.call_count, 2)
-                manifest_check = run.call_args.args
-                self.assertEqual(manifest_check[:8], (*as_steamos, 'sh', '-ec'))
-                self.assertIn('steam_client_*.installed', manifest_check[-1])
-            self.assertEqual(list((root / 'tmp').iterdir()), [])
+                with patch.object(builder, 'run', side_effect=stage_client) as run:
+                    if valid:
+                        builder.seed_holo_steam(root, 'amd64')
+                        extractions = [call.args for call in run.call_args_list if 'bsdtar' in call.args]
+                        self.assertEqual([Path(args[8]).name for args in extractions], files[:-1])
+                        run.assert_any_call('chroot', root, 'runuser', '-u', 'steamos', '--',
+                                            'test', '-x', '/home/steamos/.local/share/Steam/ubuntu12_32/steam')
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, 'checksum mismatch'):
+                            builder.seed_holo_steam(root, 'amd64')
+                        self.assertFalse(any('bsdtar' in call.args for call in run.call_args_list))
 
     def test_arm64_client_is_configured_after_verified_extraction(self):
         archive = b'steam archive'
@@ -229,13 +228,11 @@ class HoloTests(unittest.TestCase):
     def test_arm64_launcher_restarts_only_for_steam_update(self):
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(builder, 'seed_holo_steam') as seed, \
-                patch.object(builder, 'update_holo_steam') as update, \
                 patch.object(builder, 'run',
                              return_value=SimpleNamespace(stdout='  Candidate: 3.16.22\n')):
             root = Path(directory)
             builder.configure_holo(root, 'arm64')
             seed.assert_called_once_with(root, 'arm64')
-            update.assert_not_called()
             launcher = root / 'usr/local/bin/libitina-steam'
             flags = ['-gamepadui', '-clientbeta', 'steamdeck_publicbeta']
             for first_exit, later_exit, expected_exit, attempts in (
