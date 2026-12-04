@@ -54,11 +54,11 @@ def atomic_write(path: Path, contents: str, new_mode: int) -> None:
             temporary_path.unlink()
 
 
-def update_gtk_settings(contents: str) -> str:
-    """Set the decoration layout while preserving unrelated key-file data."""
+def update_keyfile_setting(contents: str, section: str, key: str, value: str) -> str:
+    """Set a preference while preserving unrelated key-file data."""
     lines = contents.splitlines()
     section_pattern = re.compile(r"^\s*\[([^]]+)]\s*$")
-    key_pattern = re.compile(rf"^\s*{re.escape(GTK_KEY)}\s*=")
+    key_pattern = re.compile(rf"^\s*{re.escape(key)}\s*=")
     settings_start: int | None = None
     settings_end = len(lines)
 
@@ -69,14 +69,14 @@ def update_gtk_settings(contents: str) -> str:
         if settings_start is not None:
             settings_end = index
             break
-        if match.group(1).strip().casefold() == GTK_SECTION.casefold():
+        if match.group(1).strip().casefold() == section.casefold():
             settings_start = index
 
-    setting = f"{GTK_KEY}={GTK_VALUE}"
+    setting = f"{key}={value}"
     if settings_start is None:
         if lines and lines[-1].strip():
             lines.append("")
-        lines.extend((f"[{GTK_SECTION}]", setting))
+        lines.extend((f"[{section}]", setting))
     else:
         for index in range(settings_start + 1, settings_end):
             if key_pattern.match(lines[index]):
@@ -92,6 +92,10 @@ def update_gtk_settings(contents: str) -> str:
             lines.insert(insertion_point, setting)
 
     return "\n".join(lines) + "\n"
+
+
+def update_gtk_settings(contents: str) -> str:
+    return update_keyfile_setting(contents, GTK_SECTION, GTK_KEY, GTK_VALUE)
 
 
 def update_labwc_autostart(contents: str, yui_command: str) -> str:
