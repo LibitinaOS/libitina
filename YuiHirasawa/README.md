@@ -31,6 +31,11 @@ login manager supporting `/usr/share/wayland-sessions`, a session D-Bus,
 `XDG_RUNTIME_DIR`, and the desired hardware/audio services are configured.
 On systems without systemd-journald, Yui logs to its inherited stdout/stderr.
 
+The session launcher starts DrNaomi on all hardware. Its crash dialogs require
+the Python systemd bindings and journal entries from `systemd-coredump`. The
+Debian installer supplies the bindings. The launcher also starts EbenEvergarden
+when the device tree identifies a Raspberry Pi.
+
 The desktop entry executes `/usr/local/bin/yuihirasawa-session` without arguments.
 This wrapper preserves checkout-path quoting across Debian Xsession, which otherwise
 passes quoted Python script arguments as literal filename characters.

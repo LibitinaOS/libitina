@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Supervise the Yui shell and notification daemon for a Wayland session."""
+"""Supervise the Yui shell and its services for a Wayland session."""
 
 import argparse
 import fcntl
@@ -71,6 +71,14 @@ def prepare_clients():
         command = ['dbus-run-session', '--', sys.executable,
                    str(Path(__file__).resolve()), *sys.argv[1:]]
         os.execvp(command[0], command)
+
+
+def is_raspberry_pi():
+    try:
+        compatible = Path("/proc/device-tree/compatible").read_bytes()
+    except OSError:
+        return False
+    return any(board.startswith(b"raspberrypi,") for board in compatible.split(b"\0"))
 
 
 def terminate_group(child, sig=signal.SIGKILL):
@@ -153,6 +161,9 @@ def main():
     if args.worker:
         commands = {name: [sys.executable, str(ROOT / name)]
                     for name in ("notification.py", "main.py", "displays.py")}
+        commands["DrNaomi"] = [sys.executable, str(ROOT.parent / "DrNaomi" / "main.py")]
+        if is_raspberry_pi():
+            commands["EbenEvergarden"] = [sys.executable, str(ROOT / "EbenEvergarden" / "main.py")]
         if load_config()["squeekboard_enabled"]:
             commands["squeekboard"] = ["squeekboard"]
         return supervise(commands)

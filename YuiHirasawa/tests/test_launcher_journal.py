@@ -29,6 +29,29 @@ class JournalTests(unittest.TestCase):
                     self.assertEqual(commands["squeekboard"], ["squeekboard"])
                 self.assertIn("main.py", commands)
 
+    def test_worker_starts_hardware_monitor_only_on_raspberry_pi(self):
+        cases = (
+            (b"raspberrypi,5-model-b\0brcm,bcm2712\0", True),
+            (b"radxa,rock-5b\0rockchip,rk3588\0", False),
+            (FileNotFoundError(), False),
+        )
+        for compatible, is_pi in cases:
+            with self.subTest(compatible=compatible), \
+                    patch.object(sys, "argv", ["launcher.py", "--worker"]), \
+                    patch.object(launcher, "connect_journal"), \
+                    patch.object(launcher, "prepare_clients"), \
+                    patch.object(launcher, "load_config", return_value={"squeekboard_enabled": False}), \
+                    patch.object(Path, "read_bytes", side_effect=[compatible]), \
+                    patch.object(launcher, "supervise", return_value=0) as supervise:
+                self.assertEqual(launcher.main(), 0)
+                commands = supervise.call_args.args[0]
+                self.assertEqual(commands["DrNaomi"],
+                                 [sys.executable, str(launcher.ROOT.parent / "DrNaomi" / "main.py")])
+                self.assertEqual("EbenEvergarden" in commands, is_pi)
+                if is_pi:
+                    self.assertEqual(commands["EbenEvergarden"],
+                                     [sys.executable, str(launcher.ROOT / "EbenEvergarden" / "main.py")])
+
     def test_journal_stream_protocol(self):
         from unittest.mock import MagicMock
         stream = MagicMock()

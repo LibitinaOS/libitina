@@ -17,7 +17,7 @@ from gi.repository import Gio, GLib, Gtk
 # Configuration
 # ---------------------------------------------------------------------------
 
-APP_NAME = "Violet Evergarden"
+APP_NAME = "Violet Evergarden (Eben)"
 
 POLL_INTERVAL_MS = 1000
 
