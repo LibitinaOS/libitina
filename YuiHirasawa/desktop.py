@@ -217,7 +217,7 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
             spacing=4
         )
 
-        for number in range(1, 5):
+        for number in range(1, 11):
             choice = Gtk.Button(label=str(number))
             choice.connect("clicked", self._switch_workspace, number)
             choices.pack_start(choice, False, False, 0)
