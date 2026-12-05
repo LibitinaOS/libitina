@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Pixel Prowler
+# SPDX-License-Identifier: MIT
+
 from dataclasses import dataclass
 from typing import Any
 

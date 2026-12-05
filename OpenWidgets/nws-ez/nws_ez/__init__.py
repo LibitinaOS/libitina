@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Pixel Prowler
+# SPDX-License-Identifier: MIT
+
 from .client import NWSClient
 from .errors import NWSError, NWSHTTPError, NWSProblemDetail
 from .models import (
