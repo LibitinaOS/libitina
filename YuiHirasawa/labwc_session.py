@@ -46,7 +46,7 @@ def overlay_xml(config_dirs):
     root = ET.Element("labwc_config")
     if inclusive_sans_installed():
         theme = ET.SubElement(root, "theme")
-        for place in ("ActiveWindow", "InactiveWindow"):
+        for place in ("ActiveWindow", "InactiveWindow", "MenuHeader", "MenuItem", "OnScreenDisplay"):
             font = ET.SubElement(theme, "font", place=place)
             ET.SubElement(font, "name").text = "Inclusive Sans"
     keyboard = ET.SubElement(root, "keyboard")

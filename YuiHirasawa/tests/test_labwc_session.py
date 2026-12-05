@@ -47,7 +47,13 @@ class SessionTests(unittest.TestCase):
                     self.assertNotIn("--config", command)
                 fonts = ET.parse(config).getroot().findall("theme/font")
                 expected = (
-                    {"ActiveWindow": "Inclusive Sans", "InactiveWindow": "Inclusive Sans"}
+                    {
+                        "ActiveWindow": "Inclusive Sans",
+                        "InactiveWindow": "Inclusive Sans",
+                        "MenuHeader": "Inclusive Sans",
+                        "MenuItem": "Inclusive Sans",
+                        "OnScreenDisplay": "Inclusive Sans",
+                    }
                     if font_installed else {}
                 )
                 self.assertEqual({font.get("place"): font.findtext("name") for font in fonts}, expected)
