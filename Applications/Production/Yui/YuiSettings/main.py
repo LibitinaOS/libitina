@@ -45,6 +45,7 @@ from bluetooth_page import BluetoothPage
 from network_pages import CellularPage, NetworkPage, WifiPage
 from system_pages import AccessibilityPage, AudioPage, DateTimePage, PowerPage
 from machine_info import machine_details
+from legal import add_legal_section
 from settings import (
     load_config, set_shell, set_software_rendering_apps, set_wallpaper_enabled,
     wallpaper_enabled, set_wallpaper,
@@ -986,6 +987,7 @@ class SettingsWindow(Handy.ApplicationWindow):
         machine = group(page.body, "Machine")
         for title, text in machine_details():
             action_row(machine, title, text)
+        add_legal_section(page)
         self._stack.add_titled(page, "about", "About")
 
     def _on_sidebar_row_selected(

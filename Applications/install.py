@@ -35,9 +35,17 @@ KINDS = ("Internal", "Production")
 ENVIRONMENTS = ("Global", "Phosh", "Yui")
 # Repository files needed alongside an installed application's own payload.
 SHARED_FILES = {
-    "YuiSettings": ("YuiHirasawa/displays.py", "YuiHirasawa/settings.py"),
-    "NotifyTester": ("Applications/Internal/playground.py",),
-    "FeedbackTest": ("Applications/Internal/playground.py",),
+    "YuiSettings": {
+        "displays.py": "YuiHirasawa/displays.py",
+        "settings.py": "YuiHirasawa/settings.py",
+        "legal/LICENSE": "LICENSE",
+        "legal/OpenWidgets/nws-ez/LICENSE": "OpenWidgets/nws-ez/LICENSE",
+        "legal/Fonts/InclusiveSans/OPL.txt": "Fonts/InclusiveSans/OPL.txt",
+        "legal/YuiHirasawa/assets/icons/backgrounds/README.md":
+            "YuiHirasawa/assets/icons/backgrounds/README.md",
+    },
+    "NotifyTester": {"playground.py": "Applications/Internal/playground.py"},
+    "FeedbackTest": {"playground.py": "Applications/Internal/playground.py"},
 }
 
 
@@ -146,7 +154,7 @@ def make_desktop_entry(template: str, app_directory: Path) -> str:
 
 
 def replace_directory(
-    source: Path, destination: Path, shared_files: tuple[Path, ...] = (),
+    source: Path, destination: Path, shared_files: tuple[tuple[Path, str], ...] = (),
     *, directory_mode: int = 0o700,
 ) -> None:
     """Copy *source* into place without exposing a partially copied tree."""
@@ -156,8 +164,10 @@ def replace_directory(
     backup = staging_root / "previous"
     try:
         shutil.copytree(source, staged, symlinks=True)
-        for shared_file in shared_files:
-            shutil.copy2(shared_file, staged / shared_file.name)
+        for shared_file, relative_target in shared_files:
+            target = staged / relative_target
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(shared_file, target)
         launcher = staged / "launch.sh"
         launcher.chmod(stat.S_IMODE(launcher.stat().st_mode) | 0o111)
 
@@ -240,8 +250,8 @@ def install(application: Application, user_data: Path, *, system: bool = False) 
     desktop_entry = make_desktop_entry(template, install_directory.resolve())
     repository = Path(__file__).resolve().parent.parent
     shared_files = tuple(
-        repository / filename
-        for filename in SHARED_FILES.get(application.app_id, ())
+        (repository / filename, target)
+        for target, filename in SHARED_FILES.get(application.app_id, {}).items()
     )
     directory_mode = 0o755 if system else 0o700
     replace_directory(application.source, install_directory, shared_files,

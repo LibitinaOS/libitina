@@ -7,6 +7,8 @@ config.json
 apps/*/__pycache__/
 drivers/__pycache__/
 .codex
+.aws
+.agents
 crash_logs/*
 err*
 panic*

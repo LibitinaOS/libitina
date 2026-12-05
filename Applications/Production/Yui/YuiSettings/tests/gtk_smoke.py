@@ -17,6 +17,7 @@
 
 """Run with GTK, libhandy, and a display. All system services use fixtures."""
 
+import gzip
 import json
 import os
 import shutil
@@ -45,6 +46,7 @@ import system_pages
 import bluetooth_page
 import connection_page
 import display_page
+import legal
 
 Handy.init()
 network = dict(state=['connected', 'full', 'enabled', 'enabled', 'enabled', 'enabled', 'enabled'],
@@ -594,6 +596,56 @@ for name in ['appearance', 'wifi', 'cellular', 'network', 'bluetooth', 'audio', 
     window.resize(320, 640)
     settle()
     assert window.get_size()[0] <= 320, (name, window.get_size())
+page = navigate('about')
+assert page.body.get_children()[-1].get_title() == 'Legal'
+for title, expected in (
+    ('LibitinaOS', 'GNU GENERAL PUBLIC LICENSE'),
+    ('nws-ez', 'MIT License'),
+    ('Inclusive Sans', 'SIL OPEN FONT LICENSE Version 1.1'),
+    ('Default wallpapers', 'Shibuya Crossing'),
+):
+    row(page, title).activate()
+    notice = dialog(title)
+    settle()
+    assert notice.get_size()[0] <= 320, (title, notice.get_size())
+    viewer = next(item for item in widgets(notice) if isinstance(item, Gtk.TextView))
+    assert not viewer.get_editable()
+    buffer = viewer.get_buffer()
+    assert expected in buffer.get_text(*buffer.get_bounds(), False)
+    notice.response(Gtk.ResponseType.CLOSE)
+
+docs = Path(temporary.name) / 'doc'
+for package in ('alpha', 'beta', 'no-copyright'):
+    (docs / package).mkdir(parents=True)
+(docs / 'alpha/copyright').write_text('Alpha copyright', encoding='utf-8')
+(docs / 'alias').symlink_to('alpha', target_is_directory=True)
+(docs / 'beta/copyright.gz').write_bytes(gzip.compress(b'Beta copyright'))
+with patch.object(legal, 'PACKAGE_DOCS', docs):
+    row(page, 'Linux package copyright').activate()
+explorer = dialog('Linux package copyright')
+settle()
+assert explorer.get_size()[0] <= 320, explorer.get_size()
+packages = row(explorer, 'alpha').get_parent()
+assert [item.get_title() for item in packages.get_children()] == ['alias', 'alpha', 'beta']
+search = next(item for item in widgets(explorer) if isinstance(item, Gtk.SearchEntry))
+search.set_text('BETA')
+settle()
+assert [item.get_title() for item in packages.get_children() if item.get_child_visible()] == ['beta']
+packages.emit('row-activated', row(explorer, 'beta'))
+notice = dialog('beta')
+viewer = next(item for item in widgets(notice) if isinstance(item, Gtk.TextView))
+buffer = viewer.get_buffer()
+assert buffer.get_text(*buffer.get_bounds(), False) == 'Beta copyright'
+notice.response(Gtk.ResponseType.CLOSE)
+assert search.get_text() == 'BETA'
+(docs / 'beta/copyright.gz').unlink()
+row(explorer, 'beta').activate()
+notice = dialog('beta')
+assert any(isinstance(item, Gtk.Label) and 'Could not read' in item.get_text()
+           for item in widgets(notice))
+notice.response(Gtk.ResponseType.CLOSE)
+explorer.response(Gtk.ResponseType.CLOSE)
+
 page = navigate('display')
 row(page, 'Built-in display').activate()
 monitor_dialog = dialog('Built-in display')

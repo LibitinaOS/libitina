@@ -51,6 +51,11 @@ class InstallTests(unittest.TestCase):
             for name in ('displays.py', 'settings.py'):
                 self.assertEqual((payload / name).read_bytes(),
                                  (APPLICATIONS.parent / 'YuiHirasawa' / name).read_bytes())
+            for filename in ('LICENSE', 'OpenWidgets/nws-ez/LICENSE',
+                             'Fonts/InclusiveSans/OPL.txt',
+                             'YuiHirasawa/assets/icons/backgrounds/README.md'):
+                self.assertEqual((payload / 'legal' / filename).read_bytes(),
+                                 (APPLICATIONS.parent / filename).read_bytes())
             (payload / 'stale').touch()
             installer.install(application, data, system=True)
             self.assertFalse((payload / 'stale').exists())
