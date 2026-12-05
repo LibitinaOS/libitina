@@ -25,7 +25,8 @@ def mobile_xml(config_dirs, bindings):
     if user_path.is_file():
         root.extend(ET.parse(user_path).getroot())
     rules = ET.SubElement(root, "windowRules")
-    rule = ET.SubElement(rules, "windowRule", identifier="*", serverDecoration="no")
+    ET.SubElement(rules, "windowRule", identifier="*", serverDecoration="no")
+    rule = ET.SubElement(rules, "windowRule", type="normal")
     ET.SubElement(rule, "action", name="Maximize")
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
@@ -69,6 +70,8 @@ def main():
     environment = os.environ.copy()
     # A login compositor must acquire the seat, rather than accidentally nesting
     # inside LightDM's X11 greeter via an inherited DISPLAY.
+
+    # todo: this current breaks nesting the launcher's labwc session 
     environment.pop('DISPLAY', None)
     environment.pop('WAYLAND_DISPLAY', None)
     environment['XDG_SESSION_TYPE'] = 'wayland'

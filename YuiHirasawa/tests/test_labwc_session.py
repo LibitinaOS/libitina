@@ -39,7 +39,9 @@ class SessionTests(unittest.TestCase):
                     self.assertEqual(len(root.findall("keyboard/keybind")), 2)
                     rules = root.findall("windowRules/windowRule")
                     self.assertEqual(rules[0].get("identifier"), "special")
-                    self.assertEqual(rules[-1].attrib, {"identifier": "*", "serverDecoration": "no"})
+                    self.assertEqual(rules[-2].attrib, {"identifier": "*", "serverDecoration": "no"})
+                    self.assertIsNone(rules[-2].find("action"))
+                    self.assertEqual(rules[-1].attrib, {"type": "normal"})
                     self.assertEqual(rules[-1].find("action").get("name"), "Maximize")
                 else:
                     self.assertNotIn("--config", command)
