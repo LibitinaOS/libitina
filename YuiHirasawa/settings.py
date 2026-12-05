@@ -26,11 +26,13 @@ MOBILE_LAYOUT_DEFAULTS = {
     "safe_inset_left": 0,
     "safe_inset_right": 0,
 }
+MAX_NUMBERED_WORKSPACES = 9
 DEFAULT_CONFIG: dict[str, Any] = {
     "mobile_layout": MOBILE_LAYOUT_DEFAULTS.copy(),
     "wallpaper": "zohran", "wallpaper_enabled": True, "shell": "desktop", "software_rendering_apps": [],
     "lock_wallpaper": "zohran",
     "clock_format": "24h",
+    "needed_workspaces": 4,
     "squeekboard_enabled": False,
     "show_internal_watermark": True,
     "enable_lille": False,
@@ -161,6 +163,9 @@ def load_config() -> dict[str, Any]:
     value = data.get("wallpaper_enabled")
     shell = data.get("shell")
     clock_format = data.get("clock_format")
+    needed_workspaces = data.get("needed_workspaces")
+    if type(needed_workspaces) is not int or not 1 <= needed_workspaces <= MAX_NUMBERED_WORKSPACES:
+        needed_workspaces = DEFAULT_CONFIG["needed_workspaces"]
     app_ids = data.get("software_rendering_apps", [])
     lille_values = {}
     for key in ('enable_lille_config', 'lille_ssids', 'lille_bssids', 'lille_require_charger',
@@ -183,6 +188,7 @@ def load_config() -> dict[str, Any]:
         if isinstance(value, bool)
         else DEFAULT_CONFIG["wallpaper_enabled"],
         "shell": shell if shell in SHELL_OPTIONS else DEFAULT_CONFIG["shell"],
+        "needed_workspaces": needed_workspaces,
         "clock_format": clock_format
         if clock_format in CLOCK_FORMAT_OPTIONS else DEFAULT_CONFIG["clock_format"],
         "squeekboard_enabled": data.get("squeekboard_enabled", False)
@@ -223,6 +229,9 @@ def save_config(config: Mapping[str, Any]) -> None:
     shell = config.get("shell", DEFAULT_CONFIG["shell"])
     if shell not in SHELL_OPTIONS:
         raise ValueError(f"shell must be one of {', '.join(SHELL_OPTIONS)}")
+    needed_workspaces = config.get("needed_workspaces", DEFAULT_CONFIG["needed_workspaces"])
+    if type(needed_workspaces) is not int or not 1 <= needed_workspaces <= MAX_NUMBERED_WORKSPACES:
+        raise ValueError(f"needed_workspaces must be an integer from 1 to {MAX_NUMBERED_WORKSPACES}")
     clock_format = config.get("clock_format", DEFAULT_CONFIG["clock_format"])
     if clock_format not in CLOCK_FORMAT_OPTIONS:
         raise ValueError("clock_format must be '24h' or '12h'")
@@ -243,7 +252,8 @@ def save_config(config: Mapping[str, Any]) -> None:
                 {**config, **lille_values, "mobile_layout": mobile_layout,
                  "wallpaper": wallpaper, "wallpaper_enabled": wallpaper_enabled_value,
                  "lock_wallpaper": lock_wallpaper,
-                 "shell": shell, "clock_format": clock_format, "software_rendering_apps": app_ids,
+                 "shell": shell, "needed_workspaces": needed_workspaces,
+                 "clock_format": clock_format, "software_rendering_apps": app_ids,
                  "squeekboard_enabled": squeekboard_enabled,
                  "enable_lille": lille_enabled,
                  "lille_location": lille_location.strip(),

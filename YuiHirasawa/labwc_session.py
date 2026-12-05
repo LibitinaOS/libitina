@@ -9,11 +9,11 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
-from settings import load_config
+from settings import DEFAULT_CONFIG, load_config
 
 
-def mobile_xml(config_dirs, bindings):
-    """Copy the merged session settings and append mobile window defaults."""
+def merged_config(config_dirs, bindings):
+    """Copy the session settings in Labwc's merge order."""
     root = ET.Element("labwc_config")
     # Match the desktop session's order: system files, Yui, then user settings.
     for directory in reversed(config_dirs[1:]):
@@ -24,10 +24,33 @@ def mobile_xml(config_dirs, bindings):
     user_path = config_dirs[0] / "labwc" / "rc.xml"
     if user_path.is_file():
         root.extend(ET.parse(user_path).getroot())
+    return root
+
+
+def mobile_xml(config_dirs, bindings):
+    root = merged_config(config_dirs, bindings)
     rules = ET.SubElement(root, "windowRules")
     ET.SubElement(rules, "windowRule", identifier="*", serverDecoration="no")
     rule = ET.SubElement(rules, "windowRule", type="normal")
     ET.SubElement(rule, "action", name="Maximize")
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def desktop_xml(config_dirs, bindings, needed_workspaces):
+    root = merged_config(config_dirs, bindings)
+    minimum = needed_workspaces
+    for node in root:
+        if node.tag.split("}")[-1].lower() == "desktops":
+            try:
+                configured = int(node.get("number", ""))
+            except ValueError:
+                continue
+            minimum = max(needed_workspaces, configured)
+    ET.SubElement(root, "desktops", number=str(minimum))
+    keyboard = ET.SubElement(root, "keyboard")
+    for number in range(1, needed_workspaces + 1):
+        binding = ET.SubElement(keyboard, "keybind", key=f"W-{number}")
+        ET.SubElement(binding, "action", name="GoToDesktop", to=str(number))
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
@@ -42,7 +65,7 @@ def inclusive_sans_installed():
     return any("Inclusive Sans" in line.split(",") for line in families.splitlines())
 
 
-def overlay_xml(config_dirs, *, desktop=False):
+def overlay_xml(config_dirs):
     root = ET.Element("labwc_config")
     if inclusive_sans_installed():
         theme = ET.SubElement(root, "theme")
@@ -51,20 +74,11 @@ def overlay_xml(config_dirs, *, desktop=False):
             ET.SubElement(font, "name").text = "Inclusive Sans"
     keyboard = ET.SubElement(root, "keyboard")
     has_bindings = False
-    minimum_workspaces = 4
-    for index, directory in enumerate(config_dirs):
+    for directory in config_dirs:
         path = directory / "labwc" / "rc.xml"
         if path.is_file():
             config = ET.parse(path).getroot()
             has_bindings |= any(node.tag.split("}")[-1] == "keybind" for node in config.iter())
-            if desktop and index != 0:
-                for node in config:
-                    if node.tag.split("}")[-1].lower() == "desktops":
-                        number = node.get("number", "")
-                        if number.isdecimal():
-                            minimum_workspaces = max(minimum_workspaces, int(number))
-    if desktop:
-        ET.SubElement(root, "desktops", number=str(minimum_workspaces))
     if not has_bindings:
         ET.SubElement(keyboard, "default")
     command = shlex.join([sys.executable, str(Path(__file__).resolve().with_name("main.py")),
@@ -90,17 +104,23 @@ def main():
     user_dir = Path(environment.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     config_dirs = [user_dir, *(Path(p) for p in system_dirs.split(":") if p)]
     try:
-        shell = load_config()["shell"]
-        xml = overlay_xml(config_dirs, desktop=shell == "desktop")
+        config = load_config()
+        shell = config["shell"]
+        xml = overlay_xml(config_dirs)
         with tempfile.TemporaryDirectory(prefix="yui-labwc-") as temporary:
             directory = Path(temporary) / "labwc"
             directory.mkdir()
             (directory / "rc.xml").write_bytes(xml)
-            # System configuration, then Yui bindings, then user overrides.
+            # Keep Labwc's search paths for theme and startup files.
             environment["XDG_CONFIG_DIRS"] = temporary + ":" + system_dirs
             startup = shlex.join([sys.executable, str(Path(__file__).resolve().with_name("launcher.py"))])
             command = ["labwc", "--merge-config", "--startup", startup]
-            if shell == "mobile":
+            if shell == "desktop":
+                desktop_path = Path(temporary) / "desktop-rc.xml"
+                needed = config.get("needed_workspaces", DEFAULT_CONFIG["needed_workspaces"])
+                desktop_path.write_bytes(desktop_xml(config_dirs, xml, needed))
+                command.extend(["--config", str(desktop_path)])
+            elif shell == "mobile":
                 mobile_path = Path(temporary) / "mobile-rc.xml"
                 mobile_path.write_bytes(mobile_xml(config_dirs, xml))
                 command.extend(["--config", str(mobile_path)])
