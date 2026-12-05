@@ -30,8 +30,24 @@ def mobile_xml(config_dirs, bindings):
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
+def inclusive_sans_installed():
+    try:
+        families = subprocess.check_output(
+            ["fc-list", "--format", "%{family}\n", "Inclusive Sans"],
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return any("Inclusive Sans" in line.split(",") for line in families.splitlines())
+
+
 def overlay_xml(config_dirs):
     root = ET.Element("labwc_config")
+    if inclusive_sans_installed():
+        theme = ET.SubElement(root, "theme")
+        for place in ("ActiveWindow", "InactiveWindow"):
+            font = ET.SubElement(theme, "font", place=place)
+            ET.SubElement(font, "name").text = "Inclusive Sans"
     keyboard = ET.SubElement(root, "keyboard")
     has_bindings = False
     for directory in config_dirs:

@@ -13,7 +13,7 @@ import labwc_session
 
 
 class SessionTests(unittest.TestCase):
-    def check_session(self, shell, bus=""):
+    def check_session(self, shell, bus="", font_installed=True):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
             user = base / "user"
@@ -29,7 +29,7 @@ class SessionTests(unittest.TestCase):
             def run(command, env):
                 overlay = Path(env["XDG_CONFIG_DIRS"].split(":")[0])
                 paths.append(overlay)
-                self.assertTrue((overlay / "labwc" / "rc.xml").is_file())
+                config = overlay / "labwc" / "rc.xml"
                 if shell == "mobile":
                     config = Path(command[command.index("--config") + 1])
                     paths.append(config)
@@ -43,6 +43,12 @@ class SessionTests(unittest.TestCase):
                     self.assertEqual(rules[-1].find("action").get("name"), "Maximize")
                 else:
                     self.assertNotIn("--config", command)
+                fonts = ET.parse(config).getroot().findall("theme/font")
+                expected = (
+                    {"ActiveWindow": "Inclusive Sans", "InactiveWindow": "Inclusive Sans"}
+                    if font_installed else {}
+                )
+                self.assertEqual({font.get("place"): font.findtext("name") for font in fonts}, expected)
                 self.assertNotIn('DISPLAY', env)
                 self.assertNotIn('WAYLAND_DISPLAY', env)
                 self.assertEqual(env['XDG_SESSION_TYPE'], 'wayland')
@@ -55,7 +61,8 @@ class SessionTests(unittest.TestCase):
                 self.assertEqual(source.read_bytes(), original)
                 return type("Result", (), {"returncode": 0})()
 
-            with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(user), "XDG_CONFIG_DIRS": str(system), "DISPLAY": ":0", "WAYLAND_DISPLAY": "greeter", "GDK_BACKEND": "x11", "DBUS_SESSION_BUS_ADDRESS": bus}), patch.object(labwc_session, "load_config", return_value={"shell": shell}), patch.object(labwc_session.subprocess, "run", side_effect=run):
+            families = "Inclusive Sans,Inclusive Sans Light\n" if font_installed else ""
+            with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(user), "XDG_CONFIG_DIRS": str(system), "DISPLAY": ":0", "WAYLAND_DISPLAY": "greeter", "GDK_BACKEND": "x11", "DBUS_SESSION_BUS_ADDRESS": bus}), patch.object(labwc_session, "load_config", return_value={"shell": shell}), patch.object(labwc_session.subprocess, "run", side_effect=run), patch.object(labwc_session.subprocess, "check_output", return_value=families):
                 self.assertEqual(labwc_session.main(), 0)
             self.assertEqual(source.read_bytes(), original)
             self.assertTrue(all(not path.exists() for path in paths))
@@ -67,7 +74,7 @@ class SessionTests(unittest.TestCase):
         self.check_session("desktop")
 
     def test_existing_session_bus_is_preserved(self):
-        self.check_session('desktop', bus='unix:path=/run/user/1000/bus')
+        self.check_session('desktop', bus='unix:path=/run/user/1000/bus', font_installed=False)
 
     def test_mobile_without_existing_config(self):
         with tempfile.TemporaryDirectory() as temporary:
