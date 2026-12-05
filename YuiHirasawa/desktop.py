@@ -199,17 +199,39 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         button = Gtk.MenuButton(label="WS")
         button.set_tooltip_text("Workspaces")
         button.get_style_context().add_class("launch-button")
+
         self._workspace_picker = Gtk.Popover()
         self._workspace_picker.set_position(Gtk.PositionType.TOP)
-        choices = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4, margin=6)
+
+        container = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=4,
+            margin=6
+        )
+
+        wiplabel = Gtk.Label(label="Work In Progress!", xalign=0)
+        container.pack_start(wiplabel, False, False, 0)
+
+        choices = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL,
+            spacing=4
+        )
+
         for number in range(1, 5):
             choice = Gtk.Button(label=str(number))
             choice.connect("clicked", self._switch_workspace, number)
             choices.pack_start(choice, False, False, 0)
-        self._workspace_picker.add(choices)
-        self._workspace_picker.connect("show", self._update_workspace_choices, choices)
-        choices.show_all()
+
+        container.pack_start(choices, False, False, 0)
+
+        self._workspace_picker.add(container)
+        self._workspace_picker.connect(
+            "show", self._update_workspace_choices, choices
+        )
+
+        container.show_all()
         button.set_popover(self._workspace_picker)
+
         return button
 
     def _update_workspace_choices(self, _popover, choices):
