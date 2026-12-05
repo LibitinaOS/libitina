@@ -86,6 +86,54 @@ WLR_PROTOCOL_XML = """
 </protocol>
 """
 
+# Wire-compatible subset of wayland-protocols/staging/ext-workspace.
+# Older PyWayland packages need bindings generated at runtime.
+WORKSPACE_PROTOCOL_XML = """
+<protocol name="ext_workspace_v1">
+  <interface name="ext_workspace_manager_v1" version="1">
+    <request name="commit"/>
+    <request name="stop"/>
+    <event name="workspace_group">
+      <arg name="group" type="new_id" interface="ext_workspace_group_handle_v1"/>
+    </event>
+    <event name="workspace">
+      <arg name="workspace" type="new_id" interface="ext_workspace_handle_v1"/>
+    </event>
+    <event name="done"/>
+    <event name="finished" type="destructor"/>
+  </interface>
+  <interface name="ext_workspace_group_handle_v1" version="1">
+    <request name="create_workspace"><arg name="name" type="string"/></request>
+    <request name="destroy" type="destructor"/>
+    <event name="capabilities"><arg name="capabilities" type="uint"/></event>
+    <event name="output_enter"><arg name="output" type="object" interface="wl_output"/></event>
+    <event name="output_leave"><arg name="output" type="object" interface="wl_output"/></event>
+    <event name="workspace_enter">
+      <arg name="workspace" type="object" interface="ext_workspace_handle_v1"/>
+    </event>
+    <event name="workspace_leave">
+      <arg name="workspace" type="object" interface="ext_workspace_handle_v1"/>
+    </event>
+    <event name="removed"/>
+  </interface>
+  <interface name="ext_workspace_handle_v1" version="1">
+    <request name="destroy" type="destructor"/>
+    <request name="activate"/>
+    <request name="deactivate"/>
+    <request name="assign">
+      <arg name="group" type="object" interface="ext_workspace_group_handle_v1"/>
+    </request>
+    <request name="remove"/>
+    <event name="id"><arg name="id" type="string"/></event>
+    <event name="name"><arg name="name" type="string"/></event>
+    <event name="coordinates"><arg name="coordinates" type="array"/></event>
+    <event name="state"><arg name="state" type="uint"/></event>
+    <event name="capabilities"><arg name="capabilities" type="uint"/></event>
+    <event name="removed"/>
+  </interface>
+</protocol>
+"""
+
 
 def _text(value: Any) -> str:
     if isinstance(value, bytes):
@@ -108,9 +156,9 @@ class WindowInfo:
 
 
 class WaylandWindowCollector:
-    """Direct wlroots foreign-toplevel client. No D-Bus or shell service."""
+    """Direct Wayland client for foreign toplevels and optional workspace switching."""
 
-    def __init__(self):
+    def __init__(self, *, workspaces=False):
         self._windows: list[WindowInfo] = []
         self._handles: dict[str, Any] = {}
         self._globals: dict[str, tuple[int, int]] = {}
@@ -118,6 +166,9 @@ class WaylandWindowCollector:
         self._manager = None
         self._manager_finished = False
         self._commands: SimpleQueue[tuple[str, str]] = SimpleQueue()
+        self._collect_workspaces = workspaces
+        self._workspaces: tuple[Any, ...] = ()
+        self._workspace_commands: SimpleQueue[Any] = SimpleQueue()
         self._thread = threading.Thread(target=self._run, name="TaskbarWaylandWindows", daemon=True)
         self._thread.start()
 
@@ -131,6 +182,17 @@ class WaylandWindowCollector:
             return False
         self._commands.put((window_id, action))
         return True
+
+    def workspace_available(self, number: int) -> bool:
+        workspaces = self._workspaces
+        return 1 <= number <= len(workspaces) and workspaces[number - 1] is not None
+
+    def switch_workspace(self, number: int) -> None:
+        workspaces = self._workspaces
+        if 1 <= number <= len(workspaces):
+            handle = workspaces[number - 1]
+            if handle is not None:
+                self._workspace_commands.put(handle)
 
     def _run(self) -> None:
         try:
@@ -165,6 +227,7 @@ class WaylandWindowCollector:
             finally:
                 self._handles.clear()
                 self._windows = []
+                self._workspaces = ()
                 if display is not None:
                     try:
                         display.disconnect()
@@ -178,7 +241,9 @@ class WaylandWindowCollector:
         registry.dispatcher["global_remove"] = self._on_global_remove
         self._roundtrip(display)
 
-        if not self._bind_wlr(registry):
+        has_toplevels = self._bind_wlr(registry)
+        workspace_manager = self._bind_workspaces(registry) if self._collect_workspaces else None
+        if not has_toplevels and workspace_manager is None:
             return
 
         # The seat is only needed to activate a window. A failed seat bind
@@ -194,6 +259,11 @@ class WaylandWindowCollector:
         self._roundtrip(display)
         while not self._manager_finished:
             self._drain_commands()
+            while not self._workspace_commands.empty():
+                handle = self._workspace_commands.get()
+                if handle in self._workspaces:
+                    handle.activate()
+                    workspace_manager.commit()
             display.flush()
             readable, _, _ = select.select([display.get_fd()], [], [], 0.1)
             display.dispatch(block=bool(readable))
@@ -236,6 +306,58 @@ class WaylandWindowCollector:
         manager.destroy()
         self._manager = None
 
+    def _bind_workspaces(self, registry):
+        name_and_version = self._globals.get("ext_workspace_manager_v1")
+        if name_and_version is None:
+            return None
+        try:
+            from pywayland.protocol.ext_workspace_v1 import ExtWorkspaceManagerV1
+        except ImportError:
+            ExtWorkspaceManagerV1 = self._generate_protocol_class(
+                WORKSPACE_PROTOCOL_XML, "ext_workspace_v1", "ExtWorkspaceManagerV1",
+                ("ext_workspace_manager_v1", "ext_workspace_group_handle_v1",
+                 "ext_workspace_handle_v1"),
+            )
+        if ExtWorkspaceManagerV1 is None:
+            return None
+
+        name, _version = name_and_version
+        manager = registry.bind(name, ExtWorkspaceManagerV1, 1)
+        handles = {}
+        groups = set()
+
+        def add_workspace(_manager, handle):
+            handles[handle] = False
+            handle.dispatcher["capabilities"] = lambda h, caps: handles.update({h: bool(caps & 1)})
+            handle.dispatcher["removed"] = remove_workspace
+
+        def remove_workspace(handle):
+            del handles[handle]
+            handle.destroy()
+
+        def add_group(_manager, group):
+            groups.add(group)
+            group.dispatcher["removed"] = remove_group
+
+        def remove_group(group):
+            groups.remove(group)
+            group.destroy()
+
+        def publish(_manager):
+            # Labwc announces its single group's workspaces in desktop order.
+            self._workspaces = tuple(handle if can_activate else None
+                                     for handle, can_activate in handles.items())
+
+        def finished(manager):
+            self._workspaces = ()
+            manager.destroy()
+
+        manager.dispatcher["workspace_group"] = add_group
+        manager.dispatcher["workspace"] = add_workspace
+        manager.dispatcher["done"] = publish
+        manager.dispatcher["finished"] = finished
+        return manager
+
     def _import_protocol_class(self):
         for module_name in (
             "pywayland.protocol.wlr_foreign_toplevel_management_unstable_v1",
@@ -251,11 +373,19 @@ class WaylandWindowCollector:
         return None
 
     def _generate_wlr_protocol_class(self):
+        return self._generate_protocol_class(
+            WLR_PROTOCOL_XML, "wlr_foreign_toplevel_management_unstable_v1",
+            "ZwlrForeignToplevelManagerV1",
+            ("zwlr_foreign_toplevel_manager_v1", "zwlr_foreign_toplevel_handle_v1"),
+        )
+
+    @staticmethod
+    def _generate_protocol_class(xml, module_name, class_name, interfaces):
         try:
             from pywayland.scanner.protocol import Protocol
         except Exception:
             return None
-        package_name = "taskbar_wayland_protocols"
+        package_name = f"taskbar_{module_name}"
         # A failed import can leave the package cached after its temporary
         # directory has gone away. Clear it before each generation attempt.
         for name in list(sys.modules):
@@ -264,8 +394,8 @@ class WaylandWindowCollector:
         try:
             with tempfile.TemporaryDirectory(prefix="taskbar_pywayland_") as directory:
                 root = Path(directory)
-                package = root / "taskbar_wayland_protocols"
-                xml_path = root / "wlr-foreign-toplevel-management-unstable-v1.xml"
+                package = root / package_name
+                xml_path = root / f"{module_name}.xml"
                 package.mkdir()
                 (package / "__init__.py").write_text("", encoding="utf-8")
                 wayland = package / "wayland"
@@ -277,23 +407,22 @@ class WaylandWindowCollector:
                     "WlSurfaceProxy = WlSurface.proxy_class\n",
                     encoding="utf-8",
                 )
-                xml_path.write_text(textwrap.dedent(WLR_PROTOCOL_XML).strip(), encoding="utf-8")
+                xml_path.write_text(textwrap.dedent(xml).strip(), encoding="utf-8")
                 Protocol.parse_file(str(xml_path)).output(str(package), {
-                    "zwlr_foreign_toplevel_manager_v1": "wlr_foreign_toplevel_management_unstable_v1",
-                    "zwlr_foreign_toplevel_handle_v1": "wlr_foreign_toplevel_management_unstable_v1",
+                    **dict.fromkeys(interfaces, module_name),
                     "wl_output": "wayland", "wl_seat": "wayland", "wl_surface": "wayland",
                 })
                 sys.path.insert(0, str(root))
                 try:
-                    module = import_module("taskbar_wayland_protocols.wlr_foreign_toplevel_management_unstable_v1")
-                    return getattr(module, "ZwlrForeignToplevelManagerV1", None)
+                    module = import_module(f"{package_name}.{module_name}")
+                    return getattr(module, class_name, None)
                 finally:
                     sys.path.remove(str(root))
         except Exception as exc:
             for name in list(sys.modules):
                 if name == package_name or name.startswith(f"{package_name}."):
                     del sys.modules[name]
-            print(f"taskbar: failed to generate wlr protocol: {exc}", file=sys.stderr)
+            print(f"taskbar: failed to generate {module_name} protocol: {exc}", file=sys.stderr)
             return None
 
     def _on_toplevel(self, _manager, handle) -> None:

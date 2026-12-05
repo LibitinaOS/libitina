@@ -133,7 +133,7 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         self._screen_locked = True
         self.set_no_show_all(True)
         self.get_style_context().add_class("yui-taskbar")
-        self._wayland = WaylandWindowCollector()
+        self._wayland = WaylandWindowCollector(workspaces=True)
         self._groups: dict[str, list[WindowInfo]] = {}
         self._buttons: dict[str, Gtk.Button] = {}
         self._desktop_icon_cache: dict[tuple[str, str], tuple[str, str]] = {}
@@ -159,6 +159,7 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         launch_button.get_style_context().add_class("launch-button")
         launch_button.connect("clicked", lambda *_: self._launcher.toggle())
         bar.pack_start(launch_button, False, False, 0)
+        bar.pack_start(self._workspace_button(), False, False, 0)
         self._task_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         self._task_box.set_hexpand(True)
         bar.pack_start(self._task_box, True, True, 0)
@@ -188,10 +189,36 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         self.set_no_show_all(locked)
         GtkLayerShell.set_exclusive_zone(self, 0 if locked else self.HEIGHT)
         if locked:
+            self._workspace_picker.popdown()
             self.hide()
             self._launcher.hide()
         else:
             self.show_all()
+
+    def _workspace_button(self) -> Gtk.MenuButton:
+        button = Gtk.MenuButton(label="WS")
+        button.set_tooltip_text("Workspaces")
+        button.get_style_context().add_class("launch-button")
+        self._workspace_picker = Gtk.Popover()
+        self._workspace_picker.set_position(Gtk.PositionType.TOP)
+        choices = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4, margin=6)
+        for number in range(1, 5):
+            choice = Gtk.Button(label=str(number))
+            choice.connect("clicked", self._switch_workspace, number)
+            choices.pack_start(choice, False, False, 0)
+        self._workspace_picker.add(choices)
+        self._workspace_picker.connect("show", self._update_workspace_choices, choices)
+        choices.show_all()
+        button.set_popover(self._workspace_picker)
+        return button
+
+    def _update_workspace_choices(self, _popover, choices):
+        for number, choice in enumerate(choices.get_children(), start=1):
+            choice.set_sensitive(self._wayland.workspace_available(number))
+
+    def _switch_workspace(self, _button, number):
+        self._workspace_picker.popdown()
+        self._wayland.switch_workspace(number)
 
     def _install_css(self):
         provider = Gtk.CssProvider()

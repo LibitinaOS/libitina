@@ -42,7 +42,7 @@ def inclusive_sans_installed():
     return any("Inclusive Sans" in line.split(",") for line in families.splitlines())
 
 
-def overlay_xml(config_dirs):
+def overlay_xml(config_dirs, *, desktop=False):
     root = ET.Element("labwc_config")
     if inclusive_sans_installed():
         theme = ET.SubElement(root, "theme")
@@ -51,11 +51,20 @@ def overlay_xml(config_dirs):
             ET.SubElement(font, "name").text = "Inclusive Sans"
     keyboard = ET.SubElement(root, "keyboard")
     has_bindings = False
-    for directory in config_dirs:
+    minimum_workspaces = 4
+    for index, directory in enumerate(config_dirs):
         path = directory / "labwc" / "rc.xml"
         if path.is_file():
-            has_bindings |= any(node.tag.split("}")[-1] == "keybind"
-                                for node in ET.parse(path).getroot().iter())
+            config = ET.parse(path).getroot()
+            has_bindings |= any(node.tag.split("}")[-1] == "keybind" for node in config.iter())
+            if desktop and index != 0:
+                for node in config:
+                    if node.tag.split("}")[-1].lower() == "desktops":
+                        number = node.get("number", "")
+                        if number.isdecimal():
+                            minimum_workspaces = max(minimum_workspaces, int(number))
+    if desktop:
+        ET.SubElement(root, "desktops", number=str(minimum_workspaces))
     if not has_bindings:
         ET.SubElement(keyboard, "default")
     command = shlex.join([sys.executable, str(Path(__file__).resolve().with_name("main.py")),
@@ -81,8 +90,8 @@ def main():
     user_dir = Path(environment.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     config_dirs = [user_dir, *(Path(p) for p in system_dirs.split(":") if p)]
     try:
-        xml = overlay_xml(config_dirs)
-        mobile = load_config()["shell"] == "mobile"
+        shell = load_config()["shell"]
+        xml = overlay_xml(config_dirs, desktop=shell == "desktop")
         with tempfile.TemporaryDirectory(prefix="yui-labwc-") as temporary:
             directory = Path(temporary) / "labwc"
             directory.mkdir()
@@ -91,7 +100,7 @@ def main():
             environment["XDG_CONFIG_DIRS"] = temporary + ":" + system_dirs
             startup = shlex.join([sys.executable, str(Path(__file__).resolve().with_name("launcher.py"))])
             command = ["labwc", "--merge-config", "--startup", startup]
-            if mobile:
+            if shell == "mobile":
                 mobile_path = Path(temporary) / "mobile-rc.xml"
                 mobile_path.write_bytes(mobile_xml(config_dirs, xml))
                 command.extend(["--config", str(mobile_path)])
