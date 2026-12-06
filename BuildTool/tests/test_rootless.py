@@ -56,18 +56,22 @@ class RootlessTests(unittest.TestCase):
                             return SimpleNamespace(stdout=f'{uuid}\n')
 
                     for name in ('create_raw', 'bootstrap', 'configure_system', 'install_guest',
-                                 'install_recovery', 'install_bootloader'):
+                                 'install_recovery'):
                         stack.enter_context(patch.object(builder, name))
+                    boot_setup = stack.enter_context(patch.object(builder, 'install_bootloader'))
                     build_recovery = stack.enter_context(patch.object(builder, 'build_recovery'))
                     commands = stack.enter_context(patch.object(builder, 'run', side_effect=run))
                     mounted = stack.enter_context(patch.object(
                         builder, 'mounted', return_value=contextlib.nullcontext()))
                     install_rootless = stack.enter_context(patch.object(builder, 'install_rootless'))
+                    if rootless:
+                        boot_setup.side_effect = lambda *args: install_rootless.assert_called_once()
                     expand = stack.enter_context(patch.object(builder, 'install_expand_service'))
                     args = SimpleNamespace(size=16, root_size=10, arch='amd64',
                                            rootless=rootless, recovery=recovery)
 
                     builder.build_disk(root, args, raw, expand=True)
+                    boot_setup.assert_called_once_with(root, 'amd64')
 
                     if recovery:
                         build_recovery.assert_called_once_with(
@@ -104,4 +108,4 @@ class RootlessTests(unittest.TestCase):
             self.assertIn(f'UUID={home_uuid}\n', partition)
             self.assertIn('Format=ext4\nFactoryReset=yes\n', partition)
             self.assertIn(f'PARTUUID={home_uuid}', script)
-            run.assert_called_once_with('chroot', root, 'update-initramfs', '-u', '-k', 'all')
+            run.assert_not_called()

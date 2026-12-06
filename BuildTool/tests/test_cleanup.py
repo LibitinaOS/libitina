@@ -85,6 +85,29 @@ class CleanupTests(unittest.TestCase):
             self.assertIn('grub-install', verification)
             self.assertIn('update-grub', verification)
 
+    def test_splash_hold_is_opt_in_and_ordered_before_the_plymouth_handoff(self):
+        for seconds in (0, 3):
+            with self.subTest(seconds=seconds), tempfile.TemporaryDirectory() as temp, \
+                    patch.object(builder, 'chroot_mounts', return_value=contextlib.nullcontext()), \
+                    patch.object(builder, 'inhibit_services', return_value=contextlib.nullcontext()), \
+                    patch.object(builder, 'configure_oobe'), \
+                    patch.object(builder, 'install_desktop_appearance'), \
+                    patch.object(builder, 'run') as run:
+                root = Path(temp)
+                args = SimpleNamespace(root_password=None, arch='amd64', splash_hold=seconds)
+                builder.install_guest(root, args, True)
+                name = 'libitina-splash-hold.service'
+                unit = root / 'etc/systemd/system' / name
+                if not seconds:
+                    self.assertFalse(unit.exists())
+                    continue
+                config = unit.read_text()
+                self.assertIn('After=plymouth-start.service\n', config)
+                self.assertIn('Before=display-manager.service plymouth-quit.service\n', config)
+                self.assertIn('ExecStart=/usr/bin/sleep 3\n', config)
+                self.assertIn('WantedBy=plymouth-start.service\n', config)
+                run.assert_any_call('chroot', root, 'systemctl', 'enable', name)
+
     def test_chroot_environment_has_no_host_identity_or_locale(self):
         with patch.dict(os.environ, {'SUDO_USER': 'host-user', 'LANG': 'unavailable.UTF-8',
                                      'LC_ALL': 'unavailable.UTF-8', 'XDG_CONFIG_HOME': '/host/config'}), \

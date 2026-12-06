@@ -121,11 +121,15 @@ class ArchitectureTests(unittest.TestCase):
             self.assertIn('linux-image-arm64', packages)
             self.assertIn('grub-efi-arm64-bin', packages)
             self.assertIn('grub2-common', packages)
+            self.assertIn('plymouth', packages)
+            self.assertIn('plymouth-themes', packages)
             self.assertNotIn('linux-image-amd64', packages)
 
-    def test_bootloaders_use_target_architecture(self):
-        for arch, target, filename in [('amd64', 'x86_64-efi', 'BOOTX64.EFI'),
-                                       ('arm64', 'arm64-efi', 'BOOTAA64.EFI')]:
+    def test_boot_setup_configures_plymouth_and_uses_target_architecture(self):
+        for arch, target, filename, kernel_args in [
+                ('amd64', 'x86_64-efi', 'BOOTX64.EFI', 'quiet splash'),
+                ('arm64', 'arm64-efi', 'BOOTAA64.EFI',
+                 'quiet splash plymouth.ignore-serial-consoles')]:
             with self.subTest(arch=arch), tempfile.TemporaryDirectory() as temp, \
                     patch.object(builder, 'chroot_mounts', return_value=contextlib.nullcontext()), \
                     patch.object(builder, 'run') as run:
@@ -134,8 +138,19 @@ class ArchitectureTests(unittest.TestCase):
                 loader.parent.mkdir(parents=True)
                 loader.touch()
                 builder.install_bootloader(root, arch)
-                self.assertIn('--target=' + target, run.call_args_list[0].args)
-                self.assertIn('--no-nvram', run.call_args_list[0].args)
+                self.assertEqual([call.args for call in run.call_args_list], [
+                    ('chroot', root, 'install', '-m', '0644',
+                     '/usr/share/libitina/BuildTool/assets/watermark.png',
+                     '/usr/share/plymouth/themes/spinner/watermark.png'),
+                    ('chroot', root, 'plymouth-set-default-theme', 'bgrt'),
+                    ('chroot', root, 'update-initramfs', '-u', '-k', 'all'),
+                    ('chroot', root, 'grub-install', f'--target={target}',
+                     '--efi-directory=/boot/efi', '--boot-directory=/boot',
+                     '--removable', '--no-nvram'),
+                    ('chroot', root, 'update-grub'),
+                ])
+                config = (root / 'etc/default/grub.d/90-libitina.cfg').read_text()
+                self.assertIn(f'GRUB_CMDLINE_LINUX_DEFAULT="{kernel_args}"\n', config)
 
     @unittest.skipUnless(shutil.which('grub-script-check'), 'requires grub-script-check')
     def test_recovery_menu_uses_valid_grub_syntax(self):

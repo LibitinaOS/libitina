@@ -310,7 +310,8 @@ def install_guest(root, args, bootable):
                 'desktop-file-utils', 'fontconfig']
     if bootable:
         packages += [f'linux-image-{args.arch}', f'grub-efi-{args.arch}-bin',
-                     'grub-common', 'grub2-common', 'e2fsprogs', 'parted', 'cloud-guest-utils']
+                     'grub-common', 'grub2-common', 'e2fsprogs', 'parted', 'cloud-guest-utils',
+                     'plymouth', 'plymouth-themes']
     with chroot_mounts(root), inhibit_services(root):
         if holo:
             configure_apt_sources(root, args, holo=True)
@@ -336,6 +337,8 @@ def install_guest(root, args, bootable):
             configure_oobe(root)
         run('chroot', root, 'apt-get', 'clean')
         run('chroot', root, 'systemctl', 'enable', 'ssh', 'NetworkManager', 'lightdm')
+        if bootable and getattr(args, 'splash_hold', 0):
+            configure_splash_hold(root, args.splash_hold)
         run('chroot', root, 'systemctl', 'set-default', 'graphical.target')
         configure_guest_authentication(root, args)
         # Rebrand only after installers that inspect the base distribution finish.
@@ -851,8 +854,6 @@ mount_root_overlay() {
         mount -n -o bind "$state/home" "$rootmnt/home"
 }
 '''.replace('@HOME_UUID@', home_uuid), 0o755)
-    with chroot_mounts(root):
-        run('chroot', root, 'update-initramfs', '-u', '-k', 'all')
 
 
 def install_expand_service(root, partition=3, home_device='/dev/disk/by-label/DEBHOME'):
@@ -982,10 +983,19 @@ EOF
 
 
 def install_bootloader(root, arch):
+    kernel_args = 'quiet splash plymouth.ignore-serial-consoles'
     write(root, '/etc/default/grub.d/90-libitina.cfg',
-          'GRUB_DEFAULT=0\nGRUB_TIMEOUT_STYLE=hidden\nGRUB_TIMEOUT=3\n')
+          'GRUB_DEFAULT=0\nGRUB_TIMEOUT_STYLE=hidden\nGRUB_TIMEOUT=3\n'
+          f'GRUB_CMDLINE_LINUX_DEFAULT="{kernel_args}"\n')
     target = TARGETS[arch]
     with chroot_mounts(root):
+        # The bgrt theme uses the spinner theme's images.
+        run('chroot', root, 'install', '-m', '0644',
+            '/usr/share/libitina/BuildTool/assets/watermark.png',
+            '/usr/share/plymouth/themes/spinner/watermark.png')
+        run('chroot', root, 'plymouth-set-default-theme', 'bgrt')
+        # Include Plymouth and any rootless hooks in the same rebuild.
+        run('chroot', root, 'update-initramfs', '-u', '-k', 'all')
         run('chroot', root, 'grub-install', f'--target={target["grub"]}',
             '--efi-directory=/boot/efi', '--boot-directory=/boot',
             '--removable', '--no-nvram')
@@ -993,6 +1003,25 @@ def install_bootloader(root, arch):
     fallback = root / 'boot/efi/EFI/BOOT' / target['efi']
     if not fallback.is_file():
         raise RuntimeError(f'GRUB did not produce the UEFI fallback loader: {fallback}')
+
+
+def configure_splash_hold(root, seconds):
+    name = 'libitina-splash-hold.service'
+    write(root, f'/etc/systemd/system/{name}', f'''[Unit]
+Description=Hold the Plymouth boot splash
+After=plymouth-start.service
+Before=display-manager.service plymouth-quit.service
+ConditionKernelCommandLine=splash
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/plymouth --ping
+ExecStart=/usr/bin/sleep {seconds}
+
+[Install]
+WantedBy=plymouth-start.service
+''')
+    run('chroot', root, 'systemctl', 'enable', name)
 
 
 def build_disk(root, args, raw, expand):
@@ -1076,6 +1105,8 @@ def main():
                         help='skip the Holo session picker and log in as steamos (requires --holo)')
     parser.add_argument('--debug', action='store_true',
                         help='enable SSH password login and default the root password to "debug"')
+    parser.add_argument('--splash-hold', type=int, default=0, metavar='SECONDS',
+                        help='hold the Plymouth splash before handing off to the login screen')
     parser.add_argument('--root-password', default=None,
                         help='INSECURE: visible in process arguments; prefer offline setup')
     parser.add_argument('--work-dir', type=Path,
@@ -1089,6 +1120,10 @@ def main():
         parser.error('--holo-autologin requires --holo')
     if args.rootless and is_archive:
         parser.error('--rootless requires an img or qcow2 disk image')
+    if args.splash_hold < 0:
+        parser.error('--splash-hold must be zero or a positive number of seconds')
+    if args.splash_hold and is_archive:
+        parser.error('--splash-hold requires an img or qcow2 disk image')
     if args.holo and args.recovery and is_archive:
         parser.error('--holo requires a main system image. tar.gz with --recovery contains RecoveryOS only')
     if os.geteuid() != 0:
