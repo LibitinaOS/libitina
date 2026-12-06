@@ -47,6 +47,8 @@ import tempfile
 GIB = 1024 ** 3
 MIB = 1024 ** 2
 RECOVERY_MIB = 2048
+RECOVERY_ENTRY = 'libitina-recovery'
+RECOVERY_ENV = '/EFI/Libitina/recovery.env'
 ROOTLESS_HOME_TYPE = '5efce933-a09b-456d-9a5c-3885f4120fde'
 STEAM_CLIENT_BETA = 'steamdeck_publicbeta'
 TARGETS = {
@@ -830,7 +832,7 @@ def create_raw(path, size_gib, root_gib, recovery=False):
     run('parted', '-s', path, 'mkpart', 'home', 'ext4', f'{home_start}MiB', '100%')
 
 
-def install_recovery(root, artifacts, partition, system_partition):
+def install_recovery(root, artifacts, partition, system_partition, efi_partition):
     image = artifacts / 'recovery.squashfs'
     if image.stat().st_size > RECOVERY_MIB * MIB:
         raise RuntimeError('RecoveryOS does not fit in the 2 GiB recovery partition')
@@ -839,15 +841,61 @@ def install_recovery(root, artifacts, partition, system_partition):
                         capture=True).stdout.strip()
     system_uuid = run('blkid', '-s', 'UUID', '-o', 'value', system_partition,
                       capture=True).stdout.strip()
+    efi_uuid = run('blkid', '-s', 'UUID', '-o', 'value', efi_partition,
+                   capture=True).stdout.strip()
     boot = root / 'boot/recovery'
     boot.mkdir()
     for name in ('vmlinuz', 'initrd.img'):
         shutil.copyfile(artifacts / name, boot / name)
-    write(root, '/etc/default/grub.d/90-recovery.cfg',
-          'GRUB_TIMEOUT_STYLE=menu\nGRUB_TIMEOUT=5\n')
+    # Both GRUB and the running system need to see the same environment block.
+    env_path = '/boot/efi' + RECOVERY_ENV
+    (root / env_path.lstrip('/')).parent.mkdir(parents=True, exist_ok=True)
+    run('chroot', root, 'grub-editenv', env_path, 'create')
+    write(root, '/usr/local/bin/libitina-recovery', f'''#!/bin/sh
+set -eu
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "Run sudo libitina-recovery to reboot into RecoveryOS." >&2
+    exit 1
+fi
+
+esp=/boot/efi
+env_file={env_path}
+if ! mountpoint -q "$esp" || [ ! -f "$env_file" ]; then
+    echo "Could not find the recovery boot environment on $esp." >&2
+    exit 1
+fi
+
+exec 9>/run/libitina-recovery.lock
+flock -n 9
+options=$(findmnt -n -o OPTIONS --mountpoint "$esp")
+case ",$options," in
+    *,ro,*)
+        mount -o remount,rw "$esp"
+        trap 'mount -o remount,ro "$esp"' EXIT
+        ;;
+esac
+
+grub-editenv "$env_file" set libitina_recovery=1
+if ! sync -f "$env_file" || ! systemctl reboot; then
+    grub-editenv "$env_file" unset libitina_recovery
+    exit 1
+fi
+''', 0o755)
     write(root, '/etc/grub.d/41_recovery', f"""#!/bin/sh
 cat <<'EOF'
-menuentry 'Libitina RecoveryOS' --id libitina-recovery {{
+if search --no-floppy --fs-uuid --set=libitina_esp {efi_uuid}; then
+    set recovery_env="($libitina_esp){RECOVERY_ENV}"
+    if load_env -f "$recovery_env" libitina_recovery && [ "$libitina_recovery" = 1 ]; then
+        unset libitina_recovery
+        if save_env -f "$recovery_env" libitina_recovery; then
+            set default={RECOVERY_ENTRY}
+            set boot_once=true
+        fi
+    fi
+fi
+
+menuentry 'Libitina RecoveryOS' --id {RECOVERY_ENTRY} {{
     search --no-floppy --fs-uuid --set=root {system_uuid}
     linux /boot/recovery/vmlinuz root=PARTUUID={recovery_uuid} rootfstype=squashfs ro
     initrd /boot/recovery/initrd.img
@@ -857,6 +905,8 @@ EOF
 
 
 def install_bootloader(root, arch):
+    write(root, '/etc/default/grub.d/90-libitina.cfg',
+          'GRUB_DEFAULT=0\nGRUB_TIMEOUT_STYLE=hidden\nGRUB_TIMEOUT=3\n')
     target = TARGETS[arch]
     with chroot_mounts(root):
         run('chroot', root, 'grub-install', f'--target={target["grub"]}',
@@ -906,7 +956,7 @@ def build_disk(root, args, raw, expand):
                     if expand:
                         install_expand_service(root, home_number, home_device)
                     if recovery:
-                        install_recovery(root, recovery, partitions[2], p2)
+                        install_recovery(root, recovery, partitions[2], p2, p1)
                     install_bootloader(root, args.arch)
     finally:
         run('losetup', '-d', loop)

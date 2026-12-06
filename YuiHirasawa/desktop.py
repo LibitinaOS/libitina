@@ -251,6 +251,7 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
 
         return button
 
+    # Todo: somehow tie this into the workspace popover so that unavailable workspaces are simply hidden
     def _update_workspace_choices(self, _popover, choices):
         for number, choice in enumerate(choices.get_children(), start=1):
             choice.set_sensitive(self._wayland.workspace_available(number))

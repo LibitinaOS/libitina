@@ -60,6 +60,8 @@ require QEMU user emulation. Guest packages are selected for the target architec
 
 Disk images use GPT and UEFI with the architecture's fallback loader:
 `EFI/BOOT/BOOTX64.EFI` on amd64, `EFI/BOOT/BOOTAA64.EFI` on arm64.
+GRUB boots the main system after a three-second hidden timeout. Tap **Esc**
+or hold **Shift** during startup to show the boot menu.
 ARM64 images target generic UEFI machines/VMs (for example QEMU virt with AAVMF),
 not device-specific phone or Raspberry Pi boot firmware.
 Use ARM64 firmware and virtual hardware when booting an ARM64 image.
@@ -166,9 +168,13 @@ sudo python3 BuildTool/main.py qcow2 ./libitina.qcow2 --recovery --hostname libi
 sudo python3 BuildTool/main.py tar.gz ./recovery.tar.gz --recovery --hostname libitina
 ```
 
-IMG and QCOW2 builds reserve 2 GiB for a separate RecoveryOS partition. Select
-**Libitina RecoveryOS** from the GRUB menu. The recovery kernel and initramfs
-are stored in the main system's `/boot/recovery` directory. The recovery
+IMG and QCOW2 builds with `--recovery` reserve 2 GiB for a separate RecoveryOS
+partition. Run `sudo libitina-recovery` from the main system to reboot into
+RecoveryOS once. The following reboot returns to the main system. You can also
+select **Libitina RecoveryOS** from the GRUB menu.
+
+The recovery kernel and initramfs are stored in the main system's
+`/boot/recovery` directory. The recovery
 partition comes before `/home`, so `/home` can still expand on a flashed IMG.
 These builds download the Debian base once and copy it locally before installing
 each system's packages.
