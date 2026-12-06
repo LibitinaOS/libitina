@@ -1,0 +1,837 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Install a trusted Libitina BuildTool IMG from an Ubuntu live session."""
+
+import argparse
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, field
+import fcntl
+import json
+import os
+from pathlib import Path
+import platform
+import pwd
+import re
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import uuid
+
+
+MIB = 1024 * 1024
+ESP = 'C12A7328-F81F-11D2-BA4B-00A0C93EC93B'
+BIOS_BOOT = '21686148-6449-6E6F-744E-656564454649'
+LINUX = '0FC63DAF-8483-4772-8E79-3D69D8477DE4'
+HOME = '5EFCE933-A09B-456D-9A5C-3885F4120FDE'
+EXTENDED = {'5', 'f', '85'}
+GRUB_TARGETS = {'amd64': ('x86_64-efi', 'grubx64.efi'),
+                'arm64': ('arm64-efi', 'grubaa64.efi')}
+NETWORK_UNIT = 'etc/systemd/system/libitina-recovery-network.service'
+RECOVERY_ENV = 'EFI/Libitina/recovery.env'
+
+
+class InstallError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Volume:
+    role: str
+    node: str
+    size: int
+    uuid: str
+    partuuid: str
+
+
+@dataclass
+class Image:
+    volumes: dict
+    arch: str
+    rootless: bool
+
+
+@dataclass(frozen=True)
+class Allocation:
+    role: str
+    number: int
+    start: int
+    size: int
+    kind: str
+    guid: str = ''
+
+    @property
+    def end(self):
+        return self.start + self.size
+
+
+@dataclass
+class Plan:
+    disk: str
+    sector: int
+    scheme: str
+    replace: bool
+    parts: list = field(default_factory=list)
+
+    def script(self):
+        lines = [] if not self.replace else [f'label: {self.scheme}', 'unit: sectors', '']
+        for part in self.parts:
+            node = partition_node(self.disk, part.number)
+            entry = f'{node} : start={part.start}, size={part.size}, type={part.kind}'
+            if part.guid:
+                entry += f', uuid={part.guid}, name="Libitina {part.role}"'
+            lines.append(entry)
+        return '\n'.join(lines) + '\n'
+
+
+@dataclass(frozen=True)
+class ExistingBoot:
+    mode: str = ''
+    title: str = ''
+    uuid: str = ''
+    path: str = ''
+
+
+def command(*args, capture=False, check=True, input_text=None, quiet=False):
+    result = subprocess.run(tuple(map(str, args)), text=True, input=input_text, check=False,
+                            stdout=subprocess.PIPE if capture or quiet else None,
+                            stderr=subprocess.PIPE if capture or quiet else None,
+                            env={**os.environ, 'LC_ALL': 'C'})
+    if check and result.returncode:
+        detail = (result.stderr or result.stdout or '').strip()
+        raise InstallError(f'{Path(args[0]).name} exited with status {result.returncode}'
+                           + (f'\n{detail}' if detail else ''))
+    return result
+
+
+def require(packages):
+    missing = {package for tool, package in packages.items() if not shutil.which(tool)}
+    if missing:
+        raise InstallError('Install the required Ubuntu packages with sudo apt install '
+                           + ' '.join(sorted(missing)))
+
+
+def partition_node(disk, number):
+    return f'{disk}{"p" if disk[-1].isdigit() else ""}{number}'
+
+
+def number_of(node):
+    return int(re.search(r'\d+$', node).group())
+
+
+def table(device):
+    result = command('sfdisk', '--json', device, capture=True, check=False)
+    if result.returncode:
+        if 'does not contain a recognized partition table' in result.stderr:
+            return None
+        raise InstallError(f'Could not read the partition table on {device}\n{result.stderr.strip()}')
+    return json.loads(result.stdout)['partitiontable']
+
+
+def properties(device):
+    result = command('blkid', '-p', '-o', 'export', device, capture=True, check=False)
+    if result.returncode not in (0, 2):
+        raise InstallError(f'Could not identify the filesystem on {device}')
+    return dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
+
+
+def identifier(device, key):
+    value = properties(device).get(key, '')
+    if not re.fullmatch(r'[A-Fa-f0-9-]+', value):
+        raise InstallError(f'Could not read {key} on {device}')
+    return value
+
+
+def block_devices():
+    columns = 'PATH,TYPE,SIZE,MODEL,TRAN,RO,RM,MOUNTPOINTS,MAJ:MIN'
+    return json.loads(command('lsblk', '--json', '--bytes', '--output', columns,
+                              capture=True).stdout)['blockdevices']
+
+
+def walk(device):
+    yield device
+    for child in device.get('children', []):
+        yield from walk(child)
+
+
+def disk_snapshot(path):
+    disk = next((device for device in block_devices()
+                 if device['path'] == path and device['type'] == 'disk'), None)
+    if disk is None or disk['ro'] or not disk['size']:
+        raise InstallError(f'{path} is no longer an available writable disk')
+    for device in walk(disk):
+        holders = Path('/sys/dev/block') / device['maj:min'] / 'holders'
+        if (any(device.get('mountpoints') or []) or device['type'] not in ('disk', 'part')
+                or (holders.is_dir() and any(holders.iterdir()))):
+            raise InstallError(f'{device["path"]} is mounted, active swap, or used by another device. '
+                               'Choose an unused disk or deactivate it from the live session.')
+    sysfs = Path('/sys/dev/block') / disk['maj:min']
+    sequence = sysfs / 'diskseq'
+    return disk['maj:min'], disk['size'], sequence.read_text() if sequence.exists() else ''
+
+
+@contextmanager
+def lock_disk(identity):
+    number = identity[0].replace(':', '-')
+    with open(f'/run/lock/libitina-install-{number}.lock', 'a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise InstallError('Another Libitina installer is using this disk') from error
+        yield
+
+
+def choose_disk():
+    disks = [disk for disk in block_devices()
+             if disk['type'] == 'disk' and disk['size'] and not disk['ro']]
+    if not disks:
+        raise InstallError('No writable whole disks found')
+    for index, disk in enumerate(disks, 1):
+        busy = any(any(device.get('mountpoints') or []) or device['type'] not in ('disk', 'part')
+                   for device in walk(disk))
+        status = ' [in use]' if busy else ''
+        model = (disk.get('model') or '').strip()
+        print(f'{index}. {disk["path"]}  {disk["size"] / 1024**3:.2f} GiB  {model}{status}')
+    selection = input('Target disk number or device path: ').strip()
+    if selection.isdecimal() and 1 <= int(selection) <= len(disks):
+        return disks[int(selection) - 1]['path']
+    path = str(Path(selection).resolve())
+    if path in {disk['path'] for disk in disks}:
+        return path
+    raise InstallError('Select a listed whole disk')
+
+
+@contextmanager
+def mount(device, target, options=None):
+    target.mkdir(parents=True, exist_ok=True)
+    args = ['-o', options] if options else []
+    command('mount', *args, device, target)
+    try:
+        yield target
+    finally:
+        command('umount', target)
+
+
+@contextmanager
+def attached_image(path):
+    loop = command('losetup', '--find', '--show', '--read-only', '--partscan', path,
+                   capture=True).stdout.strip()
+    try:
+        command('udevadm', 'settle')
+        yield loop
+    finally:
+        command('losetup', '--detach', loop)
+
+
+def image_info(loop, work):
+    layout = table(loop)
+    entries = (layout or {}).get('partitions', [])
+    if (not layout or layout['label'] != 'gpt' or len(entries) not in (3, 4)
+            or [number_of(entry['node']) for entry in entries] != list(range(1, len(entries) + 1))):
+        raise InstallError('Expected a raw BuildTool GPT image with FAT, system, optional recovery and home')
+    roles = ['fat', 'system', 'home'] if len(entries) == 3 else ['fat', 'system', 'recovery', 'home']
+    filesystems = {'fat': ('vfat', 'DEBEFI'), 'system': ('ext4', 'DEBROOT'),
+                   'home': ('ext4', 'DEBHOME'), 'recovery': ('squashfs', None)}
+    volumes = {}
+    for role, entry in zip(roles, entries):
+        node = entry['node']
+        probe = properties(node)
+        filesystem, label = filesystems[role]
+        if probe.get('TYPE') != filesystem or (label and probe.get('LABEL') != label):
+            raise InstallError(f'{node} is missing the expected BuildTool {role} filesystem')
+        volumes[role] = Volume(role, node, entry['size'] * layout['sectorsize'],
+                               probe.get('UUID', ''), entry['uuid'].lower())
+    with mount(volumes['system'].node, work / 'inspect', 'ro,noload,nodev,nosuid,noexec') as root:
+        metadata = json.loads((root / 'etc/libitina-info').read_text())
+        rootless = (root / 'etc/initramfs-tools/scripts/libitina-rootless').is_file()
+        if not list((root / 'boot').glob('vmlinuz-*')):
+            raise InstallError('The image does not contain a main system kernel')
+        if 'recovery' in volumes and not all((root / path).is_file() for path in
+                ('boot/recovery/vmlinuz', 'boot/recovery/initrd.img', 'etc/grub.d/41_recovery')):
+            raise InstallError('The image is missing its RecoveryOS boot files')
+    if rootless:
+        with mount(volumes['home'].node, work / 'inspect', 'ro,noload,nodev,nosuid,noexec') as home:
+            if any((home / name).exists() for name in ('upper', 'work', 'home')):
+                raise InstallError('Use a freshly generated rootless IMG. This image already contains an overlay.')
+    arch = metadata.get('target_architecture')
+    if arch not in GRUB_TARGETS:
+        raise InstallError(f'Unsupported BuildTool architecture {arch!r}')
+    return Image(volumes, arch, rootless)
+
+
+def align(sector, step):
+    return (sector + step - 1) // step * step
+
+
+def gaps(first, limit, entries):
+    for entry in sorted(entries, key=lambda item: item['start']):
+        start = entry['start']
+        if first < min(limit, start):
+            yield first, min(limit, start)
+        first = max(first, start + entry['size'])
+    if first < limit:
+        yield first, limit
+
+
+def place(roles, first, limit, step, ebr=False):
+    extents = []
+    for role, sectors, kind in roles:
+        first = align(first + (step if ebr else 0), step)
+        extents.append((role, first, sectors, kind))
+        first += sectors
+    return extents if first <= limit else []
+
+
+def partition_plan(disk, size, sector, existing, replace, mode, image):
+    scheme = 'gpt' if replace or existing is None else existing['label']
+    if scheme not in ('gpt', 'dos'):
+        raise InstallError(f'Partition table {scheme!r} is unsupported')
+    if sector not in (512, 4096) or (existing and existing['sectorsize'] != sector):
+        raise InstallError('Unsupported disk logical sector size')
+    if not replace and existing is None:
+        raise InstallError('The disk has no partition table. Choose replace disk to initialize it.')
+    if mode == 'uefi' and scheme != 'gpt':
+        raise InstallError('UEFI installation requires a GPT target. Boot the live USB in BIOS mode for legacy Windows.')
+    plan = Plan(disk, sector, scheme, replace)
+    step = MIB // sector
+    entries = [] if replace else existing.get('partitions', [])
+    roles = []
+    if mode == 'bios' and scheme == 'gpt':
+        if any(item['type'].upper() == BIOS_BOOT for item in entries):
+            raise InstallError('The disk already has a BIOS Boot Partition. Its GRUB installation requires manual integration.')
+        roles.append(('bios-boot', step, BIOS_BOOT))
+    for role, volume in image.volumes.items():
+        if role == 'fat' and mode == 'bios' and 'recovery' not in image.volumes:
+            continue
+        if role == 'fat':
+            kind = 'c' if scheme == 'dos' else (ESP if mode == 'uefi' else LINUX)
+        elif scheme == 'dos':
+            kind = '83'
+        else:
+            kind = HOME if role == 'home' and image.rootless else LINUX
+        roles.append((role, (volume.size + sector - 1) // sector, kind))
+    first = step
+    limit = size // sector
+    if scheme == 'gpt':
+        first = max(first, existing.get('firstlba', 0)) if not replace else first
+        limit = min(limit, existing.get('lastlba', limit - step - 1) + 1) if not replace else limit - step
+    else:
+        limit = min(limit, 2**32)
+    primary = [entry for entry in entries if scheme == 'gpt' or number_of(entry['node']) <= 4]
+    used = {number_of(entry['node']) for entry in primary}
+    numbers = [number for number in range(1, (129 if scheme == 'gpt' else 5))
+               if number not in used]
+    free = list(gaps(first, limit, primary))
+    extents = []
+    if len(numbers) >= len(roles):
+        for start, end in free:
+            extents = place(roles, start, end, step)
+            if extents:
+                break
+    if not extents and scheme == 'dos':
+        extended = next((entry for entry in primary if entry['type'].lower() in EXTENDED), None)
+        logical = [entry for entry in entries if number_of(entry['node']) > 4]
+        if extended:
+            start = max([extended['start']] + [part['start'] + part['size'] for part in logical])
+            extents = place(roles, start, extended['start'] + extended['size'], step, ebr=True)
+            first_number = max([4] + [number_of(part['node']) for part in logical]) + 1
+            numbers = range(first_number, first_number + len(roles))
+        elif numbers:
+            for start, end in free:
+                start = align(start, step)
+                extents = place(roles, start, end, step, ebr=True)
+                if extents:
+                    extended_end = extents[-1][1] + extents[-1][2]
+                    plan.parts.append(Allocation('extended', numbers[0], start,
+                                                 extended_end - start, 'f'))
+                    numbers = range(5, 5 + len(roles))
+                    break
+    if not extents:
+        needed = sum(length for _, length, _ in roles) * sector / 1024**3
+        raise InstallError(f'No usable contiguous space or partition slots. '
+                           f'This image needs {needed:.2f} GiB plus alignment.')
+    plan.parts.extend(Allocation(role, number, start, length, kind,
+                                 str(uuid.uuid4()) if scheme == 'gpt' else '')
+                      for number, (role, start, length, kind) in zip(numbers, extents))
+    return plan
+
+
+def contains_windows_boot(root):
+    names = {entry.name.casefold(): entry for entry in root.iterdir()}
+    boot = names.get('boot')
+    return ('bootmgr' in names and boot is not None and boot.is_dir()
+            and any(entry.name.casefold() == 'bcd' for entry in boot.iterdir()))
+
+
+def existing_boot(disk, layout, work):
+    if not layout:
+        return ExistingBoot()
+    efi = []
+    legacy = []
+    for part in layout.get('partitions', []):
+        node = part['node']
+        if part['type'].upper() == ESP and properties(node).get('TYPE') == 'vfat':
+            with mount(node, work / 'inspect', 'ro,nodev,nosuid,noexec') as root:
+                directory = root / 'EFI'
+                windows = directory / 'Microsoft/Boot/bootmgfw.efi'
+                if windows.is_file():
+                    efi.append(ExistingBoot('uefi', 'Windows Boot Manager', identifier(node, 'UUID'),
+                                            '/EFI/Microsoft/Boot/bootmgfw.efi'))
+                elif directory.is_dir() and any(path.suffix.lower() == '.efi'
+                                                for path in directory.rglob('*')):
+                    efi.append(ExistingBoot('uefi', 'existing EFI loader'))
+        if layout['label'] == 'dos' and part.get('bootable'):
+            if properties(node).get('TYPE') in ('ntfs', 'vfat'):
+                with mount(node, work / 'inspect', 'ro,nodev,nosuid,noexec') as root:
+                    if contains_windows_boot(root):
+                        legacy.append(ExistingBoot('bios', 'Windows', identifier(node, 'UUID'), '+1'))
+    with open(disk, 'rb') as device:
+        boot_code = device.read(440)
+    if (legacy and efi) or len(legacy) > 1:
+        raise InstallError('Multiple possible boot paths found. The disk needs manual bootloader setup.')
+    if legacy:
+        if b'GRUB' in boot_code or b'LILO' in boot_code:
+            raise InstallError('An existing BIOS boot menu was detected. Its entries need manual integration.')
+        return legacy[0]
+    if efi:
+        return next((loader for loader in efi if loader.path), efi[0])
+    if any(boot_code):
+        raise InstallError('An existing boot sector was found, but its bootloader could not be identified.')
+    return ExistingBoot()
+
+
+def boot_target(image, mode):
+    machine = platform.machine()
+    host = {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(machine, machine)
+    if image.arch != host:
+        raise InstallError(f'The image is {image.arch}, but this live session is {host}')
+    if mode == 'bios':
+        if image.arch != 'amd64':
+            raise InstallError('BuildTool ARM64 images require UEFI')
+        return 'i386-pc', ''
+    firmware = Path('/sys/firmware/efi')
+    if not firmware.is_dir():
+        raise InstallError('Boot the Ubuntu live USB in UEFI mode to register the UEFI bootloader')
+    if (firmware / 'fw_platform_size').read_text().strip() != '64':
+        raise InstallError('BuildTool UEFI images require 64-bit firmware')
+    require({'efibootmgr': 'efibootmgr'})
+    command('efibootmgr', capture=True)
+    for variable in (firmware / 'efivars').glob('SecureBoot-*'):
+        state = variable.read_bytes()
+        if len(state) < 5 or state[4] != 0:
+            raise InstallError('Disable Secure Boot before installing this unsigned BuildTool image')
+    return GRUB_TARGETS[image.arch]
+
+
+def partition_command(plan, preview=False):
+    args = ['sfdisk', '--lock=yes', '--wipe-partitions', 'never']
+    if preview:
+        args.append('--no-act')
+    if plan.replace:
+        args.extend(('--wipe', 'always'))
+    else:
+        args.extend(('--wipe', 'never', '--append'))
+    return command(*args, plan.disk, input_text=plan.script(), capture=True).stdout
+
+
+def confirmed_layout(plan, original):
+    current = table(plan.disk)
+    if not current or current['label'] != plan.scheme:
+        raise InstallError('The partition table on disk differs from the installation plan')
+    entries = {entry['node']: entry for entry in current['partitions']}
+    expected = {partition_node(plan.disk, part.number) for part in plan.parts}
+    if not plan.replace:
+        if current.get('id') != original.get('id'):
+            raise InstallError('The existing disk identifier changed')
+        for entry in original.get('partitions', []):
+            if entries.get(entry['node']) != entry:
+                raise InstallError(f'Existing partition {entry["node"]} differs from the original layout')
+            expected.add(entry['node'])
+    if entries.keys() != expected:
+        raise InstallError('The disk contains partitions outside the installation plan')
+    for part in plan.parts:
+        node = partition_node(plan.disk, part.number)
+        entry = entries.get(node)
+        if (not entry or entry['start'] != part.start or entry['size'] != part.size
+                or entry['type'].lower() != part.kind.lower()
+                or (part.guid and entry.get('uuid', '').lower() != part.guid)):
+            raise InstallError(f'Partition {node} differs from the installation plan')
+    return entries
+
+
+def backup_table(disk, original, directory):
+    directory = Path(tempfile.mkdtemp(prefix='libitina-disk-backup-', dir=directory))
+    with open(disk, 'rb') as device:
+        (directory / 'first-mib.bin').write_bytes(device.read(MIB))
+    if original:
+        (directory / 'partition-table.sfdisk').write_text(
+            command('sfdisk', '--dump', disk, capture=True).stdout)
+        command('sfdisk', '--backup-pt-sectors', '--backup-file', directory / 'sector', disk,
+                capture=True)
+    print(f'Partition table and initial boot sectors backed up in {directory}', flush=True)
+    return directory
+
+
+def remove_new_partitions(plan, original, identity):
+    if disk_snapshot(plan.disk) != identity:
+        raise InstallError('The target disk changed')
+    confirmed_layout(plan, original)
+    numbers = sorted((part.number for part in plan.parts), reverse=True)
+    command('sfdisk', '--lock=yes', '--delete', plan.disk, *numbers, capture=True)
+    command('udevadm', 'settle')
+    if table(plan.disk) != original:
+        raise InstallError('The restored partition table differs from the original layout')
+
+
+def planned_id(plan, original, part):
+    if plan.scheme == 'gpt':
+        return part.guid
+    return f'{original["id"][2:].lower()}-{part.number:02x}'
+
+
+def prepare_recovery(image, ids, work, partition_size):
+    volume = image.volumes['recovery']
+    squashfs = work / 'recovery.squashfs'
+    with mount(volume.node, work / 'recovery-source', 'ro,nodev,nosuid,noexec') as source:
+        unit = source / NETWORK_UNIT
+        if not unit.is_file():
+            return volume.node
+        config = unit.read_text()
+        for role in ('system', 'home') if image.rootless else ('system',):
+            former = f'/dev/disk/by-partuuid/{image.volumes[role].partuuid}'
+            if former not in config:
+                raise InstallError(f'RecoveryOS has an unexpected {role} partition reference')
+            config = config.replace(former, f'/dev/disk/by-partuuid/{ids[role]}')
+        replacement = work / unit.name
+        replacement.write_text(config)
+        metadata = unit.stat()
+        pseudo = (f'{NETWORK_UNIT} f {stat.S_IMODE(metadata.st_mode):o} '
+                  f'{metadata.st_uid} {metadata.st_gid} cat -- {shlex.quote(str(replacement))}')
+        # Read the original filesystem in place so scratch space holds only the compressed result.
+        command('mksquashfs', source, squashfs, '-noappend', '-no-progress', '-exit-on-error',
+                '-mem', '128M', '-p', pseudo, '-e', NETWORK_UNIT)
+    if squashfs.stat().st_size > partition_size:
+        raise InstallError('The rebuilt RecoveryOS exceeds the image recovery partition size')
+    installed = command('unsquashfs', '-cat', squashfs, NETWORK_UNIT, capture=True).stdout
+    if installed != config:
+        raise InstallError('Could not verify the updated network configuration in RecoveryOS')
+    return squashfs
+
+
+def show_recovery_space(volume, work):
+    stats = command('unsquashfs', '-s', volume.node, capture=True).stdout
+    size = re.search(r'^Filesystem size (\d+) bytes', stats, re.MULTILINE)
+    if size:
+        available = shutil.disk_usage(work).free // MIB
+        print(f'RecoveryOS compressed source is {int(size[1]) / MIB:.1f} MiB. '
+              f'{available} MiB free in {work.parent} for the rebuilt image.')
+
+
+def write_volumes(plan, entries, image, ids, recovery):
+    devices = {}
+    fsids = {}
+    for part in plan.parts:
+        if part.role not in image.volumes:
+            continue
+        role = part.role
+        node = partition_node(plan.disk, part.number)
+        if not Path(node).is_block_device():
+            raise InstallError(f'The kernel did not expose the new partition {node}')
+        partuuid = command('lsblk', '--nodeps', '--noheadings', '--output', 'PARTUUID',
+                           node, capture=True).stdout.strip()
+        if (partuuid.lower() != ids[role].lower()
+                or int(command('blockdev', '--getsize64', node, capture=True).stdout)
+                != entries[node]['size'] * plan.sector):
+            raise InstallError(f'The kernel has an unexpected size or identity for {node}')
+        print(f'Installing {role} on {node}', flush=True)
+        command('wipefs', '--all', '--lock=yes', node)
+        if role == 'fat':
+            command('mkfs.vfat', '-F', '32', '-n', 'LIBITINA', node)
+        else:
+            source = recovery if role == 'recovery' else image.volumes[role].node
+            command('dd', f'if={source}', f'of={node}', 'bs=8M', 'iflag=fullblock',
+                    'conv=fsync', 'status=progress')
+            if role in ('system', 'home'):
+                fsck = command('e2fsck', '-f', '-p', node, check=False)
+                if fsck.returncode not in (0, 1):
+                    raise InstallError(f'e2fsck could not verify {node}')
+                command('tune2fs', '-U', 'random', node)
+        devices[role] = node
+        if role != 'recovery':
+            fsids[role] = identifier(node, 'UUID')
+    return devices, fsids
+
+
+def set_fstab(root, image, fsids):
+    entries = []
+    if image.rootless:
+        entries.append('/run/libitina-rootless/state/home /home none bind 0 0')
+    else:
+        entries.extend((f'UUID={fsids["system"]} / ext4 defaults 0 1',
+                        f'UUID={fsids["home"]} /home ext4 defaults 0 2'))
+    if 'fat' in fsids:
+        options, fsck_pass = ('ro,umask=0077', 0) if image.rootless else ('umask=0077', 2)
+        entries.append(f'UUID={fsids["fat"]} /boot/efi vfat {options} 0 {fsck_pass}')
+    (root / 'etc/fstab').write_text('\n'.join(entries) + '\n')
+
+
+def replace_refs(path, pairs):
+    config = path.read_text()
+    for previous, current in pairs:
+        if not previous or previous not in config:
+            raise InstallError(f'Unexpected partition reference in {path.name}')
+        config = config.replace(previous, current)
+    path.write_text(config)
+
+
+def configure_main(root, plan, image, ids, fsids, loader):
+    set_fstab(root, image, fsids)
+    expand = root / 'etc/systemd/system/multi-user.target.wants/expand-home.service'
+    expand.unlink(missing_ok=True)
+    if image.rootless:
+        old = image.volumes['home'].partuuid
+        replace_refs(root / 'etc/initramfs-tools/scripts/libitina-rootless', [(old, ids['home'])])
+        definition = root / 'usr/lib/libitina/repart.d/10-home.conf'
+        if plan.scheme == 'gpt':
+            replace_refs(definition, [(old, ids['home'])])
+        else:
+            definition.unlink()
+    if 'recovery' in image.volumes:
+        file = root / 'etc/grub.d/41_recovery'
+        replace_refs(file, [(image.volumes['fat'].uuid, fsids['fat']),
+                            (image.volumes['system'].uuid, fsids['system']),
+                            (image.volumes['recovery'].partuuid, ids['recovery'])])
+        env = root / 'boot/efi' / RECOVERY_ENV
+        env.parent.mkdir(parents=True, exist_ok=True)
+        command('grub-editenv', env, 'create')
+    overrides = root / 'etc/default/grub.d/99-bare-metal.cfg'
+    overrides.write_text('GRUB_TIMEOUT_STYLE=menu\nGRUB_TIMEOUT=5\n'
+                         'GRUB_DISABLE_OS_PROBER=true\n')
+    if loader.path:
+        entry = root / 'etc/grub.d/42_libitina_windows'
+        extra = '    insmod ntfs\n' if loader.mode == 'bios' else '    insmod fat\n'
+        entry.write_text("#!/bin/sh\ncat <<'GRUB_EOF'\n"
+                         f"menuentry '{loader.title}' --id libitina-windows {{\n"
+                         '    insmod chain\n'
+                         f'{extra}'
+                         f'    search --no-floppy --fs-uuid --set=root {loader.uuid}\n'
+                         f'    chainloader {loader.path}\n'
+                         '}\nGRUB_EOF\n')
+        entry.chmod(0o755)
+
+
+@contextmanager
+def guest_system(root):
+    with ExitStack() as stack:
+        stack.enter_context(mount('/dev', root / 'dev', 'bind'))
+        stack.enter_context(mount('/dev/pts', root / 'dev/pts', 'bind'))
+        stack.enter_context(pseudo_mount('proc', root / 'proc'))
+        stack.enter_context(pseudo_mount('sysfs', root / 'sys'))
+        yield
+
+
+@contextmanager
+def pseudo_mount(filesystem, target):
+    command('mount', '-t', filesystem, filesystem, target)
+    try:
+        yield
+    finally:
+        command('umount', target)
+
+
+def register_efi(plan, esp_number, filename):
+    def entries(output):
+        return set(re.findall(r'^Boot([0-9A-Fa-f]{4})\*?\s', output, re.MULTILINE))
+
+    before = command('efibootmgr', capture=True).stdout
+    order = re.search(r'^BootOrder:\s*([0-9A-Fa-f,]+)', before, re.MULTILINE)
+    command('efibootmgr', '--create-only', '--disk', plan.disk, '--part', esp_number,
+            '--label', 'LibitinaOS', '--loader', '\\EFI\\Libitina\\' + filename)
+    after = command('efibootmgr', capture=True).stdout
+    new = entries(after) - entries(before)
+    if len(new) != 1:
+        raise InstallError('The Libitina EFI loader was installed, but its firmware entry could not be identified')
+    boot_order = order.group(1).split(',') if order else []
+    number = new.pop()
+    boot_order = [number, *boot_order] if plan.replace else [*boot_order, number]
+    command('efibootmgr', '--bootorder', ','.join(boot_order))
+
+
+def build_boot_config(root, image):
+    with guest_system(root):
+        if image.rootless:
+            command('chroot', root, 'update-initramfs', '-u', '-k', 'all')
+        command('chroot', root, 'update-grub')
+    command('grub-script-check', root / 'boot/grub/grub.cfg')
+
+
+def install_boot(plan, root, target, filename):
+    args = ['grub-install', f'--target={target}', f'--boot-directory={root / "boot"}', '--recheck']
+    if filename:
+        efi = root / 'boot/efi'
+        ubuntu_options = ('--no-extra-removable', '--no-uefi-secure-boot')
+        supported = command('grub-install', '--help', capture=True).stdout
+        command(*args, f'--efi-directory={efi}', '--bootloader-id=Libitina', '--no-nvram',
+                *(option for option in ubuntu_options if option in supported))
+        loader = efi / 'EFI/Libitina' / filename
+        fallback = efi / 'EFI/BOOT'
+        fallback.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(loader, fallback / {'grubx64.efi': 'BOOTX64.EFI',
+                                           'grubaa64.efi': 'BOOTAA64.EFI'}[filename])
+        command('sync', '-f', efi)
+        esp_number = next(part.number for part in plan.parts if part.role == 'fat')
+        register_efi(plan, esp_number, filename)
+    else:
+        command(*args, '--disk-module=biosdisk', plan.disk)
+
+
+def print_plan(plan, image, mode, loader):
+    action = 'Replace all partitions' if plan.replace else 'Install into unallocated space'
+    print(f'\n{action} on {plan.disk}, {plan.scheme.upper()}, {mode.upper()}.')
+    print(f'Image: {image.arch}, {"rootless" if image.rootless else "writable root"}'
+          + (', RecoveryOS' if 'recovery' in image.volumes else ''))
+    if loader.title:
+        print(f'Existing bootloader: {loader.title}')
+    if not plan.replace and mode == 'bios':
+        print('GRUB will replace the boot code on the disk and provide the boot menu.')
+    if not plan.replace and plan.scheme == 'dos' and image.rootless:
+        print('The GPT-based factory-reset command is unavailable on MBR.')
+    for part in plan.parts:
+        print(f'  {partition_node(plan.disk, part.number):16} {part.role:10} '
+              f'{part.size * plan.sector / MIB:10.1f} MiB at sector {part.start}')
+
+
+def install(args, work):
+    image_path = args.image or input('Path to the trusted BuildTool .img: ')
+    image_path = image_path.strip()
+    if image_path.startswith('~/') and os.environ.get('SUDO_USER'):
+        image_path = str(Path(pwd.getpwnam(os.environ['SUDO_USER']).pw_dir) / image_path[2:])
+    image_path = Path(image_path).expanduser().resolve(strict=True)
+    if not image_path.is_file():
+        raise InstallError('Select a regular raw BuildTool IMG file')
+    with attached_image(image_path) as loop:
+        image = image_info(loop, work)
+        disk = args.disk or choose_disk()
+        disk = str(Path(disk).resolve(strict=True))
+        identity = disk_snapshot(disk)
+        with lock_disk(identity):
+            install_to_disk(args, work, image, disk, identity)
+
+
+def install_to_disk(args, work, image, disk, identity):
+    action = args.mode or input('Choose free space [f] or replace disk [r]: ').strip().lower()
+    if action not in ('f', 'r', 'free', 'replace'):
+        raise InstallError('Choose free space or replace disk')
+    replace = action in ('r', 'replace')
+    original = table(disk)
+    loader = ExistingBoot() if replace else existing_boot(disk, original, work)
+    mode = loader.mode or ('uefi' if Path('/sys/firmware/efi').is_dir() else 'bios')
+    target, filename = boot_target(image, mode)
+    modules = Path('/usr/lib/grub') / target / 'modinfo.sh'
+    if not modules.is_file():
+        package = 'grub-pc-bin' if target == 'i386-pc' else f'grub-efi-{image.arch}-bin'
+        raise InstallError(f'Install the GRUB target with sudo apt install {package}')
+    sector = int(command('blockdev', '--getss', disk, capture=True).stdout)
+    if mode == 'bios' and sector != 512:
+        raise InstallError('Legacy BIOS installation requires a disk with 512-byte logical sectors')
+    if mode == 'bios' and not replace and original and original['label'] == 'dos':
+        first = min((entry['start'] for entry in original.get('partitions', [])),
+                    default=MIB // sector)
+        if first * sector < 1000 * 1024:
+            raise InstallError('The MBR gap is too small to embed BIOS GRUB safely')
+    plan = partition_plan(disk, identity[1], sector, original, replace, mode, image)
+    if 'recovery' in image.volumes:
+        require({'unsquashfs': 'squashfs-tools', 'mksquashfs': 'squashfs-tools'})
+    partition_command(plan, preview=True)
+    print_plan(plan, image, mode, loader)
+    if 'recovery' in image.volumes:
+        show_recovery_space(image.volumes['recovery'], work)
+    if args.dry_run:
+        return
+    confirmation = f'{"REPLACE" if replace else "INSTALL"} {disk}'
+    if input(f'Enter {confirmation} to continue: ').strip() != confirmation:
+        raise InstallError('Installation cancelled')
+    ids = {part.role: planned_id(plan, original, part) for part in plan.parts
+           if part.role in image.volumes}
+    recovery = None
+    if 'recovery' in image.volumes:
+        length = next(part.size for part in plan.parts if part.role == 'recovery') * sector
+        recovery = prepare_recovery(image, ids, work, length)
+    if disk_snapshot(disk) != identity or table(disk) != original:
+        raise InstallError('The target disk or its partition table changed after confirmation')
+    backup = backup_table(disk, original, args.backup_dir)
+    can_remove = False
+    try:
+        partition_command(plan)
+        command('udevadm', 'settle')
+        entries = confirmed_layout(plan, original)
+        if disk_snapshot(disk) != identity:
+            raise InstallError('The target disk changed after partitioning')
+        can_remove = not replace
+        devices, fsids = write_volumes(plan, entries, image, ids, recovery)
+        with ExitStack() as stack:
+            root = stack.enter_context(mount(devices['system'], work / 'installed'))
+            if 'fat' in devices:
+                stack.enter_context(mount(devices['fat'], root / 'boot/efi'))
+            if not image.rootless:
+                stack.enter_context(mount(devices['home'], root / 'home'))
+            configure_main(root, plan, image, ids, fsids, loader)
+            build_boot_config(root, image)
+            can_remove = False
+            install_boot(plan, root, target, filename)
+            command('sync')
+        confirmed_layout(plan, original)
+    except (InstallError, OSError, ValueError, KeyError, KeyboardInterrupt):
+        if can_remove:
+            try:
+                remove_new_partitions(plan, original, identity)
+            except (InstallError, OSError, ValueError, KeyError) as error:
+                print(f'Could not restore the original layout. {error}', file=sys.stderr)
+            else:
+                print('Removed the new partitions and verified the original layout.', file=sys.stderr)
+                raise
+        print(f'The disk may contain a partial installation. Partition backups are in {backup}.',
+              file=sys.stderr)
+        raise
+    print(f'LibitinaOS installed on {disk}. Reboot and select it in the boot menu.')
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog=('Run with sudo. Free-space mode uses contiguous unallocated space and keeps '
+                'existing partitions. Use a persistent external directory for --backup-dir '
+                'if you need the backups after leaving the live session.'))
+    parser.add_argument('--image', help='path to a BuildTool .img file')
+    parser.add_argument('--disk', help='whole target disk, such as /dev/sda')
+    parser.add_argument('--mode', choices=('free', 'replace'), help='installation mode')
+    parser.add_argument('--dry-run', action='store_true', help='inspect the image and preview the disk plan')
+    parser.add_argument('--work-dir', type=Path, default=Path('/var/tmp'),
+                        help='scratch space for the compressed RecoveryOS rebuild, default /var/tmp')
+    parser.add_argument('--backup-dir', type=Path, default=Path('/var/tmp'),
+                        help='parent directory for partition table backups, default /var/tmp')
+    parser.add_argument('--mount-namespace', action='store_true', help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if os.geteuid() != 0:
+        parser.exit(1, 'Run this installer with sudo from an Ubuntu live session.\n')
+    try:
+        require({'unshare': 'util-linux', 'lsblk': 'util-linux', 'blkid': 'util-linux',
+                 'blockdev': 'util-linux', 'sfdisk': 'fdisk', 'losetup': 'mount',
+                 'wipefs': 'util-linux', 'mount': 'mount', 'udevadm': 'udev',
+                 'mkfs.vfat': 'dosfstools', 'tune2fs': 'e2fsprogs', 'e2fsck': 'e2fsprogs',
+                 'grub-install': 'grub2-common', 'grub-script-check': 'grub-common',
+                 'grub-editenv': 'grub-common'})
+        if not args.mount_namespace:
+            os.execvp('unshare', ['unshare', '--mount', '--propagation', 'private',
+                                 sys.executable, str(Path(__file__).resolve()),
+                                 *sys.argv[1:], '--mount-namespace'])
+        with tempfile.TemporaryDirectory(prefix='libitina-install-', dir=args.work_dir) as directory:
+            install(args, Path(directory))
+    except (InstallError, OSError, ValueError, KeyError, EOFError, KeyboardInterrupt) as error:
+        parser.exit(1, f'Installer stopped. {error or "Installation cancelled."}\n')
+
+
+if __name__ == '__main__':
+    main()
