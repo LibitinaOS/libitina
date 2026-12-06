@@ -25,10 +25,10 @@ without exporting settings simply returns to login/OOBE.
 
 The service stops LightDM and the temporary user's processes, validates
 `/home/defaultuser0/.config/os-setup/setup.json`, creates an administrator account,
-sets its password through chpasswd's standard input, and applies locale, keyboard,
-timezone and hostname settings through systemd tools. Keyboard settings use Debian's
-`keyboard-configuration` package interface because Debian disables localectl's
-keyboard setters. It selects YuiHirasawa for subsequent logins,
+sets its password through chpasswd's standard input, and applies the regional and
+host settings. It uses Debian's `locale-gen`, `update-locale`, and
+`keyboard-configuration` tools for the locale and keyboard, and systemd tools
+for the timezone and hostname. It selects YuiHirasawa for subsequent logins,
 deletes the password export and temporary account, removes the OOBE autologin,
 session and sudo rule, marks setup complete, and reboots. Normal boots show the
 GTK greeter. Provisioning writes a durable `/var/lib/libitina-setup-in-progress`

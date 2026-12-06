@@ -371,7 +371,7 @@ def regenerate_ssh_host_keys(root):
 
 def verify_guest_commands(root, bootable):
     commands = ['python3', 'labwc', 'lightdm', 'lightdm-gtk-greeter', 'nmcli',
-                'sshd', 'ssh-keygen', 'sudo', 'systemctl', 'loginctl', 'localectl',
+                'sshd', 'ssh-keygen', 'sudo', 'systemctl', 'loginctl', 'locale-gen', 'update-locale',
                 'timedatectl', 'hostnamectl', 'useradd', 'userdel', 'chpasswd',
                 'locale-gen', 'debconf-set-selections', 'dpkg-reconfigure', 'dbus-run-session']
     if bootable:

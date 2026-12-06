@@ -154,7 +154,7 @@ def main():
     locale = data['language'] + '.UTF-8'
     Path('/etc/locale.gen').write_text(f'{locale} UTF-8\n')
     run('locale-gen')
-    run('localectl', 'set-locale', f'LANG={locale}')
+    run('update-locale', '--reset', f'LANG={locale}')
     run('timedatectl', 'set-timezone', data['timezone'])
     run('hostnamectl', 'set-hostname', data['hostname'])
     # Debian disables localectl keyboard writes. Configure through the package

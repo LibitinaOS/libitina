@@ -155,8 +155,12 @@ class RecoveryTests(unittest.TestCase):
                 patch.object(provision.os, 'chown'), \
                 patch.object(provision, 'apply_appearance'), \
                 patch.object(provision.subprocess, 'run'), \
-                patch.object(provision, 'run', side_effect=run):
+                patch.object(provision, 'run', side_effect=run) as commands:
             provision.main()
+        settings = [call.args for call in commands.call_args_list]
+        self.assertEqual((self.root / 'locale.gen').read_text(), 'en_US.UTF-8 UTF-8\n')
+        locale_step = settings.index(('locale-gen',))
+        self.assertEqual(settings[locale_step + 1], ('update-locale', '--reset', 'LANG=en_US.UTF-8'))
         self.assertTrue((self.state / 'setup-complete').exists())
         self.assertFalse(self.marker.exists())
 
