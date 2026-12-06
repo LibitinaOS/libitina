@@ -173,9 +173,15 @@ partition. Run `sudo libitina-recovery` from the main system to reboot into
 RecoveryOS once. The following reboot returns to the main system. You can also
 select **Libitina RecoveryOS** from the GRUB menu.
 
+Before NetworkManager starts, RecoveryOS imports the paired main system's
+NetworkManager settings and saved system connection profiles, including Wi-Fi
+profiles. It reads the system partition and any `--rootless` overlay read-only
+and writes the copies to the temporary recovery system. If import fails,
+NetworkManager still starts. The standalone tarball starts with its own settings.
+
 The recovery kernel and initramfs are stored in the main system's
-`/boot/recovery` directory. The recovery
-partition comes before `/home`, so `/home` can still expand on a flashed IMG.
+`/boot/recovery` directory. The recovery partition comes before `/home`, so
+`/home` can still expand on a flashed IMG.
 These builds download the Debian base once and copy it locally before installing
 each system's packages.
 

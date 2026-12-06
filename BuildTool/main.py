@@ -635,7 +635,77 @@ def configure_oobe(root):
     run('chroot', root, 'systemctl', 'enable', 'libitina-oobe-recovery.service')
 
 
-def build_recovery(work, args, *, system_root=None):
+def install_recovery_network_import(root, system_partuuid, home_partuuid):
+    devices = [f'/dev/disk/by-partuuid/{uuid}' for uuid in (system_partuuid, home_partuuid)
+               if uuid is not None]
+    write(root, '/etc/systemd/system/libitina-recovery-network.service', f'''[Unit]
+Description=Import main system NetworkManager settings
+After=systemd-udevd.service
+Before=NetworkManager.service
+
+[Service]
+Type=oneshot
+PrivateMounts=yes
+RuntimeDirectory=libitina-recovery-network
+RuntimeDirectoryMode=0700
+TimeoutStartSec=15s
+ExecStart=/usr/lib/libitina/import-recovery-network {' '.join(devices)}
+
+[Install]
+WantedBy=NetworkManager.service
+''')
+    write(root, '/usr/lib/libitina/import-recovery-network', '''#!/bin/sh
+set -eu
+
+udevadm wait --timeout=5 "$@"
+base=$RUNTIME_DIRECTORY/base
+mount_options=ro,noload,nodev,nosuid,noexec
+mkdir "$base"
+mount -t ext4 -o "$mount_options" "$1" "$base"
+main=$base
+
+if [ "$#" -eq 2 ]; then
+    state=$RUNTIME_DIRECTORY/state
+    mkdir "$state"
+    mount -t ext4 -o "$mount_options" "$2" "$state"
+    [ ! -L "$state/upper" ] || exit 1
+    if [ -d "$state/upper" ]; then
+        # The former upper layer comes first so deleted and replaced files
+        # are seen as they would be in the running main system.
+        main=$RUNTIME_DIRECTORY/main
+        mkdir "$main"
+        mount -t overlay -o "ro,nodev,nosuid,noexec,lowerdir=$state/upper:$base" overlay "$main"
+    fi
+fi
+
+source=$main/etc/NetworkManager
+target=/etc/NetworkManager
+[ -d "$source" ] && [ ! -L "$main/etc" ] && [ ! -L "$source" ] || exit 0
+
+copy_setting() {
+    [ -f "$1" ] && [ ! -L "$1" ] || return 0
+    install -m 0600 -- "$1" "$2"
+}
+
+status=0
+copy_setting "$source/NetworkManager.conf" "$target/NetworkManager.conf" || status=1
+if [ -d "$source/conf.d" ] && [ ! -L "$source/conf.d" ]; then
+    mkdir -p "$target/conf.d"
+    for setting in "$source/conf.d/"*.conf; do
+        copy_setting "$setting" "$target/conf.d/" || status=1
+    done
+fi
+if [ -d "$source/system-connections" ] && [ ! -L "$source/system-connections" ]; then
+    install -d -m 0700 "$target/system-connections"
+    for profile in "$source/system-connections/"*; do
+        copy_setting "$profile" "$target/system-connections/" || status=1
+    done
+fi
+exit "$status"
+''', 0o755)
+
+
+def build_recovery(work, args, *, system_root=None, system_partuuid=None, home_partuuid=None):
     root = work / 'recovery-root'
     root.mkdir()
     artifacts = work / 'recovery'
@@ -644,6 +714,8 @@ def build_recovery(work, args, *, system_root=None):
     if system_root is not None:
         # Preserve ownership, links, device nodes and extended attributes.
         run('cp', '-a', f'{root}/.', system_root)
+    if system_partuuid is not None:
+        install_recovery_network_import(root, system_partuuid, home_partuuid)
     install_build_metadata(root, args, 'recovery')
     debug = getattr(args, 'debug', False)
     write(root, '/etc/fstab', '')
@@ -695,13 +767,16 @@ WantedBy=graphical.target
         run('chroot', root, 'apt-get', 'update')
         run('chroot', root, 'apt-get', 'install', '-y', '--no-install-recommends',
             'systemd-sysv', 'udev', 'dbus', 'seatd', 'labwc', 'foot', 'fonts-dejavu',
-            'libgl1-mesa-dri', 'initramfs-tools', 'python3', f'linux-image-{args.arch}',
+            'libgl1-mesa-dri', 'initramfs-tools', 'python3', 'network-manager',
+            'wpasupplicant', f'linux-image-{args.arch}',
             *(['openssh-server'] if debug else []))
         if debug:
             configure_guest_authentication(root, args)
             run('chroot', root, 'systemctl', 'enable', 'ssh')
         run('chroot', root, 'systemctl', 'mask', 'getty@tty1.service', 'seatd.service')
-        run('chroot', root, 'systemctl', 'enable', 'recovery-desktop.service')
+        run('chroot', root, 'systemctl', 'enable', 'recovery-desktop.service', 'NetworkManager.service')
+        if system_partuuid is not None:
+            run('chroot', root, 'systemctl', 'enable', 'libitina-recovery-network.service')
         run('chroot', root, 'systemctl', 'set-default', 'graphical.target')
         run('chroot', root, 'apt-get', 'clean')
         denura = Path(__file__).resolve().parents[1] / 'DeNura/main.py'
@@ -886,11 +961,13 @@ fi
 cat <<'EOF'
 if search --no-floppy --fs-uuid --set=libitina_esp {efi_uuid}; then
     set recovery_env="($libitina_esp){RECOVERY_ENV}"
-    if load_env -f "$recovery_env" libitina_recovery && [ "$libitina_recovery" = 1 ]; then
-        unset libitina_recovery
-        if save_env -f "$recovery_env" libitina_recovery; then
-            set default={RECOVERY_ENTRY}
-            set boot_once=true
+    if load_env -f "$recovery_env" libitina_recovery; then
+        if [ "$libitina_recovery" = 1 ]; then
+            unset libitina_recovery
+            if save_env -f "$recovery_env" libitina_recovery; then
+                set default={RECOVERY_ENTRY}
+                set boot_once=true
+            fi
         fi
     fi
 fi
@@ -935,9 +1012,15 @@ def build_disk(root, args, raw, expand):
         run('mkfs.vfat', '-F', '32', '-n', 'DEBEFI', p1)
         run('mkfs.ext4', '-F', '-L', 'DEBROOT', p2)
         run('mkfs.ext4', '-F', '-L', 'DEBHOME', home)
+        home_uuid = (run('blkid', '-s', 'PARTUUID', '-o', 'value', home,
+                         capture=True).stdout.strip() if args.rootless else None)
         with mounted(p2, root):
-            recovery = (build_recovery(root.parent, args, system_root=root)
-                        if args.recovery else None)
+            recovery = None
+            if args.recovery:
+                system_partuuid = run('blkid', '-s', 'PARTUUID', '-o', 'value', p2,
+                                      capture=True).stdout.strip()
+                recovery = build_recovery(root.parent, args, system_root=root,
+                                          system_partuuid=system_partuuid, home_partuuid=home_uuid)
             with mounted(p1, root / 'boot/efi'):
                 # Preserve the factory home on the lower layer for first boot and reset.
                 with (contextlib.nullcontext() if args.rootless else mounted(home, root / 'home')):
@@ -948,9 +1031,8 @@ def build_disk(root, args, raw, expand):
                     install_guest(root, args, True)
                     home_device = '/dev/disk/by-label/DEBHOME'
                     if args.rootless:
-                        home_uuid, efi_uuid = (
-                            run('blkid', '-s', 'PARTUUID', '-o', 'value', p,
-                                capture=True).stdout.strip() for p in (home, p1))
+                        efi_uuid = run('blkid', '-s', 'PARTUUID', '-o', 'value', p1,
+                                       capture=True).stdout.strip()
                         install_rootless(root, home_uuid, efi_uuid)
                         home_device = f'/dev/disk/by-partuuid/{home_uuid}'
                     if expand:

@@ -51,12 +51,14 @@ class RootlessTests(unittest.TestCase):
                         if command[0] == 'losetup':
                             return SimpleNamespace(stdout=f'{loop}\n')
                         if command[0] == 'blkid':
-                            return SimpleNamespace(stdout=(
-                                'efi-uuid\n' if command[-1] == Path(f'{loop}p1') else 'home-uuid\n'))
+                            uuid = {Path(f'{loop}p1'): 'efi-uuid', Path(f'{loop}p2'): 'system-uuid',
+                                    Path(f'{loop}p{home_number}'): 'home-uuid'}[command[-1]]
+                            return SimpleNamespace(stdout=f'{uuid}\n')
 
                     for name in ('create_raw', 'bootstrap', 'configure_system', 'install_guest',
-                                 'build_recovery', 'install_recovery', 'install_bootloader'):
+                                 'install_recovery', 'install_bootloader'):
                         stack.enter_context(patch.object(builder, name))
+                    build_recovery = stack.enter_context(patch.object(builder, 'build_recovery'))
                     commands = stack.enter_context(patch.object(builder, 'run', side_effect=run))
                     mounted = stack.enter_context(patch.object(
                         builder, 'mounted', return_value=contextlib.nullcontext()))
@@ -66,6 +68,13 @@ class RootlessTests(unittest.TestCase):
                                            rootless=rootless, recovery=recovery)
 
                     builder.build_disk(root, args, raw, expand=True)
+
+                    if recovery:
+                        build_recovery.assert_called_once_with(
+                            root.parent, args, system_root=root, system_partuuid='system-uuid',
+                            home_partuuid='home-uuid' if rootless else None)
+                    else:
+                        build_recovery.assert_not_called()
 
                     home_partition = Path(f'{loop}p{home_number}')
                     if rootless:

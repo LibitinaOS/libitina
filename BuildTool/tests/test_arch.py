@@ -18,6 +18,7 @@
 import contextlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -135,6 +136,21 @@ class ArchitectureTests(unittest.TestCase):
                 builder.install_bootloader(root, arch)
                 self.assertIn('--target=' + target, run.call_args_list[0].args)
                 self.assertIn('--no-nvram', run.call_args_list[0].args)
+
+    @unittest.skipUnless(shutil.which('grub-script-check'), 'requires grub-script-check')
+    def test_recovery_menu_uses_valid_grub_syntax(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(builder, 'run') as run:
+            root = Path(temp) / 'root'
+            (root / 'boot').mkdir(parents=True)
+            artifacts = Path(temp) / 'recovery'
+            artifacts.mkdir()
+            for name in ('vmlinuz', 'initrd.img', 'recovery.squashfs'):
+                (artifacts / name).touch()
+            run.return_value = SimpleNamespace(stdout='1234-5678\n')
+            builder.install_recovery(root, artifacts, 'recovery', 'system', 'efi')
+
+            config = subprocess.check_output(['sh', root / 'etc/grub.d/41_recovery'], text=True)
+            subprocess.run(['grub-script-check'], input=config, text=True, check=True)
 
 
 if __name__ == '__main__':
