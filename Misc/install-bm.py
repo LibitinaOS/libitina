@@ -204,9 +204,11 @@ def choose_disk():
 
 
 @contextmanager
-def mount(device, target, options=None):
+def mount(device, target, options=None, *, filesystem=None):
     target.mkdir(parents=True, exist_ok=True)
     args = ['-o', options] if options else []
+    if filesystem:
+        args.extend(('-t', filesystem))
     command('mount', *args, device, target)
     try:
         yield target
@@ -223,6 +225,7 @@ def attached_image(path):
         yield loop
     finally:
         command('losetup', '--detach', loop)
+        command('udevadm', 'settle')
 
 
 def image_info(loop, work):
@@ -259,6 +262,35 @@ def image_info(loop, work):
     if arch not in GRUB_TARGETS:
         raise InstallError(f'Unsupported BuildTool architecture {arch!r}')
     return Image(volumes, arch, rootless)
+
+
+@dataclass(frozen=True)
+class ImageSource:
+    path: Path
+    windows_partition: str = ''
+
+    @contextmanager
+    def open(self, work, expected=None):
+        with ExitStack() as stack:
+            path = self.path
+            if self.windows_partition:
+                root = stack.enter_context(mount(
+                    self.windows_partition, work / 'windows-source',
+                    'ro,nodev,nosuid,noexec,norecover', filesystem='ntfs-3g'))
+                path = (root / path).resolve(strict=True)
+                if not path.is_relative_to(root.resolve()):
+                    raise InstallError('The image path must stay inside the Windows source partition')
+            info = path.stat()
+            if not stat.S_ISREG(info.st_mode):
+                raise InstallError('Select a regular raw BuildTool IMG file')
+            loop = stack.enter_context(attached_image(path))
+            image = image_info(loop, work)
+            volumes = tuple((volume.role, volume.size, volume.uuid, volume.partuuid)
+                            for volume in image.volumes.values())
+            fingerprint = (info.st_size, info.st_mtime_ns, image.arch, image.rootless, volumes)
+            if expected is not None and expected != fingerprint:
+                raise InstallError('The source image changed between reads')
+            yield image, fingerprint
 
 
 def align(sector, step):
@@ -497,7 +529,7 @@ def prepare_recovery(image, ids, work, partition_size):
     with mount(volume.node, work / 'recovery-source', 'ro,nodev,nosuid,noexec') as source:
         unit = source / NETWORK_UNIT
         if not unit.is_file():
-            return volume.node
+            return None
         config = unit.read_text()
         for role in ('system', 'home') if image.rootless else ('system',):
             former = f'/dev/disk/by-partuuid/{image.volumes[role].partuuid}'
@@ -550,7 +582,7 @@ def write_volumes(plan, entries, image, ids, recovery):
         if role == 'fat':
             command('mkfs.vfat', '-F', '32', '-n', 'LIBITINA', node)
         else:
-            source = recovery if role == 'recovery' else image.volumes[role].node
+            source = recovery if role == 'recovery' and recovery else image.volumes[role].node
             command('dd', f'if={source}', f'of={node}', 'bs=8M', 'iflag=fullblock',
                     'conv=fsync', 'status=progress')
             if role in ('system', 'home'):
@@ -704,35 +736,53 @@ def print_plan(plan, image, mode, loader):
 
 
 def install(args, work):
-    image_path = args.image or input('Path to the trusted BuildTool .img: ')
+    prompt = ('Path to the .img relative to the Windows partition root: ' if args.windows_source
+              else 'Path to the trusted BuildTool .img: ')
+    image_path = args.image or input(prompt)
     image_path = image_path.strip()
-    if image_path.startswith('~/') and os.environ.get('SUDO_USER'):
-        image_path = str(Path(pwd.getpwnam(os.environ['SUDO_USER']).pw_dir) / image_path[2:])
-    image_path = Path(image_path).expanduser().resolve(strict=True)
-    if not image_path.is_file():
-        raise InstallError('Select a regular raw BuildTool IMG file')
-    with attached_image(image_path) as loop:
-        image = image_info(loop, work)
-        disk = args.disk or choose_disk()
-        disk = str(Path(disk).resolve(strict=True))
-        identity = disk_snapshot(disk)
-        with lock_disk(identity):
-            install_to_disk(args, work, image, disk, identity)
+    if not image_path:
+        raise InstallError('Enter a path to the BuildTool IMG')
+    if args.windows_source:
+        path = Path(image_path)
+        if path.is_absolute() or '..' in path.parts:
+            raise InstallError('Use an image path relative to the Windows partition root')
+        partition = str(Path(args.windows_source).resolve(strict=True))
+        source = ImageSource(path, partition)
+    else:
+        if image_path.startswith('~/') and os.environ.get('SUDO_USER'):
+            image_path = str(Path(pwd.getpwnam(os.environ['SUDO_USER']).pw_dir) / image_path[2:])
+        source = ImageSource(Path(image_path).expanduser().resolve(strict=True))
+    disk = args.disk or choose_disk()
+    disk = str(Path(disk).resolve(strict=True))
+    identity = disk_snapshot(disk)
+    with lock_disk(identity):
+        install_to_disk(args, work, source, disk, identity)
 
 
-def install_to_disk(args, work, image, disk, identity):
-    action = args.mode or input('Choose free space [f] or replace disk [r]: ').strip().lower()
+def check_windows_source(source, original, replace):
+    partition = source.windows_partition
+    if not partition:
+        return
+    if replace:
+        raise InstallError('A Windows partition on the target disk is only supported in free-space mode')
+    entries = (original or {}).get('partitions', [])
+    if not any(entry['node'] == partition for entry in entries):
+        raise InstallError('The Windows source must be an existing partition on the selected disk')
+    require({'ntfs-3g': 'ntfs-3g'})
+    if properties(partition).get('TYPE') != 'ntfs':
+        raise InstallError('The Windows source partition must contain an NTFS filesystem')
+
+
+def install_to_disk(args, work, source, disk, identity):
+    action = args.mode or ('free' if source.windows_partition else
+                           input('Choose free space [f] or replace disk [r]: ').strip().lower())
     if action not in ('f', 'r', 'free', 'replace'):
         raise InstallError('Choose free space or replace disk')
     replace = action in ('r', 'replace')
     original = table(disk)
+    check_windows_source(source, original, replace)
     loader = ExistingBoot() if replace else existing_boot(disk, original, work)
     mode = loader.mode or ('uefi' if Path('/sys/firmware/efi').is_dir() else 'bios')
-    target, filename = boot_target(image, mode)
-    modules = Path('/usr/lib/grub') / target / 'modinfo.sh'
-    if not modules.is_file():
-        package = 'grub-pc-bin' if target == 'i386-pc' else f'grub-efi-{image.arch}-bin'
-        raise InstallError(f'Install the GRUB target with sudo apt install {package}')
     sector = int(command('blockdev', '--getss', disk, capture=True).stdout)
     if mode == 'bios' and sector != 512:
         raise InstallError('Legacy BIOS installation requires a disk with 512-byte logical sectors')
@@ -741,13 +791,22 @@ def install_to_disk(args, work, image, disk, identity):
                     default=MIB // sector)
         if first * sector < 1000 * 1024:
             raise InstallError('The MBR gap is too small to embed BIOS GRUB safely')
-    plan = partition_plan(disk, identity[1], sector, original, replace, mode, image)
-    if 'recovery' in image.volumes:
-        require({'unsquashfs': 'squashfs-tools', 'mksquashfs': 'squashfs-tools'})
+    with source.open(work) as (image, fingerprint):
+        target, filename = boot_target(image, mode)
+        modules = Path('/usr/lib/grub') / target / 'modinfo.sh'
+        if not modules.is_file():
+            package = 'grub-pc-bin' if target == 'i386-pc' else f'grub-efi-{image.arch}-bin'
+            raise InstallError(f'Install the GRUB target with sudo apt install {package}')
+        plan = partition_plan(disk, identity[1], sector, original, replace, mode, image)
+        print_plan(plan, image, mode, loader)
+        if source.windows_partition:
+            print(f'Windows image source: {source.windows_partition}, mounted read-only for image reads.')
+        if 'recovery' in image.volumes:
+            require({'unsquashfs': 'squashfs-tools', 'mksquashfs': 'squashfs-tools'})
+            show_recovery_space(image.volumes['recovery'], work)
+    if disk_snapshot(disk) != identity or table(disk) != original:
+        raise InstallError('The target disk or its partition table changed while inspecting the image')
     partition_command(plan, preview=True)
-    print_plan(plan, image, mode, loader)
-    if 'recovery' in image.volumes:
-        show_recovery_space(image.volumes['recovery'], work)
     if args.dry_run:
         return
     confirmation = f'{"REPLACE" if replace else "INSTALL"} {disk}'
@@ -758,7 +817,8 @@ def install_to_disk(args, work, image, disk, identity):
     recovery = None
     if 'recovery' in image.volumes:
         length = next(part.size for part in plan.parts if part.role == 'recovery') * sector
-        recovery = prepare_recovery(image, ids, work, length)
+        with source.open(work, fingerprint) as (current_image, _):
+            recovery = prepare_recovery(current_image, ids, work, length)
     if disk_snapshot(disk) != identity or table(disk) != original:
         raise InstallError('The target disk or its partition table changed after confirmation')
     backup = backup_table(disk, original, args.backup_dir)
@@ -770,7 +830,8 @@ def install_to_disk(args, work, image, disk, identity):
         if disk_snapshot(disk) != identity:
             raise InstallError('The target disk changed after partitioning')
         can_remove = not replace
-        devices, fsids = write_volumes(plan, entries, image, ids, recovery)
+        with source.open(work, fingerprint) as (current_image, _):
+            devices, fsids = write_volumes(plan, entries, current_image, ids, recovery)
         with ExitStack() as stack:
             root = stack.enter_context(mount(devices['system'], work / 'installed'))
             if 'fat' in devices:
@@ -804,7 +865,10 @@ def main():
         epilog=('Run with sudo. Free-space mode uses contiguous unallocated space and keeps '
                 'existing partitions. Use a persistent external directory for --backup-dir '
                 'if you need the backups after leaving the live session.'))
-    parser.add_argument('--image', help='path to a BuildTool .img file')
+    parser.add_argument('--image', help='path to a BuildTool .img file, relative to the partition '
+                        'root when using --windows-source')
+    parser.add_argument('--windows-source', metavar='PARTITION',
+                        help='read the IMG from an existing NTFS partition on the target disk')
     parser.add_argument('--disk', help='whole target disk, such as /dev/sda')
     parser.add_argument('--mode', choices=('free', 'replace'), help='installation mode')
     parser.add_argument('--dry-run', action='store_true', help='inspect the image and preview the disk plan')
