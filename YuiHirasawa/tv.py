@@ -36,23 +36,23 @@ from wallpaper import Wallpaper
 
 
 CSS = b"""
-.yui-tv-content { background: rgba(0, 0, 0, 0.28); }
-.yui-tv-content .clock, .yui-tv-heading {
-    color: white;
-    font-weight: bold;
-    font-size: 26px;
+.yui-tv-brand { font-size: 32px; font-weight: bold; }
+.yui-tv-header .clock { font-size: 19px; }
+.yui-tv-heading, .yui-tv-count { font-size: 17px; }
+.yui-tv-content button.yui-tv-button {
+    border-radius: 3px;
+    font-size: 19px;
 }
-button.yui-tv-tile {
-    border: 3px solid transparent;
-    border-radius: 10px;
-    background: #242831;
-    color: white;
-    font-size: 17px;
-    padding: 8px;
+.yui-tv-content button.yui-tv-nav { padding: 9px 14px; }
+.yui-tv-content button.yui-tv-tile { padding: 0; }
+.yui-tv-tile label {
+    font-size: 16px;
+    padding: 7px 12px;
 }
-button.yui-tv-tile:focus, .yui-tv-header button:focus {
-    border-color: #8cc8ff;
-    background: #344b62;
+.yui-tv-content button.yui-tv-button:focus {
+    outline-style: solid;
+    outline-width: 3px;
+    outline-offset: -5px;
 }
 """
 ARROWS = {
@@ -61,13 +61,15 @@ ARROWS = {
     Gdk.KEY_KP_Left: (0, -1), Gdk.KEY_KP_Right: (0, 1),
     Gdk.KEY_KP_Up: (-1, 0), Gdk.KEY_KP_Down: (1, 0),
 }
+BACK_KEYS = (Gdk.KEY_Escape, Gdk.KEY_BackSpace, Gdk.KEY_Back)
+OPTIONS_KEYS = (Gdk.KEY_asterisk, Gdk.KEY_KP_Multiply, Gdk.KEY_Menu)
 
 
 class TVLauncher(Gtk.Window, ApplicationCatalog):
     TITLE = "Yui TV"
-    TILE_WIDTH = 170
-    TILE_HEIGHT = 100
-    SPACING = 14
+    MAX_COLUMNS = 3
+    TILE_WIDTH = 160
+    SPACING = 13
 
     def __init__(self, *, windowed=False):
         super().__init__(title=self.TITLE)
@@ -75,6 +77,8 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
         self.set_decorated(windowed)
         self._locked = True
         self._columns = 0
+        self._tile_height = 0
+        self._layout_width = 0
         self._resize_source = None
         self._spacer = Gtk.Box()
         self._last_tile = None
@@ -89,49 +93,80 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
         overlay = Gtk.Overlay()
         overlay.add(Wallpaper())
         self.add(overlay)
-        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
-        content.get_style_context().add_class("yui-tv-content")
-        overlay.add_overlay(content)
-        frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
-        frame.set_border_width(32)
-        content.pack_start(frame, True, True, 0)
+        self._frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=26)
+        self._frame.get_style_context().add_class("yui-tv-content")
+        overlay.add_overlay(self._frame)
 
-        header = Gtk.Box(spacing=16)
+        header = Gtk.Box(spacing=18)
         header.get_style_context().add_class("yui-tv-header")
-        heading = Gtk.Label(label="Applications", xalign=0)
-        heading.get_style_context().add_class("yui-tv-heading")
-        header.pack_start(heading, True, True, 0)
+        brand = Gtk.Label(label=self.TITLE, xalign=0)
+        brand.get_style_context().add_class("yui-tv-brand")
+        header.pack_start(brand, True, True, 0)
         header.pack_start(ClockLabel(), False, False, 0)
+        self._options = Gtk.Button(label="Options  ✱", tooltip_text="Application options (*)")
+        self._options.get_style_context().add_class("yui-tv-button")
+        self._options.get_style_context().add_class("yui-tv-options")
+        self._options.connect("clicked", self._show_options)
+        self._frame.pack_start(header, False, False, 0)
 
+        self._body = Gtk.Box(spacing=32)
+        self._frame.pack_start(self._body, True, True, 0)
+        self._rail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5, margin_top=30)
+        self._body.pack_start(self._rail, False, False, 0)
+        apps = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self._body.pack_start(apps, True, True, 0)
+
+        self._home = Gtk.Button()
+        self._home.connect("clicked", lambda *_: self._focus_apps())
         self._status_controls = StatusControls(self, 24)
-        self._gear = Gtk.Button(tooltip_text="Control Center", sensitive=False)
-        gear_icon = Gtk.Image.new_from_icon_name("emblem-system-symbolic", Gtk.IconSize.BUTTON)
-        gear_icon.set_pixel_size(24)
-        self._gear.add(gear_icon)
-        self._gear.get_accessible().set_name("Control Center")
+        self._gear = Gtk.Button(sensitive=False)
         self._gear.connect("clicked", self._status_controls.show)
-        header.pack_start(self._gear, False, False, 0)
-
-        self._power = Gtk.MenuButton()
-        self._power.set_tooltip_text("Power options")
-        self._power.add(Gtk.Image.new_from_icon_name("system-shutdown-symbolic", Gtk.IconSize.BUTTON))
+        self._power = Gtk.MenuButton(sensitive=False)
+        self._rail_buttons = (self._home, self._gear, self._power)
+        for button, name, icon in (
+            (self._home, "Home", "go-home-symbolic"),
+            (self._gear, "Control Center", "emblem-system-symbolic"),
+            (self._power, "Power", "system-shutdown-symbolic"),
+        ):
+            style = button.get_style_context()
+            style.add_class("yui-tv-button")
+            style.add_class("yui-tv-nav")
+            if button != self._home:
+                style.add_class(Gtk.STYLE_CLASS_FLAT)
+            row = Gtk.Box(spacing=10)
+            row.pack_start(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON), False, False, 0)
+            row.pack_start(Gtk.Label(label=name, xalign=0), True, True, 0)
+            button.add(row)
+            button.get_accessible().set_name(name)
+            self._rail.pack_start(button, False, False, 0)
         self._power.set_popup(create_power_menu(self, lambda: None))
-        header.pack_start(self._power, False, False, 0)
-        self._header_buttons = (self._gear, self._power)
-        frame.pack_start(header, False, False, 0)
+
+        summary = Gtk.Box(spacing=12)
+        self._heading = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        self._heading.get_style_context().add_class("yui-tv-heading")
+        summary.pack_start(self._heading, True, True, 0)
+        self._count = Gtk.Label()
+        self._count.get_style_context().add_class("yui-tv-count")
+        summary.pack_start(self._count, False, False, 0)
+        apps.pack_start(summary, False, False, 0)
 
         self._scroll = Gtk.ScrolledWindow()
-        self._scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        frame.pack_start(self._scroll, True, True, 0)
+        self._scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.EXTERNAL)
+        self._scroll.set_can_focus(False)
+        apps.pack_start(self._scroll, True, True, 0)
         self._grid = Gtk.Grid(column_spacing=self.SPACING, row_spacing=self.SPACING,
                               column_homogeneous=True, valign=Gtk.Align.START)
         self._grid.set_focus_vadjustment(self._scroll.get_vadjustment())
         self._scroll.add(self._grid)
         self._tiles = [self._app_tile(app) for app in self._applications()]
-        self._layout_tiles(6)
-        if self._tiles:
-            self.set_focus(self._tiles[0])
+        self._layout_tiles(self.MAX_COLUMNS)
+        self._options.set_sensitive(bool(self._tiles))
+        header.pack_start(self._options, False, False, 0)
+        self.set_focus(self._home)
+        self._update_selection(self, self._home)
+        self.connect("set-focus", self._update_selection)
         self._scroll.connect("size-allocate", self._on_resize)
+        self.connect("size-allocate", self._on_resize)
 
         self.connect("key-press-event", self._on_key_press)
         self.connect("destroy", self._on_destroy)
@@ -142,19 +177,41 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
 
     def _app_tile(self, app):
         tile = Gtk.Button(tooltip_text=app.get_display_name())
-        tile.set_size_request(-1, self.TILE_HEIGHT)
+        tile.get_accessible().set_name(app.get_display_name())
+        tile.get_style_context().add_class("yui-tv-button")
         tile.get_style_context().add_class("yui-tv-tile")
-        content = Gtk.Box(spacing=10, halign=Gtk.Align.CENTER)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         icon = application_icon(app, Gtk.IconSize.DIALOG)
-        icon.set_pixel_size(42)
-        content.pack_start(icon, False, False, 0)
-        label = Gtk.Label(label=app.get_display_name(), xalign=0, ellipsize=Pango.EllipsizeMode.END)
-        label.set_max_width_chars(13)
-        content.pack_start(label, True, True, 0)
+        icon.set_pixel_size(56)
+        content.pack_start(icon, True, True, 0)
+        content.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
+        label = Gtk.Label(label=app.get_display_name(), ellipsize=Pango.EllipsizeMode.END)
+        content.pack_start(label, False, False, 0)
         tile.add(content)
         tile.connect("clicked", self._launch_app, app)
         attach_application_menu(tile, self, app, self._launch_app)
         return tile
+
+    def _update_selection(self, _window, focused):
+        total = len(self._tiles)
+        if focused in self._tiles:
+            self._last_tile = focused
+            self._heading.set_text(focused.get_tooltip_text())
+            self._count.set_text(f"{self._tiles.index(focused) + 1} of {total}")
+        else:
+            self._heading.set_text("Apps" if total else "No apps installed")
+            self._count.set_text(f"{total} {'app' if total == 1 else 'apps'}" if total else "")
+
+    def _focus_apps(self):
+        if self._tiles:
+            (self._last_tile or self._tiles[0]).grab_focus()
+
+    def _show_options(self, *_):
+        if self._locked or not self._tiles:
+            return False
+        tile = self._last_tile or self._tiles[0]
+        tile.grab_focus()
+        return tile.emit("popup-menu")
 
     def _layout_tiles(self, columns):
         if columns == self._columns:
@@ -179,10 +236,25 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
 
     def _resize_grid(self):
         self._resize_source = None
+        window_width = self.get_allocated_width()
+        if window_width != self._layout_width:
+            self._layout_width = window_width
+            inset = min(180, max(22, window_width * 8 // 100))
+            self._frame.set_margin_start(inset)
+            self._frame.set_margin_end(inset)
+            self._frame.set_margin_top(max(24, inset // 2))
+            rail_width = max(0, (window_width - 2 * inset) * 33 // 100)
+            self._rail.set_size_request(rail_width, -1)
         viewport = self._scroll.get_child()
         width = viewport.get_allocated_width()
-        columns = (width + self.SPACING) // (self.TILE_WIDTH + self.SPACING)
-        self._layout_tiles(max(1, min(10, columns)))
+        columns = max(1, min(self.MAX_COLUMNS, (width + self.SPACING) // (self.TILE_WIDTH + self.SPACING)))
+        self._layout_tiles(columns)
+        tile_width = (width - (columns - 1) * self.SPACING) // columns
+        height = max(108, min(340, tile_width * 3 // 4))
+        if height != self._tile_height:
+            self._tile_height = height
+            for tile in self._tiles:
+                tile.set_size_request(-1, height)
         return GLib.SOURCE_REMOVE
 
     def _on_key_press(self, _window, event):
@@ -193,32 +265,50 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
             else:
                 self.fullscreen()
             return True
-        if key == Gdk.KEY_Escape:
-            self.iconify()
+        focused = self.get_focus()
+        if key in BACK_KEYS:
+            if focused == self._home:
+                self.iconify()
+            else:
+                self._home.grab_focus()
+            return True
+        if key in (Gdk.KEY_Home, Gdk.KEY_KP_Home):
+            self._home.grab_focus()
+            return True
+        if key in OPTIONS_KEYS:
+            return self._show_options()
+        if key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and focused in self._tiles:
+            focused.clicked()
             return True
         if key not in ARROWS:
             return False
 
         dy, dx = ARROWS[key]
-        focused = self.get_focus()
-        if focused in self._header_buttons:
-            if dy > 0 and self._tiles:
-                (self._last_tile or self._tiles[0]).grab_focus()
-            elif dx:
-                index = self._header_buttons.index(focused)
-                self._header_buttons[max(0, min(index + dx, 1))].grab_focus()
+        if focused in self._rail_buttons:
+            if dx > 0:
+                self._focus_apps()
+            elif dy:
+                index = self._rail_buttons.index(focused) + dy
+                if 0 <= index < len(self._rail_buttons):
+                    self._rail_buttons[index].grab_focus()
         elif focused in self._tiles:
-            row, column = divmod(self._tiles.index(focused), self._columns)
+            index = self._tiles.index(focused)
+            row, column = divmod(index, self._columns)
             if row == 0 and dy < 0:
-                self._last_tile = focused
-                self._gear.grab_focus()
-            else:
-                last_row = (len(self._tiles) - 1) // self._columns
-                row = min(row + dy, last_row)
-                column = max(0, min(column + dx, self._columns - 1))
-                self._tiles[min(row * self._columns + column, len(self._tiles) - 1)].grab_focus()
+                self._options.grab_focus()
+            elif column == 0 and dx < 0:
+                self._home.grab_focus()
+            elif dx and column + dx < self._columns and index + dx < len(self._tiles):
+                self._tiles[index + dx].grab_focus()
+            elif dy and 0 <= row + dy <= (len(self._tiles) - 1) // self._columns:
+                self._tiles[min(index + dy * self._columns, len(self._tiles) - 1)].grab_focus()
+        elif focused == self._options:
+            if dy > 0:
+                self._focus_apps()
+            elif dx < 0:
+                self._home.grab_focus()
         else:
-            (self._tiles[0] if self._tiles else self._gear).grab_focus()
+            self._home.grab_focus()
         return True
 
     def _launch_app(self, _button, app):
@@ -228,6 +318,7 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
     def _set_locked(self, locked):
         self._locked = locked
         self._gear.set_sensitive(not locked)
+        self._power.set_sensitive(not locked)
         if locked:
             self.hide()
         else:
@@ -238,7 +329,7 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
             return
         self.show_all()
         if self.get_focus() is None:
-            (self._tiles[0] if self._tiles else self._gear).grab_focus()
+            self._home.grab_focus()
         self.present()
         # A D-Bus Open call has no Wayland input serial for GTK activation.
         if self._windows is not None:

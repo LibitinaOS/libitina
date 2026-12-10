@@ -53,13 +53,14 @@ or wired/disconnected state, audio level/mute, and battery level/charging.
 Battery status uses UPower's combined system battery, excluding peripherals.
 
 Choose **TV** in **Yui Settings → Appearance → Yui mode** and log out and back in.
-You can also set `"shell": "tv"` in `~/.config/yui/config.json`. TV mode opens a
-fullscreen app grid over your Yui wallpaper and uses your preferred clock format.
-Navigate with the arrow keys and press Enter or Space to open the focused app.
-Press Up from the first row to focus the Control Center gear, then Enter to open
-it or Right to reach Power options. Press F11 to toggle fullscreen, Escape to
-minimize the launcher, and Super to bring it back in the YuiHirasawa
-Labwc session. Run `python3 YuiHirasawa/tv.py --windowed` to preview the layout.
+You can also set `"shell": "tv"` in `~/.config/yui/config.json`. TV mode opens
+fullscreen over your Yui wallpaper and uses your preferred clock format.
+Press Right from the Home menu to enter the app grid. Use the arrow keys to
+choose an app, Enter or Space to open it, and `*` to open its Options menu.
+Press Left from the first column or Back to return to the Home menu. Use Up and
+Down in that menu to reach Control Center and Power. Back on Home minimizes the
+launcher, and Super brings it back in the YuiHirasawa Labwc session. Press F11 to
+toggle fullscreen or run `python3 YuiHirasawa/tv.py --windowed` to preview the layout.
 
 In **Yui Settings → Date & Time → Time format**, choose **12-hour** or
 **24-hour** (the default). The desktop taskbar, mobile status bar, and lock screen
