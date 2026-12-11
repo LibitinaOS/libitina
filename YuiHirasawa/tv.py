@@ -66,7 +66,7 @@ OPTIONS_KEYS = (Gdk.KEY_asterisk, Gdk.KEY_KP_Multiply, Gdk.KEY_Menu)
 
 
 class TVLauncher(Gtk.Window, ApplicationCatalog):
-    TITLE = "Yui TV"
+    TITLE = "Nana"
     MAX_COLUMNS = 3
     TILE_WIDTH = 160
     SPACING = 13
@@ -113,14 +113,26 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
         self._frame.pack_start(self._body, True, True, 0)
         self._rail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5, margin_top=30)
         self._body.pack_start(self._rail, False, False, 0)
+        self._pages = Gtk.Stack(homogeneous=False)
+        self._body.pack_start(self._pages, True, True, 0)
         apps = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        self._body.pack_start(apps, True, True, 0)
+        self._pages.add_named(apps, "home")
 
         self._home = Gtk.Button()
         self._home.connect("clicked", lambda *_: self._focus_apps())
         self._status_controls = StatusControls(self, 24)
         self._gear = Gtk.Button(sensitive=False)
-        self._gear.connect("clicked", self._status_controls.show)
+        self._gear.connect("clicked", lambda *_: self._focus_controls())
+        controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        title = Gtk.Label(label="Control Center", xalign=0)
+        notice = Gtk.Label(label="Control Center currently does not support key-based control, you need a mouse!", xalign=0)
+        title.get_style_context().add_class("yui-tv-heading")
+        controls.pack_start(title, False, False, 0)
+        controls.pack_start(notice, False, False, 0)
+        self._controls = self._status_controls.embed()
+        self._controls.set_can_focus(False)
+        controls.pack_start(self._controls, True, True, 0)
+        self._pages.add_named(controls, "controls")
         self._power = Gtk.MenuButton(sensitive=False)
         self._rail_buttons = (self._home, self._gear, self._power)
         for button, name, icon in (
@@ -193,6 +205,10 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
         return tile
 
     def _update_selection(self, _window, focused):
+        if focused == self._home:
+            self._select_page("home")
+        elif focused == self._gear:
+            self._select_page("controls")
         total = len(self._tiles)
         if focused in self._tiles:
             self._last_tile = focused
@@ -203,11 +219,20 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
             self._count.set_text(f"{total} {'app' if total == 1 else 'apps'}" if total else "")
 
     def _focus_apps(self):
+        self._select_page("home")
         if self._tiles:
             (self._last_tile or self._tiles[0]).grab_focus()
 
+    def _select_page(self, name):
+        self._pages.set_visible_child_name(name)
+        self._options.set_sensitive(name == "home" and bool(self._tiles))
+
+    def _focus_controls(self):
+        self._select_page("controls")
+        self._controls.child_focus(Gtk.DirectionType.TAB_FORWARD)
+
     def _show_options(self, *_):
-        if self._locked or not self._tiles:
+        if self._locked or not self._options.get_sensitive():
             return False
         tile = self._last_tile or self._tiles[0]
         tile.grab_focus()
@@ -286,7 +311,10 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
         dy, dx = ARROWS[key]
         if focused in self._rail_buttons:
             if dx > 0:
-                self._focus_apps()
+                if self._pages.get_visible_child_name() == "controls":
+                    self._focus_controls()
+                else:
+                    self._focus_apps()
             elif dy:
                 index = self._rail_buttons.index(focused) + dy
                 if 0 <= index < len(self._rail_buttons):
@@ -307,6 +335,8 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
                 self._focus_apps()
             elif dx < 0:
                 self._home.grab_focus()
+        elif focused is not None and focused.is_ancestor(self._controls):
+            return False
         else:
             self._home.grab_focus()
         return True

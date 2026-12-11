@@ -34,6 +34,8 @@ class StatusControls:
         self.bottom_right = bottom_right
         self.buttons = {}
         self.dialog = None
+        self.body = None
+        self.embedded = False
         self.data = {}
         self.busy = False
         self.alive = True
@@ -52,6 +54,8 @@ class StatusControls:
         self.locked = locked
         for button in self.buttons.values():
             button.set_sensitive(not locked)
+        if self.embedded and self.body is not None:
+            self.body.set_sensitive(not locked)
         if locked:
             for source in self.delays.values():
                 GLib.source_remove(source)
@@ -107,7 +111,7 @@ class StatusControls:
             if pending:
                 self.error = error
             self._update_buttons()
-            if self.dialog:
+            if self.body is not None:
                 if not self._built:
                     self._build()
                 self._sync()
@@ -172,10 +176,7 @@ class StatusControls:
         self.dialog.set_default_size(width, height)
         self.dialog.set_size_request(width, height)
         self._style_panel()
-        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=10)
-        scroller = Gtk.ScrolledWindow()
-        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroller.add(self.body)
+        scroller = self._create_controls()
         contents = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         contents.pack_start(scroller, True, True, 0)
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -189,12 +190,25 @@ class StatusControls:
         footer.pack_end(close, False, False, 0)
         contents.pack_end(footer, False, False, 0)
         self.dialog.add(contents)
-        self._built = False
         if self.bottom_right:
             slide_panel_from_right(self.dialog)
+
+    def embed(self):
+        self.embedded = True
+        return self._create_controls()
+
+    def _create_controls(self):
+        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=10)
+        self.body.set_sensitive(not self.locked)
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.add(self.body)
+        self.body.set_focus_vadjustment(scroller.get_vadjustment())
+        self._built = False
         if self.data:
             self._build()
             self._sync()
+        return scroller
 
     def _dismiss_dialog(self, *_args):
         if self.dialog is not None:
@@ -212,6 +226,7 @@ class StatusControls:
 
     def _dialog_closed(self, *_):
         self.dialog = None
+        self.body = None
         # Keep already requested adjustments, even if the window is closed.
 
     def _style_panel(self):
@@ -331,15 +346,15 @@ class StatusControls:
         tile.connect('popup-menu', open_from_keyboard)
 
     def _open_settings(self, section):
-        if self.locked or not self.dialog:
+        if self.locked or self.body is None:
             return GLib.SOURCE_REMOVE
 
         def failed(detail):
             if self.alive and not self.locked:
                 self.error = f'Could not open Yui Settings. {detail}'
-                if not self.dialog:
+                if self.body is None:
                     self.show()
-                if self.dialog and self._built:
+                if self.body is not None and self._built:
                     self._sync()
 
         if launch_settings(section, failed):

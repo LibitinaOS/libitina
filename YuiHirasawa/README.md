@@ -58,7 +58,9 @@ fullscreen over your Yui wallpaper and uses your preferred clock format.
 Press Right from the Home menu to enter the app grid. Use the arrow keys to
 choose an app, Enter or Space to open it, and `*` to open its Options menu.
 Press Left from the first column or Back to return to the Home menu. Use Up and
-Down in that menu to reach Control Center and Power. Back on Home minimizes the
+Down in that menu to reach Control Center and Power. Selecting Control Center
+replaces the grid in the same pane. Press Right to focus its controls or Back to
+return to Home, where the grid reappears. Back on Home minimizes the
 launcher, and Super brings it back in the YuiHirasawa Labwc session. Press F11 to
 toggle fullscreen or run `python3 YuiHirasawa/tv.py --windowed` to preview the layout.
 
