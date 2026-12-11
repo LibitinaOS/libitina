@@ -53,6 +53,11 @@ CSS = b"""
     font-size: 19px;
 }
 .yui-tv-content button.yui-tv-nav { padding: 9px 14px; }
+.yui-tv-content button.yui-tv-options {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+}
 .yui-tv-content button.yui-tv-tile { padding: 0; }
 .yui-tv-tile label {
     font-size: 16px;
