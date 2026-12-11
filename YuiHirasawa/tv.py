@@ -36,6 +36,15 @@ from wallpaper import Wallpaper
 
 
 CSS = b"""
+.yui-tv-content label,
+.yui-tv-content scale value {
+    text-shadow: 0 0 3px rgba(0, 0, 0, 0.8), 0 1px 2px rgba(0, 0, 0, 0.65);
+}
+.yui-tv-content button.yui-tv-nav.flat image,
+.yui-tv-content .yui-quick-levels image,
+.yui-tv-content frame.yui-quick-tile image {
+    -gtk-icon-shadow: 0 0 3px rgba(0, 0, 0, 0.8), 0 1px 2px rgba(0, 0, 0, 0.65);
+}
 .yui-tv-brand { font-size: 32px; font-weight: bold; }
 .yui-tv-header .clock { font-size: 19px; }
 .yui-tv-heading, .yui-tv-count { font-size: 17px; }
@@ -143,8 +152,7 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
             style = button.get_style_context()
             style.add_class("yui-tv-button")
             style.add_class("yui-tv-nav")
-            if button != self._home:
-                style.add_class(Gtk.STYLE_CLASS_FLAT)
+            style.add_class(Gtk.STYLE_CLASS_FLAT)
             row = Gtk.Box(spacing=10)
             row.pack_start(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON), False, False, 0)
             row.pack_start(Gtk.Label(label=name, xalign=0), True, True, 0)
@@ -170,6 +178,7 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
                               column_homogeneous=True, valign=Gtk.Align.START)
         self._grid.set_focus_vadjustment(self._scroll.get_vadjustment())
         self._scroll.add(self._grid)
+        self._scroll.get_child().set_shadow_type(Gtk.ShadowType.NONE)
         self._tiles = [self._app_tile(app) for app in self._applications()]
         self._layout_tiles(self.MAX_COLUMNS)
         self._options.set_sensitive(bool(self._tiles))
@@ -225,6 +234,12 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
 
     def _select_page(self, name):
         self._pages.set_visible_child_name(name)
+        for page, button in (("home", self._home), ("controls", self._gear)):
+            style = button.get_style_context()
+            if page == name:
+                style.remove_class(Gtk.STYLE_CLASS_FLAT)
+            else:
+                style.add_class(Gtk.STYLE_CLASS_FLAT)
         self._options.set_sensitive(name == "home" and bool(self._tiles))
 
     def _focus_controls(self):
