@@ -169,9 +169,12 @@ def rebrand():
     old_id = old.get("ID", "")
     old_id_like = old.get("ID_LIKE", "")
     display_version = old_version_id or old_version or old_version_codename
+    base_name = get_org_name_for_pretty_name(old_name)
+    # Raspberry Pi OS images use Debian or Raspbian release metadata.
+    if old_id in ("debian", "raspbian") and OS_RELEASE.with_name("rpi-issue").is_file():
+        base_name = "Raspberry Pi OS"
     base_display_name = " ".join(
-        part for part in (get_org_name_for_pretty_name(old_name), display_version)
-        if part
+        part for part in (base_name, display_version) if part
     )
     pretty_name = f"LibitinaOS ({base_display_name})"
     id_like = " ".join(part for part in (old_id, old_id_like) if part)

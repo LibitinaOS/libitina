@@ -67,6 +67,22 @@ class BrandingTests(unittest.TestCase):
         self.assertEqual(denura.parse_os_release(self.os_release)['PRETTY_NAME'],
                          'LibitinaOS (Debian 13)')
 
+    def test_rebrand_uses_raspberry_pi_os_for_pi_gen_images(self):
+        (self.root / 'rpi-issue').write_text('Raspberry Pi reference 2025-12-04\n')
+        for base_id, base_name in (('debian', 'Debian'), ('raspbian', 'Raspbian')):
+            with self.subTest(base_id=base_id):
+                self.os_release.write_text(self.original_release.replace('Debian', base_name)
+                                           .replace('ID=debian', f'ID={base_id}'))
+
+                denura.rebrand()
+
+                pretty_name = 'LibitinaOS (Raspberry Pi OS 13)'
+                branded = denura.parse_os_release(self.os_release)
+                self.assertEqual(branded['PRETTY_NAME'], pretty_name)
+                self.assertEqual(branded['ID'], f'libitina-{base_id}')
+                for path, text in self.banners.items():
+                    self.assertEqual(path.read_text(), text.format(pretty_name=pretty_name))
+
     def test_revert_restores_release_and_original_banners(self):
         denura.rebrand()
         denura.revert()
