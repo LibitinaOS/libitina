@@ -91,7 +91,7 @@ def internal_watermark_text():
         f'var={stored_value("variant")} dbg={stored_flag("is_debug")} drty={stored_flag("is_dirty")}\n'
         f'builder={stored_value("builder_username")}@{stored_value("builder_hostname")}\n'
         f'bd_tmdate={stored_value("build_datetime")}\n'
-        'I <3 Jamie Paige'
+        'RIP Nightmare Eclipse'
     )
     if warnings:
         return '\n'.join(warnings) + '\n\n' + watermark

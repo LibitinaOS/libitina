@@ -121,7 +121,7 @@ class WatermarkTests(unittest.TestCase):
 
     def test_live_checkout_takes_precedence(self):
         result, read = self.watermark(["live-branch\n", "live-commit\n"], "")
-        self.assertEqual(result, "Test Linux\ntest-kernel\nb=live-branch c=live-commit\nI <3 Jamie Paige")
+        self.assertEqual(result, "Test Linux\ntest-kernel\nb=live-branch c=live-commit\nRIP Nightmare Eclipse")
         read.assert_not_called()
 
     def test_missing_git_uses_build_metadata(self):

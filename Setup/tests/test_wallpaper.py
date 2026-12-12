@@ -69,7 +69,7 @@ class BackgroundTests(unittest.TestCase):
                     patch.object(module.platform, 'freedesktop_os_release',
                                  return_value={'PRETTY_NAME': 'Test OS'}), \
                     patch.object(module.platform, 'release', return_value='kernel'):
-                watermark = 'Test OS\nkernel\nb=branch c=commit\nI <3 Jamie Paige'
+                watermark = 'Test OS\nkernel\nb=branch c=commit\nRIP Nightmare Eclipse'
                 expected = '\n'.join(warnings) + '\n\n' + watermark if warnings else watermark
                 self.assertEqual(module.internal_watermark_text(), expected)
 
