@@ -64,6 +64,15 @@ return to Home, where the grid reappears. Back on Home minimizes the
 launcher, and Super brings it back in the YuiHirasawa Labwc session. Press F11 to
 toggle fullscreen or run `python3 YuiHirasawa/tv.py --windowed` to preview the layout.
 
+### Watch shell
+
+Select **Watch** in Yui Settings or set `"shell": "watch"` in
+`~/.config/yui/config.json`, then log out and back in. The watch starts with a
+clock face. Click **Home**, press the Home key, or middle-click to switch between
+the face and the app grid. Turn the scroll wheel over the grid to browse apps,
+and click an icon to launch it. To preview the watch in a small window, run
+`python3 YuiHirasawa/watch.py --windowed`.
+
 In **Yui Settings → Date & Time → Time format**, choose **12-hour** or
 **24-hour** (the default). The desktop taskbar, mobile status bar, and lock screen
 update automatically. The preference is stored as `"clock_format": "12h"` or

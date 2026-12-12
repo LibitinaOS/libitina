@@ -86,7 +86,7 @@ def set_wallpaper(value: str, *, lock_screen: bool = False) -> None:
     save_config(config)
 
 
-SHELL_OPTIONS = ("desktop", "mobile", "tv")
+SHELL_OPTIONS = ("desktop", "mobile", "tv", "watch")
 CLOCK_FORMAT_OPTIONS = ("24h", "12h")
 
 
