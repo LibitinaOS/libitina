@@ -129,6 +129,11 @@ def supervise(commands):
                     status = child.poll()
                     if status is None:
                         continue
+                    if name == "polkit_agent.py" and status == 0:
+                        # Registration can be unavailable or owned by another agent.
+                        del children[name]
+                        retry_at[name] = float("inf")
+                        continue
                     print(f"Yui: {name} exited ({status}); restarting", file=sys.stderr, flush=True)
                     if name == "launcher":
                         terminate_group(child)
@@ -177,7 +182,7 @@ def main():
     prepare_clients()
     if args.worker:
         commands = {name: [sys.executable, str(ROOT / name)]
-                    for name in ("notification.py", "main.py", "displays.py")}
+                    for name in ("notification.py", "main.py", "displays.py", "polkit_agent.py")}
         commands["DrNaomi"] = [sys.executable, str(ROOT.parent / "DrNaomi" / "main.py")]
         if is_raspberry_pi():
             commands["EbenEvergarden"] = [sys.executable, str(ROOT / "EbenEvergarden" / "main.py")]

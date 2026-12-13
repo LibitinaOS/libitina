@@ -95,6 +95,7 @@ class InstallerTests(unittest.TestCase):
         packages = (self.base / "apk-args").read_text().splitlines()
         self.assertEqual(packages[:2], ["add", "--no-cache"])
         self.assertIn("py3-wayland", packages)
+        self.assertIn("polkit-elogind", packages)
         self.assertIn("squeekboard", packages)
         self.assertTrue((self.base / "session-installed").exists())
 

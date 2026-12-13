@@ -87,11 +87,13 @@ packages=(
     gir1.2-gtk-3.0
     gir1.2-handy-1
     gir1.2-gtklayershell-0.1
+    gir1.2-polkit-1.0
     gstreamer1.0-plugins-base
     gstreamer1.0-plugins-good
     labwc
     network-manager
     pipewire-bin
+    polkitd
     upower
     wireplumber
     wlr-randr

@@ -60,7 +60,7 @@ ${privilege:+"${privilege}"} apk add --no-cache \
     bash bluez brightnessctl dbus dbus-x11 foot \
     gtk+3.0 gtk-layer-shell libhandy1 gobject-introspection \
     gstreamer gst-plugins-base gst-plugins-good \
-    labwc networkmanager pipewire pipewire-tools upower wireplumber wlr-randr \
+    labwc networkmanager pipewire pipewire-tools polkit-elogind upower wireplumber wlr-randr \
     linux-pam python3 py3-dbus py3-dbus-next py3-gobject3 py3-cairo \
     py3-wayland squeekboard
 

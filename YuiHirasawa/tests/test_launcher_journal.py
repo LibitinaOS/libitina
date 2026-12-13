@@ -45,6 +45,8 @@ class JournalTests(unittest.TestCase):
                 if enabled:
                     self.assertEqual(commands["squeekboard"], ["squeekboard"])
                 self.assertIn("main.py", commands)
+                self.assertEqual(commands["polkit_agent.py"],
+                                 [sys.executable, str(launcher.ROOT / "polkit_agent.py")])
 
     def test_worker_starts_hardware_monitor_only_on_raspberry_pi(self):
         cases = (

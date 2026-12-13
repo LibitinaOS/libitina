@@ -36,6 +36,12 @@ the Python systemd bindings and journal entries from `systemd-coredump`. The
 Debian installer supplies the bindings. The launcher also starts EbenEvergarden
 when the device tree identifies a Raspberry Pi.
 
+Yui starts a GTK Polkit agent at login. It displays authentication prompts for
+system actions that require approval. The Debian and postmarketOS installers
+include Polkit and its GObject bindings. For a generic installation, make sure
+the system Polkit service and the `Polkit` and `PolkitAgent` 1.0 typelibs are
+available to the session.
+
 The desktop entry executes `/usr/local/bin/yuihirasawa-session` without arguments.
 This wrapper preserves checkout-path quoting across Debian Xsession, which otherwise
 passes quoted Python script arguments as literal filename characters.
