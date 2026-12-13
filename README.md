@@ -27,3 +27,8 @@ Alpine is the base of Nura, and is itself a very minimal Linux distro. Currently
 
 # YuiHirasawa, the shell
 YuiHirasawa is the main shell of the system, responsible for the desktop wallpaper, application launcher, control center, etc.
+
+# Velocity
+Velocity is the system feature flag store, used to allow experimental options to be turned off/on without modifying the system.
+
+See the [Velocity documentation](Velocity/README.md) for setup and commands.

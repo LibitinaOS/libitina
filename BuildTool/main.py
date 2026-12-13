@@ -164,6 +164,7 @@ def configure_system(root, args):
     variant = 'holo' if getattr(args, 'holo', False) else 'normal'
     install_build_metadata(root, args, variant)
     install_libitina(root, args.output)
+    install_velocity(root)
     write(root, '/etc/fstab',
           'LABEL=DEBROOT / ext4 defaults 0 1\n'
           'LABEL=DEBHOME /home ext4 defaults,nofail 0 2\n'
@@ -175,6 +176,12 @@ def configure_system(root, args):
 def bootstrap(root, args):
     bootstrap_base(root, args)
     configure_system(root, args)
+
+
+def install_velocity(root):
+    source = Path(__file__).resolve().parents[1] / 'Velocity'
+    run(sys.executable, source / 'init.py', '--root', root)
+    write(root, '/usr/local/bin/velocity', (source / 'velocity.py').read_text(encoding='utf-8'), 0o755)
 
 
 def install_build_metadata(root, args, variant):
@@ -720,6 +727,7 @@ def build_recovery(work, args, *, system_root=None, system_partuuid=None, home_p
     if system_partuuid is not None:
         install_recovery_network_import(root, system_partuuid, home_partuuid)
     install_build_metadata(root, args, 'recovery')
+    install_velocity(root)
     debug = getattr(args, 'debug', False)
     write(root, '/etc/fstab', '')
     write(root, '/etc/initramfs-tools/modules', 'squashfs\noverlay\n')
