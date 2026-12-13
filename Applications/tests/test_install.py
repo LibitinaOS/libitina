@@ -51,6 +51,8 @@ class InstallTests(unittest.TestCase):
             for name in ('displays.py', 'settings.py'):
                 self.assertEqual((payload / name).read_bytes(),
                                  (APPLICATIONS.parent / 'YuiHirasawa' / name).read_bytes())
+            self.assertEqual((payload / 'velocity.py').read_bytes(),
+                             (APPLICATIONS.parent / 'Velocity/velocity.py').read_bytes())
             for filename in ('LICENSE', 'OpenWidgets/nws-ez/LICENSE',
                              'Fonts/InclusiveSans/OPL.txt',
                              'YuiHirasawa/assets/icons/backgrounds/README.md'):

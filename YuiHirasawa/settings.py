@@ -51,10 +51,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "clock_format": "24h",
     "needed_workspaces": 4,
     "squeekboard_enabled": False,
-    "show_internal_watermark": True,
     "enable_lille": False,
     "lille_location": "the front desk",
-    "enable_lille_config": False,
     "lille_ssids": [],
     "lille_bssids": [],
     "lille_require_charger": True,
@@ -63,6 +61,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "lille_persist_trip": False,
     "lille_trip_value": False,
 }
+_MOVED_TO_VELOCITY = ("show_internal_watermark", "enable_lille_config")
 WALLPAPERS = {"zohran": "zohran.png", "shibuya": "shibuya.jpg"}
 
 
@@ -99,7 +98,7 @@ def format_clock_time(now: datetime, clock_format: str) -> str:
 
 def validate_lille(config):
     values = {}
-    for key in ("enable_lille_config", "lille_require_charger", "lille_disable_screen",
+    for key in ("lille_require_charger", "lille_disable_screen",
                 "lille_persist_trip", "lille_trip_value"):
         value = config.get(key, DEFAULT_CONFIG[key])
         if not isinstance(value, bool):
@@ -169,6 +168,8 @@ def load_config() -> dict[str, Any]:
         return copy.deepcopy(DEFAULT_CONFIG)
 
     data = data if isinstance(data, dict) else {}
+    for key in _MOVED_TO_VELOCITY:
+        data.pop(key, None)
     try:
         wallpaper = validate_wallpaper(data.get("wallpaper", "zohran"))
     except ValueError:
@@ -185,7 +186,7 @@ def load_config() -> dict[str, Any]:
         needed_workspaces = DEFAULT_CONFIG["needed_workspaces"]
     app_ids = data.get("software_rendering_apps", [])
     lille_values = {}
-    for key in ('enable_lille_config', 'lille_ssids', 'lille_bssids', 'lille_require_charger',
+    for key in ('lille_ssids', 'lille_bssids', 'lille_require_charger',
                 'lille_delay_seconds', 'lille_disable_screen', 'lille_persist_trip', 'lille_trip_value'):
         try:
             lille_values[key] = validate_lille({key: data.get(key, DEFAULT_CONFIG[key])})[key]
@@ -211,7 +212,6 @@ def load_config() -> dict[str, Any]:
         "squeekboard_enabled": data.get("squeekboard_enabled", False)
         if isinstance(data.get("squeekboard_enabled", False), bool) else False,
         "software_rendering_apps": app_ids,
-        "show_internal_watermark": data.get("show_internal_watermark") is True,
         "enable_lille": data.get("enable_lille") is True,
         "lille_location": data.get("lille_location", "the front desk")
         if isinstance(data.get("lille_location", "the front desk"), str)
@@ -230,9 +230,6 @@ def save_config(config: Mapping[str, Any]) -> None:
     squeekboard_enabled = config.get("squeekboard_enabled", False)
     if not isinstance(squeekboard_enabled, bool):
         raise ValueError("squeekboard_enabled must be a boolean")
-    show_internal_watermark = config.get("show_internal_watermark", False)
-    if not isinstance(show_internal_watermark, bool):
-        raise ValueError("show_internal_watermark must be a boolean")
     lille_enabled = config.get("enable_lille", False)
     if not isinstance(lille_enabled, bool):
         raise ValueError("enable_lille must be a boolean")
@@ -254,6 +251,7 @@ def save_config(config: Mapping[str, Any]) -> None:
         raise ValueError("clock_format must be '24h' or '12h'")
     app_ids = validate_software_rendering_apps(config.get("software_rendering_apps", []))
 
+    config = {key: value for key, value in config.items() if key not in _MOVED_TO_VELOCITY}
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     temporary_path: Path | None = None
     try:
@@ -273,8 +271,7 @@ def save_config(config: Mapping[str, Any]) -> None:
                  "clock_format": clock_format, "software_rendering_apps": app_ids,
                  "squeekboard_enabled": squeekboard_enabled,
                  "enable_lille": lille_enabled,
-                 "lille_location": lille_location.strip(),
-                 "show_internal_watermark": show_internal_watermark},
+                 "lille_location": lille_location.strip()},
                 temporary,
                 indent=2,
             )

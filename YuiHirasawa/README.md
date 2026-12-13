@@ -95,12 +95,13 @@ Both desktop and mobile control centers include a **Power** menu with the deskto
 launcher's Lock, Suspend, Restart, Power Off, and Kill Shell actions. Suspend,
 Restart, and Power Off keep their confirmation dialogs.
 
-Set `"show_internal_watermark": true` in `~/.config/yui/config.json` to show
-the OS pretty name, kernel version, Git branch and full commit hash, and
+The Velocity flag `show_internal_watermark` controls the display of the OS pretty
+name, kernel version, Git branch and full commit hash, and
 `RIP Nightmare Eclipse` at the bottom right of each desktop, above the bottom panel.
 Git information falls back to BuildTool's saved `/etc/libitina-info` metadata
 when it cannot be read from the checkout, such as in built images without `.git`.
-It defaults to false; changing the setting takes effect within a second.
+It defaults to enabled. Run `sudo velocity set show_internal_watermark disabled`
+to hide it. Changes take effect within a second.
 
 When `shell` is set to `mobile` in `~/.config/yui/config.json`, the YuiHirasawa
 Labwc login session uses a temporary copy of the merged `rc.xml` settings with
@@ -275,14 +276,15 @@ The keyboard uses its own reserved screen area alongside the lock screen.
 The locker remains a layer-shell prototype, not a compositor-enforced session
 lock; these changes do not add the Wayland session-lock protocol.
 
-Lille theft protection is available in all shell modes. Its dedicated Settings
-section appears only when `enable_lille_config` is `true`. This controls visibility
-of its settings, independently of whether protection itself is enabled. All Lille
-options live in Settings → Lille. Configure `~/.config/yui/config.json`, for example:
+Lille theft protection is available in all shell modes. To show its dedicated
+Settings page, run `sudo velocity set enable_lille_config enabled` and reopen
+Yui Settings. The flag defaults to disabled and controls page visibility.
+Protection settings live in Settings → Lille and in `~/.config/yui/config.json`.
+To carry over a previous watermark or Lille page preference, set the corresponding
+Velocity flag with `sudo velocity set FLAG enabled` or `disabled`.
 
 ```json
 {
-  "enable_lille_config": true,
   "enable_lille": true,
   "lille_location": "the reception desk",
   "lille_ssids": ["Store East", "Store West"],
@@ -295,7 +297,7 @@ options live in Settings → Lille. Configure `~/.config/yui/config.json`, for e
 }
 ```
 
-Log out and back in after saving changes. All protection settings and identifiers
+Log out and back in after saving protection settings. All protection settings and identifiers
 use the Lille name (`enable_lille` and `lille_location` replace the earlier keys).
 SSID names are exact and case-sensitive; BSSID addresses are case-insensitive.
 Enter one SSID or BSSID per line in Settings. A match with **any** configured entry

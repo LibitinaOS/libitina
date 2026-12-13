@@ -231,8 +231,9 @@ class LilleProtectionGtkTests(unittest.TestCase):
                     and node.name in {'_add_lille_page', '_save_lille', '_clear_lille_trip', '_make_sidebar'}]
         make_page = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
                          and node.name == 'make_page')
+        get_choice = Mock(return_value='disabled')
         namespace = {'Gtk': self.Gtk, 'load_config': settings.load_config,
-                     'save_config': settings.save_config}
+                     'save_config': settings.save_config, 'get_choice': get_choice}
         exec(compile(ast.Module(body=[make_page, cls], type_ignores=[]), 'YuiSettings/main.py', 'exec'), namespace)
         with patch.object(settings, 'CONFIG_PATH', self.path.parent / 'config.json'):
             view = namespace['SettingsWindow']()
@@ -243,10 +244,9 @@ class LilleProtectionGtkTests(unittest.TestCase):
             self.assertIsNone(view._stack.get_child_by_name('lille'))
             sidebar = view._make_sidebar()
             self.assertNotIn('lille', [row.page_name for row in sidebar.get_children()])
-            config = settings.load_config()
-            config['enable_lille_config'] = True
-            settings.save_config(config)
+            get_choice.return_value = 'enabled'
             view._add_lille_page()
+            get_choice.assert_called_with('enable_lille_config')
             self.assertIsNotNone(view._stack.get_child_by_name('lille'))
             sidebar = view._make_sidebar()
             self.assertIn('lille', [row.page_name for row in sidebar.get_children()])

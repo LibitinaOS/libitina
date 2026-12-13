@@ -38,6 +38,7 @@ SHARED_FILES = {
     "YuiSettings": {
         "displays.py": "YuiHirasawa/displays.py",
         "settings.py": "YuiHirasawa/settings.py",
+        "velocity.py": "Velocity/velocity.py",
         "legal/LICENSE": "LICENSE",
         "legal/OpenWidgets/nws-ez/LICENSE": "OpenWidgets/nws-ez/LICENSE",
         "legal/Fonts/InclusiveSans/OPL.txt": "Fonts/InclusiveSans/OPL.txt",

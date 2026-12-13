@@ -22,11 +22,13 @@ import json
 from pathlib import Path
 import sys
 import subprocess
+import tempfile
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import velocity
 
 
 def renderer_module():
@@ -109,6 +111,23 @@ class WallpaperTests(unittest.TestCase):
 class WatermarkTests(unittest.TestCase):
     def setUp(self):
         self.module = renderer_module()
+
+    def test_velocity_override_changes_watermark_visibility(self):
+        definitions = Path(__file__).resolve().parents[2] / "Velocity/VelocityFlags.json"
+        label = Mock()
+        wallpaper = SimpleNamespace(_watermarks={0: label}, _watermark_text="Build information")
+        with tempfile.TemporaryDirectory() as directory, patch.multiple(
+            velocity, FLAGS_PATH=definitions, CONF_PATH=Path(directory) / "VelocityConf.json"
+        ):
+            sync = self.module.DesktopWallpaper._sync_watermarks
+            sync(wallpaper)
+            label.set_visible.assert_called_with(True)
+            velocity._update_overrides("show_internal_watermark", "disabled")
+            sync(wallpaper)
+            label.set_visible.assert_called_with(False)
+            velocity._update_overrides()
+            sync(wallpaper)
+            label.set_visible.assert_called_with(True)
 
     def watermark(self, git_results, metadata):
         with patch.object(self.module.subprocess, "check_output", side_effect=git_results), \

@@ -273,7 +273,6 @@ class LilleProtectionTests(unittest.TestCase):
             'lille_ssids': [None, 'Store', [1], [''], ['x' * 33], ['a\nb']],
             'lille_bssids': [['bad'], ['11:22:33:44:55'], None],
             'lille_delay_seconds': [-1, True, '10', 86401],
-            'enable_lille_config': ['true', 1],
             'lille_disable_screen': [1], 'lille_persist_trip': ['false'],
         }.items():
             for value in values:
@@ -333,13 +332,26 @@ class LilleProtectionTests(unittest.TestCase):
             config['lille_ssids'].append('Store')
             self.assertEqual(settings.DEFAULT_CONFIG['lille_ssids'], [])
             settings.CONFIG_PATH.write_text(json.dumps({'lille_ssids': 'bad', 'lille_bssids': [123],
-                'lille_delay_seconds': -5, 'lille_trip_value': 'true', 'enable_lille_config': 'true'}))
+                'lille_delay_seconds': -5, 'lille_trip_value': 'true'}))
             config = settings.load_config()
             self.assertEqual(config['lille_ssids'], [])
             self.assertEqual(config['lille_bssids'], [])
             self.assertEqual(config['lille_delay_seconds'], 0)
             self.assertFalse(config['lille_trip_value'])
-            self.assertFalse(config['enable_lille_config'])
+
+    def test_legacy_feature_flags_are_removed_when_saving_config(self):
+        with patch.object(settings, 'CONFIG_PATH', self.root / 'config.json'):
+            legacy = {'show_internal_watermark': False, 'enable_lille_config': True}
+            settings.CONFIG_PATH.write_text(json.dumps({**legacy, 'enable_lille': True}))
+            config = settings.load_config()
+            self.assertTrue(config['enable_lille'])
+            for key in legacy:
+                self.assertNotIn(key, config)
+            settings.save_config({**config, **legacy})
+            saved = json.loads(settings.CONFIG_PATH.read_text())
+            self.assertTrue(saved['enable_lille'])
+            for key in legacy:
+                self.assertNotIn(key, saved)
 
 
 if __name__ == '__main__':

@@ -51,6 +51,7 @@ from settings import (
     wallpaper_enabled, set_wallpaper,
     save_config, MOBILE_LAYOUT_DEFAULTS, SHELL_OPTIONS,
 )
+from velocity import get_choice
 
 
 INTERFACE_SCHEMA = "org.gnome.desktop.interface"
@@ -400,7 +401,7 @@ class SettingsWindow(Handy.ApplicationWindow):
         )
         first_row = None
         for page_name, title, icon_name in pages:
-            if page_name == "lille" and not load_config().get("enable_lille_config", False):
+            if page_name == "lille" and self._stack.get_child_by_name(page_name) is None:
                 continue
             row = Gtk.ListBoxRow()
             row.page_name = page_name
@@ -766,9 +767,9 @@ class SettingsWindow(Handy.ApplicationWindow):
             )
 
     def _add_lille_page(self):
-        config = load_config()
-        if not config.get("enable_lille_config", False):
+        if get_choice("enable_lille_config") != "enabled":
             return
+        config = load_config()
         page = make_page()
         description = Gtk.Label(
             label=("Lille theft protection can watch the charger, nearby Wi-Fi networks, or both. "

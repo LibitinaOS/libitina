@@ -33,6 +33,7 @@ from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, GtkLayerShell
 
 from settings import load_config, wallpaper_path
 from startup_warning import show_startup_warning
+from velocity import get_choice
 
 try:
     gi.require_foreign("cairo", "Surface")
@@ -196,7 +197,7 @@ class DesktopWallpaper:
         self._timer = GLib.timeout_add_seconds(1, self._sync_watermarks)
 
     def _sync_watermarks(self):
-        enabled = load_config()["show_internal_watermark"]
+        enabled = get_choice("show_internal_watermark", fallback="enabled") == "enabled"
         if enabled and self._watermark_text is None:
             self._watermark_text = internal_watermark_text()
         for label in self._watermarks.values():
