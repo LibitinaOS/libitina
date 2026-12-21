@@ -192,11 +192,14 @@ def install_build_metadata(root, args, variant):
         'builder_username': os.environ.get('SUDO_USER') or getpass.getuser(),
         'builder_hostname': socket.gethostname(),
         'build_datetime': datetime.now(timezone.utc).isoformat(),
+        'build_cmdline': args.build_cmdline,
         'git_commit': run('git', '-C', source, 'rev-parse', 'HEAD',
                           capture=True).stdout.strip(),
         'git_branch': run('git', '-C', source, 'rev-parse', '--abbrev-ref', 'HEAD',
                           capture=True).stdout.strip(),
         'is_debug': getattr(args, 'debug', False),
+        'is_rootless': args.rootless,
+        'has_recovery': args.recovery,
         'is_dirty': bool(run('git', '-C', source, 'status', '--porcelain',
                              '--untracked-files=normal', capture=True).stdout.strip()),
         'variant': variant,
@@ -1089,6 +1092,25 @@ def finalize_output(output):
     output.chmod(0o644)
 
 
+def build_cmdline():
+    command = sys.orig_argv[:len(sys.orig_argv) - len(sys.argv) + 1]
+    arguments = iter(sys.argv[1:])
+    for argument in arguments:
+        if argument == '--':
+            command.extend([argument, *arguments])
+            break
+        option, separator, _ = argument.partition('=')
+        if option.startswith('--') and '--root-password'.startswith(option):
+            if separator:
+                command.append(f'{option}=<redacted>')
+            else:
+                next(arguments)
+                command.extend([option, '<redacted>'])
+        else:
+            command.append(argument)
+    return command
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1140,9 +1162,10 @@ def main():
         parser.error('Linux build host required')
     if not args._mount_namespace:
         require('unshare')
+        invocation = sys.orig_argv[1:len(sys.orig_argv) - len(sys.argv) + 1]
         os.execvp('unshare', ['unshare', '--mount', '--propagation', 'private',
-                            sys.executable, str(Path(__file__).resolve()),
-                            *sys.argv[1:], '--_mount-namespace'])
+                            sys.executable, *invocation, '--_mount-namespace', *sys.argv[1:]])
+    args.build_cmdline = build_cmdline()
     if args.size is None:
         args.size = 20 if args.format == 'qcow2' else 16
     recovery_mib = RECOVERY_MIB if args.recovery else 0

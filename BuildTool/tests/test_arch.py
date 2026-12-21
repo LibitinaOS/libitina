@@ -29,7 +29,7 @@ from test_cleanup import builder
 
 
 class ArchitectureTests(unittest.TestCase):
-    def test_build_metadata_records_variant_debug_and_dirty_state(self):
+    def test_build_metadata_records_build_options(self):
         for variant, debug, status in [('normal', False, ''), ('holo', True, ' M file\n'),
                                        ('recovery', True, '?? new-file\n')]:
             with self.subTest(variant=variant), tempfile.TemporaryDirectory() as temp, \
@@ -37,12 +37,29 @@ class ArchitectureTests(unittest.TestCase):
                         SimpleNamespace(stdout='commit\n'), SimpleNamespace(stdout='branch\n'),
                         SimpleNamespace(stdout=status)]):
                 root = Path(temp)
-                builder.install_build_metadata(root, SimpleNamespace(arch='amd64', debug=debug),
-                                               variant)
+                command = ['python3', 'BuildTool/main.py', 'img', 'output image.img']
+                args = SimpleNamespace(arch='amd64', debug=debug, build_cmdline=command,
+                                       rootless=variant == 'holo', recovery=variant != 'normal')
+                builder.install_build_metadata(root, args, variant)
                 metadata = json.loads((root / 'etc/libitina-info').read_text())
+                self.assertEqual(metadata['build_cmdline'], command)
+                self.assertIs(metadata['is_rootless'], args.rootless)
+                self.assertIs(metadata['has_recovery'], args.recovery)
                 self.assertEqual(metadata['variant'], variant)
                 self.assertIs(metadata['is_debug'], debug)
                 self.assertIs(metadata['is_dirty'], bool(status))
+
+    def test_build_cmdline_preserves_arguments_and_redacts_password(self):
+        for password_args, redacted in [
+                (['--root-password', 'fake password'], ['--root-password', '<redacted>']),
+                (['--root-p=fake password'], ['--root-p=<redacted>'])]:
+            argv = ['BuildTool/main.py', '--_mount-namespace', 'img', 'output image.img',
+                    '--rootless', '--recovery', *password_args]
+            python_args = ['python3', '-B']
+            with patch.object(builder.sys, 'argv', argv), \
+                    patch.object(builder.sys, 'orig_argv', python_args + argv):
+                self.assertEqual(builder.build_cmdline(),
+                                 [*python_args, argv[0], *argv[2:6], *redacted])
 
     def test_debug_ssh_authentication_respects_explicit_root_password(self):
         for debug, supplied, expected in [(False, None, None), (False, 'custom', 'custom'),
@@ -99,7 +116,8 @@ class ArchitectureTests(unittest.TestCase):
                 patch.object(builder, 'run', return_value=SimpleNamespace(stdout='test\n')) as run:
             root = Path(temp)
             args = SimpleNamespace(arch='arm64', release='trixie', mirror='http://example.test',
-                                   output=root / 'output.tar.gz', hostname='guest')
+                                   output=root / 'output.tar.gz', hostname='guest',
+                                   build_cmdline=[], rootless=False, recovery=False)
             builder.bootstrap(root, args)
             calls = [call.args for call in run.call_args_list]
             first = next(call for call in calls if call[0] == 'debootstrap')
