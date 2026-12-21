@@ -94,7 +94,7 @@ jobs:
           if [[ "$DEBUG_BUILD" == true ]]; then
             flags+=(--debug)
           fi
-          sudo python3 BuildTool/main.py "$FORMAT" "$RUNNER_TEMP/$ARTIFACT" \
+          sudo GITHUB_ACTIONS="$GITHUB_ACTIONS" python3 BuildTool/main.py "$FORMAT" "$RUNNER_TEMP/$ARTIFACT" \
             --work-dir "$RUNNER_TEMP" --release "$RELEASE" --arch "$ARCH" "${flags[@]}"
 
       - name: Upload image

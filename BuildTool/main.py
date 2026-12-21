@@ -198,6 +198,7 @@ def install_build_metadata(root, args, variant):
         'git_branch': run('git', '-C', source, 'rev-parse', '--abbrev-ref', 'HEAD',
                           capture=True).stdout.strip(),
         'is_debug': getattr(args, 'debug', False),
+        'is_auto': os.environ.get('GITHUB_ACTIONS') == 'true',
         'is_rootless': args.rootless,
         'has_recovery': args.recovery,
         'is_dirty': bool(run('git', '-C', source, 'status', '--porcelain',

@@ -32,7 +32,9 @@ class ArchitectureTests(unittest.TestCase):
     def test_build_metadata_records_build_options(self):
         for variant, debug, status in [('normal', False, ''), ('holo', True, ' M file\n'),
                                        ('recovery', True, '?? new-file\n')]:
+            github_actions = variant == 'holo'
             with self.subTest(variant=variant), tempfile.TemporaryDirectory() as temp, \
+                    patch.dict(builder.os.environ, {'GITHUB_ACTIONS': str(github_actions).lower()}), \
                     patch.object(builder, 'run', side_effect=[
                         SimpleNamespace(stdout='commit\n'), SimpleNamespace(stdout='branch\n'),
                         SimpleNamespace(stdout=status)]):
@@ -43,6 +45,7 @@ class ArchitectureTests(unittest.TestCase):
                 builder.install_build_metadata(root, args, variant)
                 metadata = json.loads((root / 'etc/libitina-info').read_text())
                 self.assertEqual(metadata['build_cmdline'], command)
+                self.assertIs(metadata['is_github_actions'], github_actions)
                 self.assertIs(metadata['is_rootless'], args.rootless)
                 self.assertIs(metadata['has_recovery'], args.recovery)
                 self.assertEqual(metadata['variant'], variant)
