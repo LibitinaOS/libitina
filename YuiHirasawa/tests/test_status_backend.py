@@ -70,6 +70,35 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(state['adapters'], ['/adapter'])
         self.assertIn('1 connected', state['text'])
 
+    @patch.object(backend, '_session_call')
+    def test_media_prefers_playing_and_targets_its_controls(self, call):
+        first, second = (backend.MPRIS_PREFIX + app for app in ('a', 'b'))
+        call.side_effect = [(['unrelated', first, second],), ({'PlaybackStatus': 'Paused'},),
+                            ({'PlaybackStatus': 'Playing', 'CanPause': True, 'CanGoNext': False,
+                              'Metadata': {'xesam:title': 'Song', 'xesam:artist': ['A', 'B'],
+                                           'mpris:artUrl': 'https://example.org/art'}},), ()]
+        state = backend.media_state(first)
+        self.assertEqual(state['name'], second)
+        self.assertEqual((state['title'], state['artist']), ('Song', 'A, B'))
+        self.assertIsNone(state['art'])
+        self.assertTrue(state['playing'] and state['CanPause'])
+        self.assertFalse(state['CanGoNext'])
+        backend.media_command(state['name'], 'PlayPause')
+        call.assert_called_with(second, backend.MPRIS_PATH, backend.MPRIS_PLAYER, 'PlayPause')
+
+    @patch.object(backend, '_session_call')
+    def test_paused_player_retained_and_missing_players_hidden(self, call):
+        names = [backend.MPRIS_PREFIX + app for app in ('a', 'b')]
+        paused = ({'PlaybackStatus': 'Paused', 'CanPlay': True, 'CanControl': False},)
+        call.side_effect = [(names,), paused, paused, (names,), RuntimeError('gone'),
+                            ({'PlaybackStatus': 'Stopped'},), RuntimeError('no bus')]
+        state = backend.media_state(names[1])
+        self.assertEqual(state['name'], names[1])
+        self.assertFalse(state['playing'])
+        self.assertFalse(state['CanPlay'])
+        self.assertEqual(backend.media_state(), {})
+        self.assertEqual(backend.media_state(), {})
+
     def test_service_failure_does_not_hide_other_status(self):
         with patch.object(backend, 'network_state', side_effect=RuntimeError('No NetworkManager')), patch.object(backend, 'audio_state', return_value={'volume': 30}), patch.object(backend, 'battery_state', return_value={'text': 'Battery'}), patch.object(backend, 'bluetooth_state', return_value={'powered': False}), patch.object(backend.services, 'backlights', return_value=[]):
             state = backend.snapshot()

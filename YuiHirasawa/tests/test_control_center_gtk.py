@@ -60,6 +60,7 @@ class ControlCenterGtkTests(unittest.TestCase):
                          _prepare_launcher_dialog=lambda *args: None)
         exec(compile(ast.Module(body=[control], type_ignores=[]), 'control_center.py', 'exec'), namespace)
         cls.Controls = namespace['StatusControls']
+        cls.backend = namespace['backend']
         cls.launch_settings = namespace['launch_settings']
         layout = ast.parse((root / 'mobile_layout.py').read_text())
         inset = next(node for node in layout.body if isinstance(node, ast.FunctionDef)
@@ -144,6 +145,31 @@ class ControlCenterGtkTests(unittest.TestCase):
         # GtkStack marks the transition running before the first layout frame.
         self.settle(lambda: self.stack.get_transition_running()
                     and self.stack.get_child_by_name('open').get_allocated_width() > 1)
+
+    def test_media_between_levels_and_tiles_tracks_playback(self):
+        controls = self.controls
+        controls.show()
+        self.assertEqual(controls.body.get_children()[:3], [controls.levels, controls.media, controls.tiles])
+        self.assertFalse(controls.media.get_visible())
+        controls.data['media'] = dict(name='player', playing=True, title='Song ' * 80,
+                                      artist='Artist', CanPause=True, CanGoNext=True)
+        controls._sync()
+        self.assertTrue(controls.media.get_visible())
+        self.assertEqual(controls.media_artist.get_text(), 'Artist')
+        self.assertFalse(controls.media_buttons['Previous'].get_sensitive())
+        toggle = controls.media_buttons['PlayPause']
+        self.assertEqual(toggle.get_tooltip_text(), 'Pause')
+        with patch.object(self.backend, 'media_command') as command:
+            controls.media_buttons['Next'].clicked()
+            controls.pending.pop('media')()
+            command.assert_called_once_with('player', 'Next')
+        controls.data['media'].update(playing=False, CanPlay=True)
+        controls._sync()
+        self.assertEqual(toggle.get_tooltip_text(), 'Play')
+        controls.data.pop('media')
+        controls._sync()
+        controls.dialog.show_all()
+        self.assertFalse(controls.media.get_visible())
 
     def test_real_controls_slide_at_constant_size_and_remain_usable(self):
         self.open_panel()

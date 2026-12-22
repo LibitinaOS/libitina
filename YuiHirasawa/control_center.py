@@ -93,6 +93,8 @@ class StatusControls:
         self.busy = True
         pending, self.pending = self.pending, {}
 
+        player = self.data.get('media', {}).get('name', '') if self.body is not None else None
+
         def work():
             errors = []
             for operation in pending.values():
@@ -100,7 +102,7 @@ class StatusControls:
                     operation()
                 except Exception as exc:
                     errors.append(str(exc))
-            data = backend.snapshot()
+            data = backend.snapshot(player)
             GLib.idle_add(done, data, '\n'.join(errors))
 
         def done(data, error):
@@ -115,7 +117,8 @@ class StatusControls:
                 if not self._built:
                     self._build()
                 self._sync()
-            if self.pending:
+            # The panel may have opened during a status-only refresh.
+            if self.pending or (player is None and self.body is not None):
                 self.refresh()
             return False
 
@@ -440,6 +443,62 @@ class StatusControls:
             if key not in self.pending and key not in self.delays and not widget.has_focus():
                 widget.set_value(percent)
 
+    def _build_media(self):
+        self.media = Gtk.Box(spacing=6)
+        self.media.get_style_context().add_class('yui-quick-levels')
+        self.body.pack_start(self.media, False, False, 0)
+        self.cover = Gtk.Image(width_request=42, height_request=42)
+        self.media.pack_start(self.cover, False, False, 0)
+        labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        self.media_title = self._level_label('')
+        self.media_artist = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        self.media_artist.get_style_context().add_class('dim-label')
+        for label in (self.media_title, self.media_artist):
+            label.set_single_line_mode(True)
+            label.set_max_width_chars(12)
+            labels.pack_start(label, False, False, 0)
+        self.media.pack_start(labels, True, True, 0)
+        self.media_buttons = {}
+        for method in ('Previous', 'PlayPause', 'Next'):
+            button = Gtk.Button(relief=Gtk.ReliefStyle.NONE)
+            button.set_image(Gtk.Image())
+            button.connect('clicked', self._media_clicked, method)
+            self.media.pack_start(button, False, False, 0)
+            self.media_buttons[method] = button
+        self.media.show_all()
+        self.media.set_no_show_all(True)
+
+    def _media_clicked(self, button, method):
+        name = self.data.get('media', {}).get('name')
+        if name and button.get_sensitive():
+            self.change('media', lambda: backend.media_command(name, method))
+
+    def _sync_media(self):
+        state = self.data.get('media', {})
+        self.media.set_visible(bool(state.get('name')))
+        if not self.media.get_visible():
+            return
+        self.media_title.set_text(state['title'])
+        self.media_artist.set_text(state['artist'])
+        self.media_artist.set_visible(bool(state['artist']))
+        self.media.set_tooltip_text(' — '.join(filter(None, (state['title'], state['artist']))))
+        if state.get('art'):
+            self.cover.set_from_pixbuf(state['art'])
+        else:
+            self.cover.set_from_icon_name('audio-x-generic-symbolic', Gtk.IconSize.DND)
+        action = 'Pause' if state['playing'] else 'Play'
+        controls = (
+            ('Previous', 'Previous track', 'skip-backward', 'CanGoPrevious'),
+            ('PlayPause', action, 'playback-pause' if state['playing'] else 'playback-start', 'Can' + action),
+            ('Next', 'Next track', 'skip-forward', 'CanGoNext'),
+        )
+        for method, title, icon, capability in controls:
+            button = self.media_buttons[method]
+            button.get_image().set_from_icon_name(f'media-{icon}-symbolic', Gtk.IconSize.BUTTON)
+            button.get_accessible().set_name(title)
+            button.set_tooltip_text(title)
+            button.set_sensitive(state.get(capability, False))
+
     def _build(self):
         self.levels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self.levels.get_style_context().add_class('yui-quick-levels')
@@ -450,6 +509,7 @@ class StatusControls:
                                       self.change('volume', lambda: backend.set_volume(value), True))
         self.levels.pack_start(row, False, False, 0)
 
+        self._build_media()
         self.tiles = Gtk.Grid(column_homogeneous=True, column_spacing=8, row_spacing=8)
         self.body.pack_start(self.tiles, False, False, 0)
         self.tile_details = {}
@@ -505,6 +565,7 @@ class StatusControls:
             self._set_tile_detail('battery', 'Unavailable' if battery.get('error') else battery.get('text', 'Unavailable'),
                                   battery.get('icon', 'battery-missing-symbolic'))
             self._sync_brightness()
+            self._sync_media()
             self.network_label.set_text(network.get('text', '') if other_connection else '')
             self.network_label.set_visible(bool(self.network_label.get_text()))
             errors = [state['text'] for state in self.data.values() if state.get('error')]

@@ -90,6 +90,9 @@ Sound, and Battery. Choose a backlight next to **Brightness** when more than
 one is available. Tap the Sound tile to toggle mute. Hold or right-click a
 tile to open its page in Yui Settings. Control Center tries the user install
 before the system install. Slider changes apply after a short pause.
+When an MPRIS player is playing or paused, a card below **Volume** shows
+the track, artist, local cover art when available, and previous, play/pause,
+and next controls. Playing sessions take priority over paused ones.
 Close the window with **Close** or Escape. Unavailable controls are
 disabled or marked unavailable, and failed changes display their error.
 Brightness requires a supported Linux backlight and `brightnessctl`; external

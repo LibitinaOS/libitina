@@ -42,7 +42,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-26.04-arm
         format: [img, qcow2, tar.gz]
-        variant: [main, main-recovery, holo, holo-recovery, recovery]
+        variant: [main, main-recovery, recovery]
         debug: [false, true]
         rootless: [false, true]
         exclude:
@@ -52,8 +52,6 @@ jobs:
             variant: recovery
           - format: tar.gz
             variant: main-recovery
-          - format: tar.gz
-            variant: holo-recovery
           - format: tar.gz
             rootless: true
 

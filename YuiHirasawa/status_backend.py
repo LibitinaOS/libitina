@@ -88,9 +88,80 @@ def bluetooth_state():
                 powered=powered, adapters=[path for path, _ in adapters])
 
 
-def snapshot():
+MPRIS_PREFIX = 'org.mpris.MediaPlayer2.'
+MPRIS_PATH = '/org/mpris/MediaPlayer2'
+MPRIS_PLAYER = MPRIS_PREFIX + 'Player'
+
+
+def _session_call(name, path, interface, method, *args):
+    from gi.repository import Gio, GLib
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        return bus.call_sync(name, path, interface, method,
+                             GLib.Variant('(s)', args) if args else None, None,
+                             Gio.DBusCallFlags.NO_AUTO_START, 750, None).unpack()
+    except GLib.Error as exc:
+        raise RuntimeError(exc.message) from exc
+
+
+def _cover_art(uri):
+    if not uri.startswith('file:///'):
+        return None
+    from gi.repository import GdkPixbuf, GLib
+    try:
+        filename, _ = GLib.filename_from_uri(uri)
+        if Path(filename).is_file():
+            return GdkPixbuf.Pixbuf.new_from_file_at_scale(filename, 42, 42, True)
+    except (GLib.Error, OSError, ValueError):
+        pass
+    return None
+
+
+def media_state(preferred=''):
+    try:
+        names = _session_call('org.freedesktop.DBus', '/org/freedesktop/DBus',
+                              'org.freedesktop.DBus', 'ListNames')[0]
+    except RuntimeError:
+        return {}
+    # Keep the current player after pausing, unless another one is playing.
+    players = [name for name in names if name.startswith(MPRIS_PREFIX)]
+    selected = None
+    for name in sorted(players, key=lambda item: (item != preferred, item)):
+        try:
+            props = _session_call(name, MPRIS_PATH, 'org.freedesktop.DBus.Properties',
+                                  'GetAll', MPRIS_PLAYER)[0]
+        except RuntimeError:
+            continue  # A player can exit between discovery and GetAll.
+        status = props.get('PlaybackStatus')
+        if status == 'Playing' or (status == 'Paused' and not selected):
+            selected = name, props
+            if status == 'Playing':
+                break
+    if not selected:
+        return {}
+    name, props = selected
+    metadata = props.get('Metadata', {})
+    artists = metadata.get('xesam:artist', [])
+    artist = artists if isinstance(artists, str) else ', '.join(artists)
+    app = name.removeprefix(MPRIS_PREFIX).split('.')[0]
+    state = dict(name=name, playing=props['PlaybackStatus'] == 'Playing',
+                 title=metadata.get('xesam:title') or app,
+                 artist=artist or metadata.get('xesam:album') or (app if metadata.get('xesam:title') else ''),
+                 art=_cover_art(metadata.get('mpris:artUrl', '')))
+    for key in ('CanGoPrevious', 'CanGoNext', 'CanPlay', 'CanPause'):
+        state[key] = props.get('CanControl', True) and props.get(key, False)
+    return state
+
+
+def media_command(name, method):
+    _session_call(name, MPRIS_PATH, MPRIS_PLAYER, method)
+
+
+def snapshot(media_player=None):
     readers = {'network': network_state, 'audio': audio_state, 'pwr': battery_state,
                'bt': bluetooth_state, 'brightness': lambda: dict(devices=services.backlights())}
+    if media_player is not None:
+        readers['media'] = lambda: media_state(media_player)
     fallbacks = {'network': 'network-offline-symbolic', 'audio': 'audio-volume-muted-symbolic',
                  'pwr': 'battery-missing-symbolic', 'bt': 'bluetooth-disabled-symbolic'}
     def read(item):
