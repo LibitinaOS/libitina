@@ -313,11 +313,12 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         provider.load_from_data(b"""
         window.yui-taskbar { font-size: 12px; }
 
-        button.taskbar-button {
+        button.taskbar-button,
+        button.launch-button.taskbar-icon {
             border-radius: 0;
             min-height: 28px;
-            min-width: 34px;
-            padding: 1px 6px;
+            min-width: 44px;
+            padding: 1px 0;
         }
 
         button.tray-button {
@@ -349,11 +350,6 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
             min-height: 28px;
             padding: 1px 16px;
             font-weight: bold;
-        }
-
-        button.launch-button.taskbar-icon {
-            min-width: 40px;
-            padding: 1px 0;
         }
 
         image.logo-outline {
@@ -413,6 +409,7 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
 
     def _update_button(self, button: Gtk.Button, windows: list[WindowInfo]) -> None:
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        box.set_halign(Gtk.Align.CENTER)
         icon = self._window_icon_image(windows[0])
         if icon is not None:
             box.pack_start(icon, False, False, 0)
