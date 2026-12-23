@@ -59,6 +59,28 @@ class AppSettingsTests(unittest.TestCase):
         self.assertEqual(config["software_rendering_apps"], [])
         self.assertEqual(json.loads(self.path.read_text()), config)
 
+    def test_clock_seconds_require_saved_preference_and_shell_flag(self):
+        now = datetime(2026, 1, 1, 13, 5, 9)
+        self.assertFalse(settings.load_config()["clock_show_seconds"])
+        with patch("velocity.get_choice", return_value="enabled") as choice:
+            self.assertEqual(settings.system_clock_time(now), "13:05")
+            settings.set_clock_show_seconds(True)
+            self.assertEqual(settings.system_clock_time(now), "13:05:09")
+            choice.assert_called_once_with("yui_enable_timedate_seconds")
+            settings.set_clock_format("12h")
+            period = now.strftime("%p") or "PM"
+            self.assertEqual(settings.system_clock_time(now), f"1:05:09 {period}")
+            choice.return_value = "disabled"
+            self.assertEqual(settings.system_clock_time(now), f"1:05 {period}")
+            self.assertTrue(settings.load_config()["clock_show_seconds"])
+
+    def test_clock_seconds_reject_non_boolean(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps({"clock_show_seconds": "false"}))
+        self.assertFalse(settings.load_config()["clock_show_seconds"])
+        with self.assertRaises(ValueError):
+            settings.set_clock_show_seconds(1)
+
     def test_clock_format_defaults_and_round_trips(self):
         self.assertEqual(settings.load_config()["clock_format"], "24h")
         self.path.write_text(json.dumps({"shell": "mobile"}))

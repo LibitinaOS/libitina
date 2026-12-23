@@ -23,7 +23,8 @@ import threading
 from gi.repository import Gio, GLib, Gtk
 
 import system_backend as backend
-from settings import format_clock_time, load_config, set_clock_format
+from settings import format_clock_time, load_config, set_clock_format, set_clock_show_seconds
+from velocity import get_choice
 from service_page import (
     PreferencesPage, ServicePage, action_row, choice_row, confirm, field, form,
     group, present_dialog, switch_row,
@@ -162,7 +163,8 @@ class DateTimePage(ServicePage):
     def __init__(self):
         self._zones = None
         super().__init__()
-        self._clock_format = load_config()["clock_format"]
+        config = load_config()
+        self._clock_format = config["clock_format"]
         self._manual_date_row = None
         # Keep the display preference available when the time service is unavailable.
         preferences = self.body.get_parent()
@@ -172,6 +174,29 @@ class DateTimePage(ServicePage):
             display, "Time format", self.CLOCK_FORMAT_CHOICES,
             active=self._clock_format, changed=self._on_clock_format_changed,
         )
+
+        if get_choice("yuisettings_enable_timedate_seconds") == "enabled":
+            self._show_seconds = config["clock_show_seconds"]
+            self._seconds_switch = switch_row(
+                display, "Show seconds", self._show_seconds, self._on_seconds_changed,
+            )
+
+    def _on_seconds_changed(self, enabled):
+        if enabled == self._show_seconds:
+            return
+        try:
+            set_clock_show_seconds(enabled)
+        except (OSError, ValueError) as exc:
+            self._seconds_switch.set_active(self._show_seconds)
+            dialog = Gtk.MessageDialog(
+                transient_for=self.get_toplevel(), modal=True, message_type=Gtk.MessageType.ERROR,
+                buttons=Gtk.ButtonsType.CLOSE, text="Could not save the clock preference.",
+            )
+            dialog.format_secondary_text(str(exc))
+            dialog.connect("response", lambda widget, *_: widget.destroy())
+            dialog.show()
+            return
+        self._show_seconds = enabled
 
     def _on_clock_format_changed(self, clock_format):
         if clock_format is None or clock_format == self._clock_format:

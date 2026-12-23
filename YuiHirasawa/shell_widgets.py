@@ -32,7 +32,7 @@ from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, GtkLayerShell
 from trayback import StatusNotifierHost, TRAY_ICON_SIZE, TrayItem
 from app_launch import application_details, launch_application, launch_in_foot
 from panel_animation import sliding_stack
-from settings import format_clock_time, load_config
+from settings import system_clock_time
 
 
 class ClockLabel(Gtk.Label):
@@ -45,7 +45,7 @@ class ClockLabel(Gtk.Label):
 
     def _update(self):
         now = datetime.now()
-        self.set_text(format_clock_time(now, load_config()["clock_format"]))
+        self.set_text(system_clock_time(now))
         self.set_tooltip_text(now.strftime("%A, %B %e, %Y"))
         return GLib.SOURCE_CONTINUE
 

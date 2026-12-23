@@ -84,6 +84,12 @@ In **Yui Settings → Date & Time → Time format**, choose **12-hour** or
 update automatically. The preference is stored as `"clock_format": "12h"` or
 `"clock_format": "24h"` in `~/.config/yui/config.json`.
 
+Two independent Velocity flags control seconds. Both default to disabled.
+`yuisettings_enable_timedate_seconds` adds a **Show seconds** switch to Time and Date
+that saves `clock_show_seconds` (default `false`) in the same file.
+`yui_enable_timedate_seconds` lets the panel and lock screen show seconds when
+`clock_show_seconds` is `true`, even if the switch is hidden.
+
 Click or tap any of these four buttons to open **Control Center**. It provides
 volume and brightness sliders and quick settings tiles for Wi-Fi, Bluetooth,
 Sound, and Battery. Choose a backlight next to **Brightness** when more than

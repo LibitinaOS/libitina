@@ -49,6 +49,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "wallpaper": "zohran", "wallpaper_enabled": True, "shell": "desktop", "software_rendering_apps": [],
     "lock_wallpaper": "zohran",
     "clock_format": "24h",
+    "clock_show_seconds": False,
     "needed_workspaces": 4,
     "squeekboard_enabled": False,
     "enable_lille": False,
@@ -89,11 +90,20 @@ SHELL_OPTIONS = ("desktop", "mobile", "tv", "watch")
 CLOCK_FORMAT_OPTIONS = ("24h", "12h")
 
 
-def format_clock_time(now: datetime, clock_format: str) -> str:
+def system_clock_time(now: datetime) -> str:
+    from velocity import get_choice
+
+    config = load_config()
+    seconds = config["clock_show_seconds"] and get_choice("yui_enable_timedate_seconds") == "enabled"
+    return format_clock_time(now, config["clock_format"], seconds)
+
+
+def format_clock_time(now: datetime, clock_format: str, show_seconds: bool = False) -> str:
+    suffix = now.strftime(":%S") if show_seconds else ""
     if clock_format == "12h":
         period = now.strftime("%p") or ("AM" if now.hour < 12 else "PM")
-        return f"{now.hour % 12 or 12}:{now.minute:02d} {period}"
-    return now.strftime("%H:%M")
+        return f"{now.hour % 12 or 12}:{now.minute:02d}{suffix} {period}"
+    return now.strftime("%H:%M") + suffix
 
 
 def validate_lille(config):
@@ -207,6 +217,7 @@ def load_config() -> dict[str, Any]:
         else DEFAULT_CONFIG["wallpaper_enabled"],
         "shell": shell if shell in SHELL_OPTIONS else DEFAULT_CONFIG["shell"],
         "needed_workspaces": needed_workspaces,
+        "clock_show_seconds": data.get("clock_show_seconds") is True,
         "clock_format": clock_format
         if clock_format in CLOCK_FORMAT_OPTIONS else DEFAULT_CONFIG["clock_format"],
         "squeekboard_enabled": data.get("squeekboard_enabled", False)
@@ -227,6 +238,8 @@ def save_config(config: Mapping[str, Any]) -> None:
     )
     if not isinstance(wallpaper_enabled_value, bool):
         raise ValueError("wallpaper_enabled must be a boolean")
+    if not isinstance(config.get("clock_show_seconds", False), bool):
+        raise ValueError("clock_show_seconds must be a boolean")
     squeekboard_enabled = config.get("squeekboard_enabled", False)
     if not isinstance(squeekboard_enabled, bool):
         raise ValueError("squeekboard_enabled must be a boolean")
@@ -317,4 +330,10 @@ def set_software_rendering_apps(app_ids: list[str]) -> None:
 def set_clock_format(clock_format: str) -> None:
     config = load_config()
     config["clock_format"] = clock_format
+    save_config(config)
+
+
+def set_clock_show_seconds(enabled: bool) -> None:
+    config = load_config()
+    config["clock_show_seconds"] = enabled
     save_config(config)

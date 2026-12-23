@@ -2,6 +2,28 @@
   "schema_version": 1,
   "flags": [
     {
+      "id": "yuisettings_enable_timedate_seconds",
+      "name": "Show seconds option in Yui Settings",
+      "description": "Adds a Show seconds switch to Time and Date.",
+      "default": "disabled",
+      "choices": [
+        {"id": "default", "name": "Default"},
+        {"id": "enabled", "name": "Enabled"},
+        {"id": "disabled", "name": "Disabled"}
+      ]
+    },
+    {
+      "id": "yui_enable_timedate_seconds",
+      "name": "Support seconds on Yui clocks",
+      "description": "Honors clock_show_seconds on the panel and lock screen.",
+      "default": "disabled",
+      "choices": [
+        {"id": "default", "name": "Default"},
+        {"id": "enabled", "name": "Enabled"},
+        {"id": "disabled", "name": "Disabled"}
+      ]
+    },
+    {
       "id": "yui_show_fullname",
       "name": "Show full name in YuiHirasawa",
       "description": "Shows the account's full name in the desktop launcher and lock screen when available.",
