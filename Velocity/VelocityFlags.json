@@ -2,9 +2,20 @@
   "schema_version": 1,
   "flags": [
     {
+      "id": "yui_show_fullname",
+      "name": "Show full name in YuiHirasawa",
+      "description": "Shows the account's full name in the desktop launcher and lock screen when available.",
+      "default": "disabled",
+      "choices": [
+        {"id": "default", "name": "Default"},
+        {"id": "enabled", "name": "Show full name"},
+        {"id": "disabled", "name": "Show username"}
+      ]
+    },
+    {
       "id": "use_icons_desktop_yui",
       "name": "Use icons on the YuiHirasawa desktop taskbar",
-      "description": "Replaces the Launch and WS labels with icons after the desktop shell restarts.",
+      "description": "Replaces the Launch and WS labels with icons",
       "default": "disabled",
       "choices": [
         {"id": "default", "name": "Default"},

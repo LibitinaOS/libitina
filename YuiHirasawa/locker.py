@@ -37,6 +37,8 @@ gi.require_version("GtkLayerShell", "0.1")
 from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell
 
 from settings import format_clock_time, load_config
+from user_display import display_name
+
 PAM_SUCCESS = 0
 PAM_SYSTEM_ERR = 4
 PAM_BUF_ERR = 5
@@ -351,7 +353,7 @@ class LockScreen(Gtk.Window):
         box.set_size_request(260, -1)
         password_page.pack_start(box, True, True, 0)
         if self._desktop:
-            username = Gtk.Label(label=pwd.getpwuid(os.getuid()).pw_name)
+            username = Gtk.Label(label=display_name(pwd.getpwuid(os.getuid()).pw_name))
             username.get_style_context().add_class("lock-username")
             box.pack_start(username, False, False, 8)
         self._entry = Gtk.Entry()

@@ -37,6 +37,7 @@ from control_center import StatusControls
 from power_menu import create_power_menu
 from launcher_control import LauncherControl
 from lock_state import LockStateMonitor
+from user_display import display_name
 from velocity import get_choice
 from shell_widgets import (
     ClockLabel, SystemTray, _fixed_icon_image, animate_window_from_edge, application_icon,
@@ -77,7 +78,7 @@ class ApplicationLauncher(Gtk.Window, ApplicationCatalog):
         outer.get_style_context().add_class("launcher")
 
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        user = Gtk.Label(label=getpass.getuser(), xalign=0)
+        user = Gtk.Label(label=display_name(getpass.getuser()), xalign=0)
         user.get_style_context().add_class("launcher-user")
         user.set_hexpand(True)
         header.pack_start(user, True, True, 0)
