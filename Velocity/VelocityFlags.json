@@ -2,6 +2,17 @@
   "schema_version": 1,
   "flags": [
     {
+      "id": "use_icons_desktop_yui",
+      "name": "Use icons on the YuiHirasawa desktop taskbar",
+      "description": "Replaces the Launch and WS labels with icons after the desktop shell restarts.",
+      "default": "disabled",
+      "choices": [
+        {"id": "default", "name": "Default"},
+        {"id": "enabled", "name": "Use icons"},
+        {"id": "disabled", "name": "Use text"}
+      ]
+    },
+    {
       "id": "show_internal_watermark",
       "name": "Show YuiHirasawa internal watermark",
       "description": "Displays system and build information on each YuiHirasawa desktop.",

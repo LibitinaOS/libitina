@@ -18,6 +18,7 @@
 """Desktop shell layout and interactions."""
 
 import getpass
+from pathlib import Path
 
 import gi
 
@@ -36,6 +37,7 @@ from control_center import StatusControls
 from power_menu import create_power_menu
 from launcher_control import LauncherControl
 from lock_state import LockStateMonitor
+from velocity import get_choice
 from shell_widgets import (
     ClockLabel, SystemTray, _fixed_icon_image, animate_window_from_edge, application_icon,
     attach_application_menu, close_animated_panel, launch_from_launcher, open_animated_panel,
@@ -172,7 +174,10 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
 
         self._install_css()
         bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self._use_icons = get_choice("use_icons_desktop_yui") == "enabled"
         launch_button = Gtk.Button(label="Launch")
+        if self._use_icons:
+            self._set_button_icon(launch_button, "libitina/libitina.svg", "Launch")
         launch_button.get_style_context().add_class("launch-button")
         launch_button.connect("clicked", lambda *_: self._launcher.toggle())
         bar.pack_start(launch_button, False, False, 0)
@@ -212,9 +217,51 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         else:
             self.show_all()
 
+    def _set_button_icon(self, button, asset, name, *, invert_in_light=False):
+        path = Path(__file__).resolve().parent / "assets" / "icons" / asset
+        try:
+            icon = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), 28, 28, True)
+        except GLib.Error:
+            return  # Keep the original label if the SVG cannot be loaded.
+
+        image = Gtk.Image.new_from_pixbuf(icon)
+        button.remove(button.get_child())
+        button.add(image)
+        button.set_tooltip_text(name)
+        button.get_accessible().set_name(name)
+        button.get_style_context().add_class("taskbar-icon")
+        if invert_in_light:
+            # Preserve the white overview icon's alpha when rendering it in black.
+            pixels = bytearray(len(icon.get_pixels()))
+            pixels[3::4] = icon.get_pixels()[3::4]
+            light_icon = GdkPixbuf.Pixbuf.new_from_bytes(
+                GLib.Bytes.new(bytes(pixels)), icon.get_colorspace(), True, 8,
+                icon.get_width(), icon.get_height(), icon.get_rowstride(),
+            )
+
+        def update_icon(widget):
+            context = widget.get_style_context()
+            found, color = context.lookup_color("theme_bg_color")
+            if not found:
+                color = context.get_color(Gtk.StateFlags.NORMAL)
+            brightness = 0.299 * color.red + 0.587 * color.green + 0.114 * color.blue
+            light_theme = brightness > 0.5 if found else brightness < 0.5
+            if invert_in_light:
+                image.set_from_pixbuf(light_icon if light_theme else icon)
+            elif light_theme:
+                image.get_style_context().remove_class("logo-outline")
+            else:
+                image.get_style_context().add_class("logo-outline")
+
+        button.connect("style-updated", update_icon)
+        update_icon(button)
+
     def _workspace_button(self) -> Gtk.MenuButton:
         button = Gtk.MenuButton(label="WS")
         button.set_tooltip_text("Workspaces")
+        if self._use_icons:
+            self._set_button_icon(button, "convergance/overview.svg", "Workspaces",
+                                  invert_in_light=True)
         button.get_style_context().add_class("launch-button")
 
         self._workspace_picker = Gtk.Popover()
@@ -301,6 +348,15 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
             min-height: 28px;
             padding: 1px 16px;
             font-weight: bold;
+        }
+
+        button.launch-button.taskbar-icon {
+            min-width: 40px;
+            padding: 1px 0;
+        }
+
+        image.logo-outline {
+            -gtk-icon-shadow: -1px 0 white, 1px 0 white, 0 -1px white, 0 1px white;
         }
 
         .launcher {
