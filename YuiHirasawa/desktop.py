@@ -38,6 +38,7 @@ from power_menu import create_power_menu
 from launcher_control import LauncherControl
 from lock_state import LockStateMonitor
 from user_display import display_name
+from settings import load_config, save_config
 from velocity import get_choice
 from shell_widgets import (
     ClockLabel, SystemTray, _fixed_icon_image, animate_window_from_edge, application_icon,
@@ -182,21 +183,26 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         launch_button.get_style_context().add_class("launch-button")
         launch_button.connect("clicked", lambda *_: self._launcher.toggle())
         bar.pack_start(launch_button, False, False, 0)
-        bar.pack_start(self._workspace_button(), False, False, 0)
+        workspace = self._workspace_button()
+        bar.pack_start(workspace, False, False, 0)
         self._task_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         self._task_box.set_hexpand(True)
         bar.pack_start(self._task_box, True, True, 0)
         status_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=1)
+        tray_area = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=1)
         self._tray = SystemTray()
-        status_box.pack_start(self._tray, False, False, 0)
+        tray_area.pack_start(self._tray, False, False, 0)
         status_buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self._status_controls = StatusControls(self, self.STATUS_ICON_SIZE, bottom_right=True)
         for kind in ("network", "bt", "audio", "pwr"):
             status_buttons.pack_start(self._status_controls.button(kind), False, False, 0)
-        status_box.pack_start(status_buttons, False, False, 0)
-        status_box.pack_start(ClockLabel(), False, False, 0)
+        tray_area.pack_start(status_buttons, False, False, 0)
+        status_box.pack_start(tray_area, False, False, 0)
+        clock = ClockLabel()
+        status_box.pack_start(clock, False, False, 0)
         bar.pack_end(status_box, False, False, 0)
         self.add(bar)
+        self._setup_taskbar_preferences(workspace, tray_area, clock)
 
         # gtk-layer-shell's GTK 3 API sizes the surface from the widget's size
         # request.  resize(1, 1) forces it to discard the previous allocation;
@@ -207,11 +213,68 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         self._lock_watch = LockStateMonitor(self._set_screen_locked)
         self.connect("destroy", lambda *_: self._lock_watch.close())
 
+    _TASKBAR_OPTIONS = {
+        "taskbar_show_workspace": ("Show Workspace button", True),
+        "taskbar_show_verity": ("Show Verity button", False),
+        "taskbar_show_search": ("Show search button", False),
+        "taskbar_show_tray": ("Show tray area", True),
+        "taskbar_show_clock": ("Show clock", True),
+    }
+
+    def _setup_taskbar_preferences(self, workspace, tray_area, clock):
+        self._taskbar_menu = None
+        if get_choice("yui_rightclick_tb_menu") == "enabled":
+            self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+            self.connect("button-press-event", self._open_taskbar_menu)
+
+        self._taskbar_widgets = {}
+        if get_choice("yui_hide_tb_elements") == "enabled":
+            self._taskbar_widgets = {
+                "taskbar_show_workspace": workspace,
+                "taskbar_show_tray": tray_area,
+                "taskbar_show_clock": clock,
+            }
+            self._apply_taskbar_preferences(load_config())
+
+    def _apply_taskbar_preferences(self, config):
+        for key, widget in self._taskbar_widgets.items():
+            # Keep hidden elements hidden across task refreshes and unlocks.
+            hidden = config.get(key) is False
+            widget.set_no_show_all(hidden)
+            if hidden:
+                widget.hide()
+            else:
+                widget.show_all()
+
+    def _open_taskbar_menu(self, _widget, event):
+        if event.button != Gdk.BUTTON_SECONDARY or self._screen_locked:
+            return False
+        config = load_config()
+        menu = Gtk.Menu()
+        self._taskbar_menu = menu
+        for key, (label, default) in self._TASKBAR_OPTIONS.items():
+            item = Gtk.CheckMenuItem(label=label)
+            value = config.get(key)
+            item.set_active(value if isinstance(value, bool) else default)
+            item.connect("toggled", self._toggle_taskbar_option, key)
+            menu.append(item)
+        menu.show_all()
+        menu.popup_at_pointer(event)
+        return True
+
+    def _toggle_taskbar_option(self, item, key):
+        config = load_config()
+        config[key] = item.get_active()
+        save_config(config)
+        self._apply_taskbar_preferences(config)
+
     def _set_screen_locked(self, locked):
         self._screen_locked = locked
         self.set_no_show_all(locked)
         GtkLayerShell.set_exclusive_zone(self, 0 if locked else self.HEIGHT)
         if locked:
+            if self._taskbar_menu is not None:
+                self._taskbar_menu.popdown()
             self._workspace_picker.popdown()
             self.hide()
             self._launcher.hide()

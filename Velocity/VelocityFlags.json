@@ -35,6 +35,28 @@
       ]
     },
     {
+      "id": "yui_rightclick_tb_menu",
+      "name": "Yui desktop taskbar context menu",
+      "description": "Right-click the taskbar to change saved visibility preferences.",
+      "default": "disabled",
+      "choices": [
+        {"id": "default", "name": "Default"},
+        {"id": "enabled", "name": "Enabled"},
+        {"id": "disabled", "name": "Disabled"}
+      ]
+    },
+    {
+      "id": "yui_hide_tb_elements",
+      "name": "Apply Yui desktop taskbar visibility preferences",
+      "description": "Show or hide the Workspace button, tray area and clock using saved preferences.",
+      "default": "disabled",
+      "choices": [
+        {"id": "default", "name": "Default"},
+        {"id": "enabled", "name": "Enabled"},
+        {"id": "disabled", "name": "Disabled"}
+      ]
+    },
+    {
       "id": "use_icons_desktop_yui",
       "name": "Use icons on the YuiHirasawa desktop taskbar",
       "description": "Replaces the Launch and WS labels with icons",
