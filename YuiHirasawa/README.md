@@ -63,6 +63,10 @@ interface name (`desktop`, `mobile`, `tv`, or `watch`). For example, running
 `tv.py --windowed` sets `YUI_INTERFACE=tv` even when the configured shell is
 `desktop`. D-Bus-only activation may use the service manager’s environment.
 
+To show only apps with usable banners, enable **Yui Settings → Advanced → Nana →
+Hide apps without banners** and restart Nana. Local banner overrides count.
+The filter is off by default.
+
 Choose **TV** in **Yui Settings → Appearance → Yui mode** and log out and back in.
 You can also set `"shell": "tv"` in `~/.config/yui/config.json`. TV mode opens
 fullscreen over your Yui wallpaper and uses your preferred clock format.

@@ -33,6 +33,7 @@ from control_center import StatusControls
 from launcher_control import LauncherControl
 from lock_state import LockStateMonitor
 from power_menu import create_power_menu
+from settings import load_config
 from shell_widgets import ClockLabel, application_icon, attach_application_menu, launch_from_launcher
 from wallpaper import Wallpaper
 
@@ -214,7 +215,8 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
         self._grid.set_focus_vadjustment(self._scroll.get_vadjustment())
         self._scroll.add(self._grid)
         self._scroll.get_child().set_shadow_type(Gtk.ShadowType.NONE)
-        self._tiles = [self._app_tile(app) for app in self._applications()]
+        self._banners_only = load_config()["nana_banners_only"]
+        self._tiles = self._app_tiles()
         self._layout_tiles(self.MAX_COLUMNS)
         self._options.set_sensitive(bool(self._tiles))
         header.pack_start(self._options, False, False, 0)
@@ -231,12 +233,19 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
         self._launcher_control = LauncherControl(self)
         self._lock_watch = LockStateMonitor(self._set_locked)
 
-    def _app_tile(self, app):
+    def _app_tiles(self):
+        tiles = []
+        for app in self._applications():
+            banner = _nana_banner(app)
+            if banner is not None or not self._banners_only:
+                tiles.append(self._app_tile(app, banner))
+        return tiles
+
+    def _app_tile(self, app, banner):
         tile = Gtk.Button(tooltip_text=app.get_display_name())
         tile.get_accessible().set_name(app.get_display_name())
         tile.get_style_context().add_class("yui-tv-button")
         tile.get_style_context().add_class("yui-tv-tile")
-        banner = _nana_banner(app)
         if banner is not None:
             content = Gtk.DrawingArea()
             content.connect("draw", _draw_banner, banner)
@@ -264,7 +273,8 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
             self._heading.set_text(focused.get_tooltip_text())
             self._count.set_text(f"{self._tiles.index(focused) + 1} of {total}")
         else:
-            self._heading.set_text("Apps" if total else "No apps installed")
+            empty = "No apps with banners" if self._banners_only else "No apps installed"
+            self._heading.set_text("Apps" if total else empty)
             self._count.set_text(f"{total} {'app' if total == 1 else 'apps'}" if total else "")
 
     def _focus_apps(self):

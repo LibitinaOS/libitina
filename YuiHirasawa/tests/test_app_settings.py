@@ -38,6 +38,18 @@ class AppSettingsTests(unittest.TestCase):
         config_patch.start()
         self.addCleanup(config_patch.stop)
 
+    def test_nana_banners_only(self):
+        config = settings.load_config()
+        self.assertFalse(config["nana_banners_only"])
+        config["nana_banners_only"] = True
+        settings.save_config(config)
+        self.assertTrue(settings.load_config()["nana_banners_only"])
+        config["nana_banners_only"] = "false"
+        with self.assertRaises(ValueError):
+            settings.save_config(config)
+        self.path.write_text(json.dumps(config))
+        self.assertFalse(settings.load_config()["nana_banners_only"])
+
     def test_squeekboard_default_validation_and_round_trip(self):
         self.assertFalse(settings.load_config()["squeekboard_enabled"])
         config = settings.load_config()

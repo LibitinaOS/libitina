@@ -52,6 +52,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "clock_show_seconds": False,
     "needed_workspaces": 4,
     "squeekboard_enabled": False,
+    "nana_banners_only": False,
     "enable_lille": False,
     "lille_location": "the front desk",
     "lille_ssids": [],
@@ -217,6 +218,7 @@ def load_config() -> dict[str, Any]:
         else DEFAULT_CONFIG["wallpaper_enabled"],
         "shell": shell if shell in SHELL_OPTIONS else DEFAULT_CONFIG["shell"],
         "needed_workspaces": needed_workspaces,
+        "nana_banners_only": data.get("nana_banners_only") is True,
         "clock_show_seconds": data.get("clock_show_seconds") is True,
         "clock_format": clock_format
         if clock_format in CLOCK_FORMAT_OPTIONS else DEFAULT_CONFIG["clock_format"],
@@ -240,6 +242,8 @@ def save_config(config: Mapping[str, Any]) -> None:
         raise ValueError("wallpaper_enabled must be a boolean")
     if not isinstance(config.get("clock_show_seconds", False), bool):
         raise ValueError("clock_show_seconds must be a boolean")
+    if not isinstance(config.get("nana_banners_only", False), bool):
+        raise ValueError("nana_banners_only must be a boolean")
     squeekboard_enabled = config.get("squeekboard_enabled", False)
     if not isinstance(squeekboard_enabled, bool):
         raise ValueError("squeekboard_enabled must be a boolean")

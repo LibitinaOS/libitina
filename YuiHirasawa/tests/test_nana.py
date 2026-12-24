@@ -21,7 +21,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import tv
@@ -29,6 +29,18 @@ from gi.repository import GdkPixbuf, Gio
 
 
 class NanaTests(unittest.TestCase):
+    def test_banner_filter(self):
+        launcher = Mock()
+        launcher._applications.return_value = ['plain', 'custom']
+        launcher._app_tile.side_effect = lambda app, banner: app
+        with patch.object(tv, '_nana_banner', side_effect=lambda app: None if app == 'plain' else object()):
+            launcher._banners_only = False
+            self.assertEqual(tv.TVLauncher._app_tiles(launcher), ['plain', 'custom'])
+            launcher._banners_only = True
+            self.assertEqual(tv.TVLauncher._app_tiles(launcher), ['custom'])
+            launcher._applications.return_value = ['plain']
+            self.assertEqual(tv.TVLauncher._app_tiles(launcher), [])
+
     def test_banner_priority_and_fallback(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(tv, 'NANA_OVERRIDES', Path(directory)):
             root = Path(directory)

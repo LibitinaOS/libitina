@@ -639,12 +639,21 @@ class SettingsWindow(Handy.ApplicationWindow):
             suffix=reset_colors,
         )
         reset_colors_row.set_activatable_widget(reset_colors)
+        config = load_config()
+        banners_only = switch_row(
+            group(page, "Nana"), tr("Hide apps without banners"), config.get("nana_banners_only", False),
+        )
+        banners_only.connect("notify::active", self._on_advanced_switch, "nana_banners_only",
+                             tr("Could not save the Nana setting."))
         keyboard_group = group(page, tr("On-screen keyboard"))
         self._squeekboard_switch = switch_row(
-            keyboard_group, "Squeekboard", load_config().get("squeekboard_enabled", False),
+            keyboard_group, "Squeekboard", config.get("squeekboard_enabled", False),
             subtitle=tr("Start Squeekboard with Yui. Log out and back in to apply. Requires Squeekboard to be installed."),
         )
-        self._squeekboard_switch.connect("notify::active", self._on_squeekboard_toggled)
+        self._squeekboard_switch.connect(
+            "notify::active", self._on_advanced_switch, "squeekboard_enabled",
+            "Could not save the on-screen keyboard setting.",
+        )
         title = Gtk.Label(label=tr("Phosh window-button fix"), xalign=0)
         page.pack_start(title, False, False, 0)
         description = Gtk.Label(
@@ -685,19 +694,19 @@ class SettingsWindow(Handy.ApplicationWindow):
         scroll.add(page)
         self._stack.add_titled(scroll, "advanced", tr("Advanced"))
 
-    def _on_squeekboard_toggled(self, switch, _pspec=None) -> None:
+    def _on_advanced_switch(self, switch, _pspec, key, error_message) -> None:
         enabled = switch.get_active()
         try:
             config = load_config()
-            config["squeekboard_enabled"] = enabled
+            config[key] = enabled
             save_config(config)
         except (OSError, ValueError) as exc:
-            switch.handler_block_by_func(self._on_squeekboard_toggled)
+            switch.handler_block_by_func(self._on_advanced_switch)
             switch.set_active(not enabled)
-            switch.handler_unblock_by_func(self._on_squeekboard_toggled)
+            switch.handler_unblock_by_func(self._on_advanced_switch)
             dialog = Gtk.MessageDialog(
                 transient_for=self, modal=True, message_type=Gtk.MessageType.ERROR,
-                buttons=Gtk.ButtonsType.CLOSE, text="Could not save the on-screen keyboard setting.",
+                buttons=Gtk.ButtonsType.CLOSE, text=error_message,
             )
             dialog.format_secondary_text(str(exc))
             dialog.run()
