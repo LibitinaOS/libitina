@@ -19,13 +19,14 @@
 
 import argparse
 import os
+from pathlib import Path
 
 import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GtkLayerShell", "0.1")
-from gi.repository import Gdk, GLib, Gtk, GtkLayerShell, Pango
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, GtkLayerShell, Pango
 
 from backend import ApplicationCatalog, WaylandWindowCollector
 from control_center import StatusControls
@@ -78,6 +79,34 @@ ARROWS = {
 }
 BACK_KEYS = (Gdk.KEY_Escape, Gdk.KEY_BackSpace, Gdk.KEY_Back)
 OPTIONS_KEYS = (Gdk.KEY_asterisk, Gdk.KEY_KP_Multiply, Gdk.KEY_Menu)
+
+
+NANA_OVERRIDES = Path(__file__).resolve().parent / "assets/icons/nana_overrides"
+
+
+def _nana_banner(app):
+    declared = app.get_string("X-LibitinaOS-NanaIcon")
+    paths = [Path(declared)] if declared else []
+    desktop_id = app.get_id()
+    if desktop_id and Path(desktop_id).name == desktop_id:
+        paths.append(NANA_OVERRIDES / f"{desktop_id}.png")
+    for path in paths:
+        try:
+            if path.is_absolute() and path.is_file():
+                return GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), 1024, 768, True)
+        except (GLib.Error, OSError):
+            continue
+    return None
+
+
+def _draw_banner(area, cr, banner):
+    width, height = area.get_allocated_width(), area.get_allocated_height()
+    scale = min(width / banner.get_width(), height / banner.get_height())
+    cr.translate((width - banner.get_width() * scale) / 2,
+                 (height - banner.get_height() * scale) / 2)
+    cr.scale(scale, scale)
+    Gdk.cairo_set_source_pixbuf(cr, banner, 0, 0)
+    cr.paint()
 
 
 class TVLauncher(Gtk.Window, ApplicationCatalog):
@@ -208,8 +237,13 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
         tile.get_style_context().add_class("yui-tv-button")
         tile.get_style_context().add_class("yui-tv-tile")
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        icon = application_icon(app, Gtk.IconSize.DIALOG)
-        icon.set_pixel_size(56)
+        banner = _nana_banner(app)
+        if banner is None:
+            icon = application_icon(app, Gtk.IconSize.DIALOG)
+            icon.set_pixel_size(56)
+        else:
+            icon = Gtk.DrawingArea()
+            icon.connect("draw", _draw_banner, banner)
         content.pack_start(icon, True, True, 0)
         content.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
         label = Gtk.Label(label=app.get_display_name(), ellipsize=Pango.EllipsizeMode.END)

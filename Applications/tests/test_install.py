@@ -33,6 +33,24 @@ spec.loader.exec_module(installer)
 
 
 class InstallTests(unittest.TestCase):
+    def test_banner_is_installed_and_removed_on_update(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'Demo'
+            source.mkdir()
+            (source / 'launch.sh').touch()
+            (source / 'app.desktop').write_text('[Desktop Entry]\nName=Demo\n')
+            banner = source / 'banner.png'
+            banner.write_bytes(b'channel art')
+            app = installer.Application('Demo', source)
+            data = root / 'user data'
+            payload, desktop = installer.install(app, data)
+            self.assertEqual((payload / 'banner.png').read_bytes(), banner.read_bytes())
+            self.assertIn(f'X-LibitinaOS-NanaIcon={payload}/banner.png\n', desktop.read_text())
+            banner.unlink()
+            installer.install(app, data)
+            self.assertNotIn('X-LibitinaOS-NanaIcon', desktop.read_text())
+
     def test_system_payload_desktop_entry_shared_files_and_update(self):
         application = installer.Application(
             'YuiSettings', APPLICATIONS / 'Production/Yui/YuiSettings')

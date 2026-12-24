@@ -33,3 +33,12 @@ The same kind/environment filters and `--dry-run` option apply. BuildTool uses
 this mode inside the guest image automatically.
 See [YuiSettings/README.md](Production/Yui/YuiSettings/README.md) for its Linux
 service dependencies and available settings.
+
+## Nana TV channel icons
+
+Place `banner.png` alongside `app.desktop` and rerun the installer. It sets
+`X-LibitinaOS-NanaIcon` to the installed banner's absolute path. External apps
+can add `X-LibitinaOS-NanaIcon=/opt/myapp/banner.png` under `[Desktop Entry]`.
+Nana fits the image above the app name and preserves its aspect ratio.
+See [local overrides](../YuiHirasawa/assets/icons/nana_overrides/) for apps
+without a usable banner.

@@ -118,7 +118,7 @@ def desktop_path_value(path: Path) -> str:
     return str(path).replace("\\", "\\\\").replace("\n", "\\n")
 
 
-def make_desktop_entry(template: str, app_directory: Path) -> str:
+def make_desktop_entry(template: str, app_directory: Path, *, has_banner: bool = False) -> str:
     """Add managed launch fields to the template's Desktop Entry section."""
     lines = template.splitlines()
     section_start: int | None = None
@@ -138,10 +138,13 @@ def make_desktop_entry(template: str, app_directory: Path) -> str:
             section_end = index
             break
 
+    managed = {"Exec", "Path"}
+    if has_banner:
+        managed.add("X-LibitinaOS-NanaIcon")
     body = [
         line
         for line in lines[section_start + 1 : section_end]
-        if line.split("=", 1)[0].strip() not in {"Exec", "Path"}
+        if line.split("=", 1)[0].strip() not in managed
     ]
     while body and not body[-1].strip():
         body.pop()
@@ -151,6 +154,8 @@ def make_desktop_entry(template: str, app_directory: Path) -> str:
             f"Path={desktop_path_value(app_directory)}",
         )
     )
+    if has_banner:
+        body.append(f"X-LibitinaOS-NanaIcon={desktop_path_value(app_directory / 'banner.png')}")
     result = lines[: section_start + 1] + body + lines[section_end:]
     return "\n".join(result) + "\n"
 
@@ -249,7 +254,9 @@ def install(application: Application, user_data: Path, *, system: bool = False) 
     install_directory = user_data / "libitina" / "applications" / application.app_id
     desktop_path = user_data / "applications" / f"libitina-{application.app_id}.desktop"
     template = (application.source / "app.desktop").read_text(encoding="utf-8")
-    desktop_entry = make_desktop_entry(template, install_directory.resolve())
+    desktop_entry = make_desktop_entry(
+        template, install_directory.resolve(), has_banner=(application.source / "banner.png").is_file()
+    )
     repository = Path(__file__).resolve().parent.parent
     shared_files = tuple(
         (repository / filename, target)

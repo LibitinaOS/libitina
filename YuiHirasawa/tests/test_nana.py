@@ -1,0 +1,52 @@
+# YuiHirasawa - the LibitinaOS graphical shell.
+# Copyright (C) 2026 Pixel Prowler
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+"""Check Nana channel art precedence with actual desktop entries and PNGs."""
+
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import tv
+from gi.repository import GdkPixbuf, Gio
+
+
+class NanaTests(unittest.TestCase):
+    def test_banner_priority_and_fallback(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(tv, 'NANA_OVERRIDES', Path(directory)):
+            root = Path(directory)
+            desktop = root / 'player.desktop'
+            banner = root / 'custom banner.png'
+            override = root / 'player.desktop.png'
+            entry = '[Desktop Entry]\nType=Application\nName=Player\nExec=true\n'
+            desktop.write_text(entry + f'X-LibitinaOS-NanaIcon={banner}\n')
+            app = Gio.DesktopAppInfo.new_from_filename(str(desktop))
+            for path, color in ((banner, 0xff0000ff), (override, 0x00ff00ff)):
+                image = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 16, 9)
+                image.fill(color)
+                image.savev(str(path), 'png', [], [])
+            self.assertEqual(tv._nana_banner(app).get_pixels()[:3], b'\xff\x00\x00')
+            banner.write_bytes(b'bad png')
+            self.assertEqual(tv._nana_banner(app).get_pixels()[:3], b'\x00\xff\x00')
+            desktop.write_text(entry)
+            app = Gio.DesktopAppInfo.new_from_filename(str(desktop))
+            self.assertIsNotNone(tv._nana_banner(app))
+            override.unlink()
+            self.assertIsNone(tv._nana_banner(app))
