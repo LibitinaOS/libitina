@@ -15,11 +15,3 @@ On an existing Linux installation, you need to configure Velocity manually. To d
 
 Python components running from the repository can use
 `Velocity.velocity.get_choice(flag_id)`.
-
-## Wireless terminology
-
-Enable `use_generic_wlan` with `sudo velocity set use_generic_wlan enabled` to
-display WLAN in all locales in Yui Settings and the shell. The flag is disabled
-by default, preserving each locale's terminology. Run
-`sudo velocity set use_generic_wlan default` to restore that behavior.
-Restart Settings and the Yui session to pick up changes.
