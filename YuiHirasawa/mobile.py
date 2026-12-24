@@ -19,6 +19,7 @@
 
 from typing import Callable
 import math
+import os
 import weakref
 
 import cairo
@@ -1136,6 +1137,7 @@ class Taskbar(Gtk.Window):
 def main() -> int:
     from lille import LilleProtection
 
+    os.environ["YUI_INTERFACE"] = "mobile"
     protection = LilleProtection()
     taskbar = Taskbar()
     statusbar = StatusBar()

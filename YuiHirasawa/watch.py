@@ -18,6 +18,7 @@
 """Yui watch face and compact application launcher."""
 
 import argparse
+import os
 
 import gi
 
@@ -143,6 +144,7 @@ class WatchShell(Gtk.Window, ApplicationCatalog):
 def main(*, windowed=False):
     from lille import LilleProtection
 
+    os.environ["YUI_INTERFACE"] = "watch"
     protection = LilleProtection()
     shell = WatchShell(windowed=windowed)
     shell.connect("destroy", lambda *_: Gtk.main_quit())

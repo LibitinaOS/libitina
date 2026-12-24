@@ -18,6 +18,7 @@
 """Desktop shell layout and interactions."""
 
 import getpass
+import os
 from pathlib import Path
 
 import gi
@@ -548,6 +549,7 @@ def main() -> int:
     from wallpaper import DesktopWallpaper
     from lille import LilleProtection
 
+    os.environ["YUI_INTERFACE"] = "desktop"
     protection = LilleProtection()
     wallpaper = DesktopWallpaper(panel_height=Taskbar.HEIGHT)
     taskbar = Taskbar()

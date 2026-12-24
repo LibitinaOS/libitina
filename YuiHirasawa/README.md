@@ -58,6 +58,11 @@ volume, and battery icons every three seconds. Icons show Wi-Fi signal strength
 or wired/disconnected state, audio level/mute, and battery level/charging.
 Battery status uses UPower's combined system battery, excluding peripherals.
 
+Programs started by the app launchers inherit `YUI_INTERFACE` with the running
+interface name (`desktop`, `mobile`, `tv`, or `watch`). For example, running
+`tv.py --windowed` sets `YUI_INTERFACE=tv` even when the configured shell is
+`desktop`. D-Bus-only activation may use the service manager’s environment.
+
 Choose **TV** in **Yui Settings → Appearance → Yui mode** and log out and back in.
 You can also set `"shell": "tv"` in `~/.config/yui/config.json`. TV mode opens
 fullscreen over your Yui wallpaper and uses your preferred clock format.

@@ -18,6 +18,7 @@
 """Fullscreen Yui application launcher for keyboards and remote controls."""
 
 import argparse
+import os
 
 import gi
 
@@ -398,6 +399,7 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
 def main(*, windowed=False):
     from lille import LilleProtection
 
+    os.environ["YUI_INTERFACE"] = "tv"
     protection = LilleProtection()
     launcher = TVLauncher(windowed=windowed)
     launcher.connect("destroy", lambda *_: Gtk.main_quit())
