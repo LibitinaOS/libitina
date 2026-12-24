@@ -25,6 +25,7 @@ import time
 import shutil
 
 from gi.repository import GLib, Gtk
+from settings_i18n import tr
 from service_page import (PreferencesPage, action_row, choice_row, confirm, field, group, label, make_refresh_button, size_dialog)
 
 # Installed copies bundle the backend; source checkouts share it with the shell.
@@ -73,24 +74,24 @@ class BrightnessControls(Gtk.Box):
             self._busy = False
             for child in self._rows.get_children():
                 child.destroy()
-            rows = group(self._rows, "Brightness")
+            rows = group(self._rows, tr("Brightness"))
             available = shutil.which("brightnessctl") is not None
             for device in devices:
                 slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 100, 1)
                 slider.set_digits(0)
                 slider.set_value(device["percent"])
                 slider.set_sensitive(available)
-                slider.set_tooltip_text("Brightness (%)")
+                slider.set_tooltip_text(tr("Brightness (%)"))
                 field(rows, device["name"], slider)
-                button = Gtk.Button(label="Set brightness")
+                button = Gtk.Button(label=tr("Set brightness"))
                 button.set_sensitive(available)
                 button.connect("clicked", lambda _button, name=device["name"], scale=slider:
                                self.reload(operation=lambda: system_backend.set_brightness(name, scale.get_value())))
-                action_row(rows, "Apply brightness", "Applies immediately", suffix=button)
+                action_row(rows, tr("Apply brightness"), tr("Applies immediately"), suffix=button)
             if not devices:
-                action_row(rows, "Brightness control unavailable",
-                           "No supported hardware backlight was found.")
-            self._status.set_text(error or ("Install brightnessctl to change brightness." if devices and not available else ""))
+                action_row(rows, tr("Brightness control unavailable"),
+                           tr("No supported hardware backlight was found."))
+            self._status.set_text(error or (tr("Install brightnessctl to change brightness.") if devices and not available else ""))
             self._rows.set_sensitive(True)
             self.show_all()
             return False
@@ -105,8 +106,8 @@ class DisplayPage(Gtk.Box):
         self._alive, self._busy, self._dirty = True, False, False
         self._revision, self._saved_at = None, 0
         self.connect("destroy", self._destroyed)
-        self.refresh_button = self._refresh = make_refresh_button("Refresh displays", self._reload)
-        self._save = Gtk.Button(label="Apply", valign=Gtk.Align.CENTER, sensitive=False)
+        self.refresh_button = self._refresh = make_refresh_button(tr("Refresh displays"), self._reload)
+        self._save = Gtk.Button(label=tr("Apply"), valign=Gtk.Align.CENTER, sensitive=False)
         self._save.set_no_show_all(True)
         self._save.connect("clicked", self._save_clicked)
         self.header_actions = [self._save]
@@ -132,7 +133,7 @@ class DisplayPage(Gtk.Box):
         self._brightness.reload()
         if self._busy or not self._alive:
             return
-        if self._dirty and not confirm(self, "Discard display changes?", "The changes have not been applied yet."):
+        if self._dirty and not confirm(self, tr("Discard display changes?"), tr("The changes have not been applied yet.")):
             return
         self._busy = True
         self._refresh.set_sensitive(False)
@@ -140,7 +141,7 @@ class DisplayPage(Gtk.Box):
         self._save.set_sensitive(False)
         self._save.hide()
         self._revision = None
-        self._status.set_text("Reading connected displays…")
+        self._status.set_text(tr("Reading connected displays…"))
 
         def read():
             try:
@@ -171,16 +172,16 @@ class DisplayPage(Gtk.Box):
     def _render(self):
         for child in self._list.get_children():
             child.destroy()
-        monitors = group(self._list, "Displays")
+        monitors = group(self._list, tr("Displays"))
         by_name = {profile["name"]: profile for profile in self._profiles}
         for output in self._outputs:
             profile = by_name[output["name"]]
-            summary = f"{profile.get('mode') or 'Automatic resolution'} · {profile.get('scale', 1):g}×" if profile["enabled"] else "Disabled"
+            summary = f"{profile.get('mode') or tr('Automatic resolution')} · {profile.get('scale', 1):g}×" if profile["enabled"] else tr("Disabled")
             action_row(monitors, output.get("description") or output["name"], summary,
                        "video-display-symbolic", lambda output=output: self._edit_output(output))
         if not self._outputs:
-            action_row(monitors, "No displays found", icon="video-display-symbolic")
-        action_row(group(self._list), "Use current layout", icon="view-restore-symbolic",
+            action_row(monitors, tr("No displays found"), icon="video-display-symbolic")
+        action_row(group(self._list), tr("Use current layout"), icon="view-restore-symbolic",
                    callback=lambda: self._reload(use_saved=False))
         self._list.show_all()
 
@@ -188,26 +189,26 @@ class DisplayPage(Gtk.Box):
         profile = next(item for item in self._profiles if item["name"] == output["name"])
         dialog = Gtk.Dialog(title=output.get("description") or output["name"], transient_for=self.get_toplevel(),
                             modal=True, use_header_bar=1)
-        dialog.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Done", Gtk.ResponseType.OK)
+        dialog.add_buttons(tr("Cancel"), Gtk.ResponseType.CANCEL, tr("Done"), Gtk.ResponseType.OK)
         size_dialog(dialog, self, 440, 560)
         page = PreferencesPage()
         general = group(page.body)
-        enabled = field(general, "Enabled", Gtk.Switch(active=profile["enabled"]))
+        enabled = field(general, tr("Enabled"), Gtk.Switch(active=profile["enabled"]))
         available_modes = [displays.mode_name(item) for item in output.get("modes", [])]
         saved_mode = profile.get("mode", "")
         is_custom = profile.get("custom_mode", False) or bool(saved_mode and saved_mode not in available_modes)
-        custom = field(general, "Custom resolution", Gtk.Switch(active=is_custom))
+        custom = field(general, tr("Custom resolution"), Gtk.Switch(active=is_custom))
         presets = Gtk.ComboBoxText()
-        presets.append("", "Automatic")
+        presets.append("", tr("Automatic"))
         for value in available_modes:
             presets.append(value, value)
         presets.set_active_id(saved_mode if saved_mode in available_modes else "")
         custom_mode = Gtk.Entry(text=saved_mode, placeholder_text="1920x1080@60Hz", width_chars=12)
-        custom_mode.set_tooltip_text("Width x height, optionally @refreshHz, for example 1600x900@75Hz.")
+        custom_mode.set_tooltip_text(tr("Width x height, optionally @refreshHz, for example 1600x900@75Hz."))
         mode = Gtk.Stack(transition_type=Gtk.StackTransitionType.NONE, homogeneous=False)
         mode.add_named(presets, "preset")
         mode.add_named(custom_mode, "custom")
-        field(general, "Resolution", mode)
+        field(general, tr("Resolution"), mode)
 
         def custom_changed(widget, *_):
             active = widget.get_active()
@@ -219,17 +220,17 @@ class DisplayPage(Gtk.Box):
         scale = Gtk.SpinButton.new_with_range(0.25, max(8, profile.get("scale", 1)), 0.25)
         scale.set_digits(2)
         scale.set_value(profile.get("scale", 1))
-        field(general, "Scale", scale)
-        transform = choice_row(general, "Orientation", [(value, value.replace("flipped", "Flipped").replace("normal", "Normal"))
+        field(general, tr("Scale"), scale)
+        transform = choice_row(general, tr("Orientation"), [(value, value.replace("flipped", tr("Flipped")).replace("normal", tr("Normal")))
                                                         for value in displays.TRANSFORMS], profile.get("transform", "normal"))
-        position = group(page.body, "Arrangement")
+        position = group(page.body, tr("Arrangement"))
         coordinates = []
         for axis in ("x", "y"):
             entry = Gtk.Entry(text=str(profile["position"][axis]))
-            field(position, "Position " + axis.upper(), entry)
+            field(position, tr("Position {axis}").format(axis=axis.upper()), entry)
             coordinates.append(entry)
-        advanced = group(page.body, "Advanced")
-        adaptive = field(advanced, "Adaptive sync", Gtk.Switch(active=profile.get("adaptive_sync") is True))
+        advanced = group(page.body, tr("Advanced"))
+        adaptive = field(advanced, tr("Adaptive sync"), Gtk.Switch(active=profile.get("adaptive_sync") is True))
         adaptive.set_sensitive(output.get("adaptive_sync") is not None)
         error = label()
         page.body.pack_start(error, False, False, 0)
@@ -253,7 +254,7 @@ class DisplayPage(Gtk.Box):
                 self._profiles, self._dirty = profiles, True
                 self._save.set_sensitive(True)
                 self._save.show()
-                self._status.set_text("Changes not applied")
+                self._status.set_text(tr("Changes not applied"))
                 self._render()
             widget.destroy()
 
@@ -274,7 +275,7 @@ class DisplayPage(Gtk.Box):
             self._dirty = False
             self._save.set_sensitive(False)
             self._save.hide()
-            self._status.set_text("Saved. Applying display settings…")
+            self._status.set_text(tr("Saved. Applying display settings…"))
         except (OSError, ValueError) as exc:
             self._status.set_text(str(exc))
 
@@ -288,5 +289,5 @@ class DisplayPage(Gtk.Box):
             except (OSError, ValueError, KeyError):
                 pass
             if time.monotonic() - self._saved_at > 15:
-                self._status.set_text("Saved, but the launcher has not responded. Start or restart the Yui session to apply these settings.")
+                self._status.set_text(tr("Saved, but the launcher has not responded. Start or restart the Yui session to apply these settings."))
         return True

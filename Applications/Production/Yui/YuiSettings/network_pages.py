@@ -21,12 +21,14 @@ import shutil
 
 from gi.repository import Gio, GLib, Gtk
 
+from settings_i18n import tr
 import system_backend as backend
 from connection_page import edit_connection
 from service_page import (
     PreferencesPage, ServicePage, action_row, choice_row, combo, field, form,
     group, present_dialog, switch_row,
 )
+
 
 
 def connection_editor(page, profile_uuid=None):
@@ -52,7 +54,7 @@ class WifiPage(ServicePage):
     def __init__(self):
         self.interface = ""
         self._scan = False
-        super().__init__("Scan for networks")
+        super().__init__(tr("Scan for networks"))
 
     def reload(self):
         self._scan = True
@@ -73,12 +75,12 @@ class WifiPage(ServicePage):
         self._saved_wifi, self._profiles = data["saved_wifi"], data["profiles"]
         enabled = data["state"][4] == "enabled"
         controls = group(self.body)
-        switch_row(controls, "Wi-Fi", enabled,
+        switch_row(controls, tr("Wi-Fi"), enabled,
                    lambda active: self.perform(lambda: backend.nm("radio", "wifi", "on" if active else "off")),
-                   subtitle="Blocked by hardware or airplane mode" if data["state"][3] != "enabled" else "")
+                   subtitle=tr("Blocked by hardware or airplane mode") if data["state"][3] != "enabled" else "")
         if len(data["adapters"]) > 1:
-            choice_row(controls, "Adapter", [(row[0], row[0]) for row in data["adapters"]], self.interface, self._adapter_changed)
-        nearby = group(self.body, "Networks")
+            choice_row(controls, tr("Adapter"), [(row[0], row[0]) for row in data["adapters"]], self.interface, self._adapter_changed)
+        nearby = group(self.body, tr("Networks"))
         access_points = {}
         for item in data["access_points"]:
             key = (item[1], item[4])
@@ -97,18 +99,18 @@ class WifiPage(ServicePage):
             if connected and not saved:
                 saved = next((item[0] for item in self._profiles if item[2] in ("802-11-wireless", "wifi") and item[3] == self.interface), None)
             quality = "excellent" if int(signal) >= 80 else "good" if int(signal) >= 55 else "ok" if int(signal) >= 30 else "weak"
-            subtitle = "Connected" if connected else "Saved" if saved else security or "Open network"
+            subtitle = tr("Connected") if connected else tr("Saved") if saved else security or tr("Open network")
             if security and (connected or saved):
                 subtitle += " · " + security
             callback = (lambda uid=saved, name=ssid, active=connected: edit_connection(self, uid, name, active)) if saved else (
                 lambda name=ssid, security=security: self._join(name, security))
             action_row(nearby, ssid, subtitle, f"network-wireless-signal-{quality}-symbolic", callback)
         if not visible:
-            title = "No Wi-Fi adapter" if not data["adapters"] else "Wi-Fi is off" if not enabled else "No networks found"
+            title = tr("No Wi-Fi adapter") if not data["adapters"] else tr("Wi-Fi is off") if not enabled else tr("No networks found")
             action_row(nearby, title, icon="network-wireless-offline-symbolic")
         options = group(self.body)
-        action_row(options, "Saved networks", icon="document-open-recent-symbolic", callback=self._saved_networks)
-        hidden = action_row(options, "Connect to hidden network…", icon="list-add-symbolic", callback=lambda: self._join(hidden=True))
+        action_row(options, tr("Saved networks"), icon="document-open-recent-symbolic", callback=self._saved_networks)
+        hidden = action_row(options, tr("Connect to hidden network…"), icon="list-add-symbolic", callback=lambda: self._join(hidden=True))
         hidden.set_sensitive(enabled and bool(self.interface))
 
     def _adapter_changed(self, value):
@@ -119,14 +121,14 @@ class WifiPage(ServicePage):
         page = PreferencesPage()
         saved = [item for item in self._profiles if item[2] in ("802-11-wireless", "wifi")]
         rows = group(page.body)
-        dialog = present_dialog(self, "Saved networks", page)
+        dialog = present_dialog(self, tr("Saved networks"), page)
         for uid, name, _kind, device in saved:
             def edit(uid=uid, name=name, active=device not in ("", "--")):
                 dialog.destroy()
                 edit_connection(self, uid, name, active)
-            action_row(rows, name, "Connected" if device not in ("", "--") else "Saved", "network-wireless-symbolic", edit)
+            action_row(rows, name, tr("Connected") if device not in ("", "--") else tr("Saved"), "network-wireless-symbolic", edit)
         if not saved:
-            action_row(rows, "No saved networks", icon="network-wireless-symbolic")
+            action_row(rows, tr("No saved networks"), icon="network-wireless-symbolic")
         page.show_all()
     def _join(self, ssid="", advertised="", hidden=False):
         security = "open"
@@ -145,7 +147,7 @@ class WifiPage(ServicePage):
             saved = self._saved_wifi.get((ssid, "wpa-psk"))
         if saved and not hidden:
             interface = self.interface
-            self.perform(lambda: backend.activate_profile(saved, interface), "Connected using the saved Wi-Fi connection.")
+            self.perform(lambda: backend.activate_profile(saved, interface), tr("Connected using the saved Wi-Fi connection."))
             return
         if security in ("wpa-eap", "none"):
             connection_editor(self)
@@ -153,18 +155,18 @@ class WifiPage(ServicePage):
         if hidden:
             name = Gtk.Entry()
             security_widget = combo([
-                ("open", "Open network"), ("wpa-psk", "WPA / WPA2 Personal"),
+                ("open", tr("Open network")), ("wpa-psk", "WPA / WPA2 Personal"),
                 ("sae", "WPA3 Personal"), ("owe", "Enhanced Open (OWE)"),
             ], security)
             password = Gtk.Entry(visibility=False, input_purpose=Gtk.InputPurpose.PASSWORD)
             password.set_sensitive(False)
             security_widget.connect("changed", lambda widget: password.set_sensitive(widget.get_active_id() in ("wpa-psk", "sae")))
-            values = form(self, "Hidden network", [("Network name", name), ("Security", security_widget), ("Password", password)])
+            values = form(self, tr("Hidden network"), [(tr("Network name"), name), (tr("Security"), security_widget), (tr("Password"), password)])
         elif security in ("open", "owe"):
             values = [ssid, security, ""]
         else:
             password = Gtk.Entry(visibility=False, input_purpose=Gtk.InputPurpose.PASSWORD)
-            entered = form(self, ssid, [("Wi-Fi password", password)])
+            entered = form(self, ssid, [(tr("Wi-Fi password"), password)])
             values = [ssid, security, entered[0]] if entered is not None else None
         if values is None:
             return
@@ -177,7 +179,7 @@ class WifiPage(ServicePage):
             except backend.ServiceError as exc:
                 raise backend.ServiceError(f"{exc}\nThe profile was saved. Edit it or retry under Saved connections.") from exc
 
-        self.perform(connect, "Connected.")
+        self.perform(connect, tr("Connected."))
 
 
 class NetworkPage(ServicePage):
@@ -188,7 +190,7 @@ class NetworkPage(ServicePage):
 
     def render(self, data):
         controls = group(self.body)
-        switch_row(controls, "Networking", data["state"][2] == "enabled",
+        switch_row(controls, tr("Networking"), data["state"][2] == "enabled",
                    lambda active: self.perform(lambda: backend.nm("networking", "on" if active else "off")),
                    subtitle="Internet connected" if data["state"][1] == "full" else data["state"][0].capitalize())
         wired = [item for item in data["devices"] if item[1] == "ethernet"]

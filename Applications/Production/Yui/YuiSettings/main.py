@@ -34,6 +34,7 @@ gi.require_version("Handy", "1")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Handy, Pango
 
+from settings_i18n import tr
 from service_page import PreferencesPage, action_row, choice_row, group, switch_row
 import gtk4_appearance
 from gtk4_appearance import (
@@ -54,6 +55,7 @@ from settings import (
 from velocity import get_choice
 
 
+
 INTERFACE_SCHEMA = "org.gnome.desktop.interface"
 COLOR_SCHEME_KEY = "color-scheme"
 GTK_THEME_KEY = "gtk-theme"
@@ -64,22 +66,22 @@ THEME_VARIANTS = (
     (DELETESCAPE_THEME, DELETESCAPE_DARK_THEME),
 )
 GTK4_APPEARANCE_OPTIONS = (
-    ("full", "Full Deletescape UI"),
-    ("accent", "Custom accent only"),
-    ("off", "Off"),
+    ("full", tr("Full Deletescape UI")),
+    ("accent", tr("Custom accent only")),
+    ("off", tr("Off")),
 )
 PALETTE_COLORS = {
-    "bg": "Background",
-    "panel": "Panel",
-    "panel2": "Secondary panel",
-    "fg": "Foreground",
-    "muted": "Muted text",
-    "progress": "Progress track",
-    "divider": "Divider",
-    "accent": "Accent",
-    "error_color": "Error",
-    "warning_color": "Warning",
-    "success_color": "Success",
+    "bg": tr("Background"),
+    "panel": tr("Panel"),
+    "panel2": tr("Secondary panel"),
+    "fg": tr("Foreground"),
+    "muted": tr("Muted text"),
+    "progress": tr("Progress track"),
+    "divider": tr("Divider"),
+    "accent": tr("Accent"),
+    "error_color": tr("Error"),
+    "warning_color": tr("Warning"),
+    "success_color": tr("Success"),
 }
 COLOR_DECLARATION_OR_COMMENT = re.compile(
     rb"^(?P<indent>[ \t]*)(?P<declaration>@define-color[ \t]+"
@@ -122,7 +124,7 @@ def window_button_settings() -> Gio.Settings | None:
 def set_window_button_fix(settings: Gio.Settings, enabled: bool) -> None:
     """Show window controls or hide them using Phosh's button layout."""
     if not settings.is_writable(BUTTON_LAYOUT_KEY):
-        raise OSError("The window-button layout is locked by your administrator.")
+        raise OSError(tr("The window-button layout is locked by your administrator."))
     layout = VISIBLE_BUTTON_LAYOUT if enabled else HIDDEN_BUTTON_LAYOUT
     if not settings.set_string(BUTTON_LAYOUT_KEY, layout):
         raise OSError("Could not change the window-button layout.")
@@ -291,7 +293,7 @@ def make_page() -> Gtk.Box:
 
 class SettingsWindow(Handy.ApplicationWindow):
     def __init__(self, application: Gtk.Application):
-        super().__init__(application=application, title="Settings")
+        super().__init__(application=application, title=tr("Settings"))
         self.set_default_size(920, 640)
         self.set_size_request(320, 240)
 
@@ -304,16 +306,16 @@ class SettingsWindow(Handy.ApplicationWindow):
         self._stack.set_vexpand(True)
         self._add_wallpaper_page()
         self._add_appearance_page()
-        self._stack.add_titled(DisplayPage(), "display", "Display")
+        self._stack.add_titled(DisplayPage(), "display", tr("Display"))
         for name, title, page_class in (
-            ("wifi", "Wi-Fi", WifiPage),
-            ("cellular", "Cellular", CellularPage),
-            ("network", "Networking", NetworkPage),
+            ("wifi", tr("Wi-Fi"), WifiPage),
+            ("cellular", tr("Cellular"), CellularPage),
+            ("network", tr("Networking"), NetworkPage),
             ("bluetooth", "Bluetooth", BluetoothPage),
-            ("audio", "Audio", AudioPage),
-            ("power", "Power & Battery", PowerPage),
-            ("datetime", "Date & Time", DateTimePage),
-            ("accessibility", "Text & Input", AccessibilityPage),
+            ("audio", tr("Audio"), AudioPage),
+            ("power", tr("Power & Battery"), PowerPage),
+            ("datetime", tr("Date & Time"), DateTimePage),
+            ("accessibility", tr("Text & Input"), AccessibilityPage),
         ):
             self._stack.add_titled(page_class(), name, title)
         self._add_advanced_page()
@@ -321,7 +323,7 @@ class SettingsWindow(Handy.ApplicationWindow):
         self._add_about_page()
 
         self._sidebar_list = self._make_sidebar()
-        self._content_header = Handy.HeaderBar(title="Wallpaper")
+        self._content_header = Handy.HeaderBar(title=tr("Wallpaper"))
         self._page_header_widgets = []
         self._content_header.set_show_close_button(True)
         self._back_button = Gtk.Button.new_from_icon_name(
@@ -334,7 +336,7 @@ class SettingsWindow(Handy.ApplicationWindow):
         self._back_button.hide()
         self._content_header.pack_start(self._back_button)
 
-        sidebar_header = Handy.HeaderBar(title="Settings")
+        sidebar_header = Handy.HeaderBar(title=tr("Settings"))
         sidebar_header.set_show_close_button(True)
         sidebar_pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         sidebar_pane.set_size_request(220, -1)
@@ -384,20 +386,20 @@ class SettingsWindow(Handy.ApplicationWindow):
         sidebar.set_activate_on_single_click(True)
         sidebar.get_style_context().add_class("navigation-sidebar")
         pages = (
-            ("wifi", "Wi-Fi", "network-wireless-symbolic"),
-            ("cellular", "Cellular", "network-cellular-symbolic"),
-            ("network", "Networking", "network-wired-symbolic"),
+            ("wifi", tr("Wi-Fi"), "network-wireless-symbolic"),
+            ("cellular", tr("Cellular"), "network-cellular-symbolic"),
+            ("network", tr("Networking"), "network-wired-symbolic"),
             ("bluetooth", "Bluetooth", "bluetooth-symbolic"),
-            ("audio", "Audio", "audio-volume-high-symbolic"),
-            ("wallpaper", "Wallpaper", "preferences-desktop-wallpaper-symbolic"),
-            ("appearance", "Appearance", "preferences-desktop-theme-symbolic"),
-            ("display", "Display", "preferences-desktop-display-symbolic"),
-            ("power", "Power & Battery", "battery-symbolic"),
-            ("datetime", "Date & Time", "preferences-system-time-symbolic"),
-            ("accessibility", "Text & Input", "preferences-desktop-accessibility-symbolic"),
-            ("advanced", "Advanced", "preferences-system-symbolic"),
+            ("audio", tr("Audio"), "audio-volume-high-symbolic"),
+            ("wallpaper", tr("Wallpaper"), "preferences-desktop-wallpaper-symbolic"),
+            ("appearance", tr("Appearance"), "preferences-desktop-theme-symbolic"),
+            ("display", tr("Display"), "preferences-desktop-display-symbolic"),
+            ("power", tr("Power & Battery"), "battery-symbolic"),
+            ("datetime", tr("Date & Time"), "preferences-system-time-symbolic"),
+            ("accessibility", tr("Text & Input"), "preferences-desktop-accessibility-symbolic"),
+            ("advanced", tr("Advanced"), "preferences-system-symbolic"),
             ("lille", "Lille", "security-high-symbolic"),
-            ("about", "About", "help-about-symbolic"),
+            ("about", tr("About"), "help-about-symbolic"),
         )
         first_row = None
         for page_name, title, icon_name in pages:
@@ -424,39 +426,39 @@ class SettingsWindow(Handy.ApplicationWindow):
 
     def _add_wallpaper_page(self) -> None:
         page = PreferencesPage()
-        widget = switch_row(group(page.body), "Wallpaper", wallpaper_enabled())
+        widget = switch_row(group(page.body), tr("Wallpaper"), wallpaper_enabled())
         widget.connect("notify::active", self._on_wallpaper_toggled)
         config = load_config()
         self._saved_wallpaper = config["wallpaper"]
-        self._wallpaper_choices = group(page.body, "Image")
+        self._wallpaper_choices = group(page.body, tr("Image"))
         self._wallpaper_choice = Gtk.ComboBoxText()
-        for value, title in (("zohran", "Zohran"), ("shibuya", "Shibuya"), ("custom", "Custom image")):
+        for value, title in (("zohran", "Zohran"), ("shibuya", "Shibuya"), ("custom", tr("Custom image"))):
             self._wallpaper_choice.append(value, title)
         self._wallpaper_choice.set_active_id(
             self._saved_wallpaper if self._saved_wallpaper in ("zohran", "shibuya") else "custom"
         )
         self._custom_wallpaper = self._saved_wallpaper if self._saved_wallpaper not in ("zohran", "shibuya") else None
-        action_row(self._wallpaper_choices, "Wallpaper image", suffix=self._wallpaper_choice)
+        action_row(self._wallpaper_choices, tr("Wallpaper image"), suffix=self._wallpaper_choice)
         self._custom_wallpaper_row = action_row(
-            self._wallpaper_choices, "Choose custom image…", self._custom_wallpaper or "Select an image file",
+            self._wallpaper_choices, tr("Choose custom image…"), self._custom_wallpaper or tr("Select an image file"),
             callback=self._choose_wallpaper,
         )
         self._wallpaper_choice.connect("changed", self._on_wallpaper_selected)
-        lock_group = group(page.body, "Lock screen")
+        lock_group = group(page.body, tr("Lock screen"))
         self._saved_lock_wallpaper = config.get("lock_wallpaper", "zohran")
         self._lock_wallpaper_choice = Gtk.ComboBoxText()
-        for value, title in (("zohran", "Zohran"), ("shibuya", "Shibuya"), ("custom", "Custom image")):
+        for value, title in (("zohran", "Zohran"), ("shibuya", "Shibuya"), ("custom", tr("Custom image"))):
             self._lock_wallpaper_choice.append(value, title)
         self._restore_lock_wallpaper_choice()
-        action_row(lock_group, "Lock screen image", suffix=self._lock_wallpaper_choice)
+        action_row(lock_group, tr("Lock screen image"), suffix=self._lock_wallpaper_choice)
         self._custom_lock_wallpaper_row = action_row(
-            lock_group, "Choose custom lock screen image…",
+            lock_group, tr("Choose custom lock screen image…"),
             self._saved_lock_wallpaper if self._saved_lock_wallpaper not in ("zohran", "shibuya")
-            else "Select an image file",
+            else tr("Select an image file"),
             callback=lambda: self._choose_wallpaper(lock_screen=True),
         )
         self._lock_wallpaper_choice.connect("changed", self._on_lock_wallpaper_selected)
-        self._stack.add_titled(page, "wallpaper", "Wallpaper")
+        self._stack.add_titled(page, "wallpaper", tr("Wallpaper"))
 
     def _restore_lock_wallpaper_choice(self):
         self._lock_wallpaper_choice.set_active_id(
@@ -513,12 +515,12 @@ class SettingsWindow(Handy.ApplicationWindow):
 
     def _choose_wallpaper(self, *, lock_screen=False):
         dialog = Gtk.FileChooserDialog(
-            title="Choose lock screen wallpaper" if lock_screen else "Choose wallpaper",
+            title=tr("Choose lock screen wallpaper") if lock_screen else tr("Choose wallpaper"),
             transient_for=self, action=Gtk.FileChooserAction.OPEN,
         )
-        dialog.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Select", Gtk.ResponseType.OK)
+        dialog.add_buttons(tr("Cancel"), Gtk.ResponseType.CANCEL, tr("Select"), Gtk.ResponseType.OK)
         image_filter = Gtk.FileFilter()
-        image_filter.set_name("Images")
+        image_filter.set_name(tr("Images"))
         image_filter.add_pixbuf_formats()
         dialog.add_filter(image_filter)
         if dialog.run() == Gtk.ResponseType.OK:
@@ -550,22 +552,22 @@ class SettingsWindow(Handy.ApplicationWindow):
 
     def _add_appearance_page(self) -> None:
         page = PreferencesPage()
-        shell_group = group(page.body, "Yui mode")
+        shell_group = group(page.body, tr("Yui mode"))
         self._saved_shell_mode = load_config()["shell"]
         self._shell_mode_row = choice_row(
-            shell_group, "Mode", [(mode, mode.upper() if mode == "tv" else mode.title())
+            shell_group, tr("Mode"), [(mode, mode.upper() if mode == "tv" else mode.title())
                                   for mode in SHELL_OPTIONS],
             active=self._saved_shell_mode, changed=self._on_shell_mode_changed,
         )
         self._shell_mode_status = action_row(
-            shell_group, "Log out and back in to apply mode changes.",
-            "TV mode opens a fullscreen launcher with arrow-key navigation.",
+            shell_group, tr("Log out and back in to apply mode changes."),
+            tr("TV mode opens a fullscreen launcher with arrow-key navigation."),
         )
-        style_group = group(page.body, "Style")
-        self._dark_mode_checkbox = switch_row(style_group, "Dark appearance", False)
+        style_group = group(page.body, tr("Style"))
+        self._dark_mode_checkbox = switch_row(style_group, tr("Dark appearance"), False)
         if self._interface_settings is None:
             self._dark_mode_checkbox.set_sensitive(False)
-            self._dark_mode_checkbox.set_tooltip_text("Dark mode is not supported by this desktop")
+            self._dark_mode_checkbox.set_tooltip_text(tr("Dark mode is not supported by this desktop"))
         else:
             self._dark_mode_checkbox.set_active(dark_mode_enabled(self._interface_settings))
             self._dark_mode_checkbox.connect("notify::active", self._on_dark_mode_toggled)
@@ -580,7 +582,7 @@ class SettingsWindow(Handy.ApplicationWindow):
         self.connect("destroy", lambda *_: Gtk.StyleContext.remove_provider_for_screen(
             self.get_screen(), self._palette_provider
         ))
-        self._accent_button = Gtk.ColorButton(title="Choose an accent color", use_alpha=False)
+        self._accent_button = Gtk.ColorButton(title=tr("Choose an accent color"), use_alpha=False)
         self._accent_button.set_rgba(self._current_palette_color("accent", {"accent": DEFAULT_ACCENT}))
         self._accent_button.connect("color-set", self._on_palette_color_set, "accent")
         for setting in ("gtk-theme-name", "gtk-application-prefer-dark-theme"):
@@ -588,10 +590,10 @@ class SettingsWindow(Handy.ApplicationWindow):
                 f"notify::{setting}", SettingsWindow._refresh_palette_preview, self
             )
         accent_row = action_row(
-            style_group, "Accent color", "", suffix=self._accent_button
+            style_group, tr("Accent color"), "", suffix=self._accent_button
         )
         accent_row.set_activatable_widget(self._accent_button)
-        self._stack.add_titled(page, "appearance", "Appearance")
+        self._stack.add_titled(page, "appearance", tr("Appearance"))
 
     def _on_shell_mode_changed(self, shell: str) -> None:
         if shell == self._saved_shell_mode:
@@ -606,14 +608,14 @@ class SettingsWindow(Handy.ApplicationWindow):
             self._shell_mode_status.set_subtitle(str(exc))
         else:
             self._saved_shell_mode = shell
-            self._shell_mode_status.set_title("Saved. Log out and back in to apply.")
+            self._shell_mode_status.set_title(tr("Saved. Log out and back in to apply."))
             self._shell_mode_status.set_subtitle(
-                "TV mode opens a fullscreen launcher with arrow-key navigation."
+                tr("TV mode opens a fullscreen launcher with arrow-key navigation.")
             )
 
     def _add_advanced_page(self) -> None:
         page = make_page()
-        appearance_group = group(page, "Appearance")
+        appearance_group = group(page, tr("Appearance"))
         try:
             mode, _ = gtk4_appearance.load_profile()
             deletescape = (
@@ -625,41 +627,41 @@ class SettingsWindow(Handy.ApplicationWindow):
             mode, deletescape = None, False
         self._saved_gtk4_mode = mode or ("full" if deletescape else "off")
         self._gtk4_appearance_row = choice_row(
-            appearance_group, "GTK 4 appearance", GTK4_APPEARANCE_OPTIONS,
+            appearance_group, tr("GTK 4 appearance"), GTK4_APPEARANCE_OPTIONS,
             active=self._saved_gtk4_mode, changed=self._on_gtk4_appearance_changed,
         )
-        self._gtk4_appearance_row.set_tooltip_text("Reopen GTK 4 apps to apply changes.")
-        action_row(appearance_group, "Advanced color changer", callback=self._open_palette_editor)
-        reset_colors = Gtk.Button(label="Reset")
+        self._gtk4_appearance_row.set_tooltip_text(tr("Reopen GTK 4 apps to apply changes."))
+        action_row(appearance_group, tr("Advanced color changer"), callback=self._open_palette_editor)
+        reset_colors = Gtk.Button(label=tr("Reset"))
         reset_colors.connect("clicked", self._on_reset_palette)
         reset_colors_row = action_row(
-            appearance_group, "Reset theme colors", "Restore the DeletescapeUi palette.",
+            appearance_group, tr("Reset theme colors"), tr("Restore the DeletescapeUi palette."),
             suffix=reset_colors,
         )
         reset_colors_row.set_activatable_widget(reset_colors)
-        keyboard_group = group(page, "On-screen keyboard")
+        keyboard_group = group(page, tr("On-screen keyboard"))
         self._squeekboard_switch = switch_row(
             keyboard_group, "Squeekboard", load_config().get("squeekboard_enabled", False),
-            subtitle="Start Squeekboard with Yui. Log out and back in to apply. Requires Squeekboard to be installed.",
+            subtitle=tr("Start Squeekboard with Yui. Log out and back in to apply. Requires Squeekboard to be installed."),
         )
         self._squeekboard_switch.connect("notify::active", self._on_squeekboard_toggled)
-        title = Gtk.Label(label="Phosh window-button fix", xalign=0)
+        title = Gtk.Label(label=tr("Phosh window-button fix"), xalign=0)
         page.pack_start(title, False, False, 0)
         description = Gtk.Label(
             label=(
-                "Restore minimize, maximize, and close buttons in GTK apps "
+                tr("Restore minimize, maximize, and close buttons in GTK apps "
                 "after using Phosh. Undo hides these buttons, even if you "
                 "have never applied the fix. "
                 "This affects both desktops; switching Phosh modes may "
-                "overwrite it again. You may need to reopen affected apps."
+                "overwrite it again. You may need to reopen affected apps.")
             ),
             xalign=0,
         )
         description.set_line_wrap(True)
         description.set_max_width_chars(48)
         page.pack_start(description, False, False, 0)
-        self._show_window_buttons = Gtk.Button(label="Show window buttons")
-        self._undo_window_buttons = Gtk.Button(label="Undo fix")
+        self._show_window_buttons = Gtk.Button(label=tr("Show window buttons"))
+        self._undo_window_buttons = Gtk.Button(label=tr("Undo fix"))
         for button, enabled in (
             (self._show_window_buttons, True),
             (self._undo_window_buttons, False),
@@ -681,7 +683,7 @@ class SettingsWindow(Handy.ApplicationWindow):
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll.add(page)
-        self._stack.add_titled(scroll, "advanced", "Advanced")
+        self._stack.add_titled(scroll, "advanced", tr("Advanced"))
 
     def _on_squeekboard_toggled(self, switch, _pspec=None) -> None:
         enabled = switch.get_active()
@@ -704,33 +706,33 @@ class SettingsWindow(Handy.ApplicationWindow):
     def _add_mobile_layout_controls(self, page: Gtk.Box) -> None:
         page.pack_start(Gtk.Separator(), False, False, 0)
         description = Gtk.Label(
-            label=("Mobile layout options apply only to the mobile shell. "
+            label=(tr("Mobile layout options apply only to the mobile shell. "
                    "Desktop layout is unaffected. Values use logical pixels after display scaling. "
-                   "Set the top safe inset to clear the bottom of a notch or camera hole."),
+                   "Set the top safe inset to clear the bottom of a notch or camera hole.")),
             xalign=0, wrap=True,
         )
         description.set_max_width_chars(48)
-        page.pack_start(Gtk.Label(label="Mobile layout", xalign=0), False, False, 0)
+        page.pack_start(Gtk.Label(label=tr("Mobile layout"), xalign=0), False, False, 0)
         page.pack_start(description, False, False, 0)
         layout = load_config().get("mobile_layout", MOBILE_LAYOUT_DEFAULTS)
         self._mobile_layout_inputs = {}
         for title, fields in (
-            ("Status bar", (
-                ("status_bar_height", "Content height"),
-                ("status_bar_padding_top", "Top padding"),
-                ("status_bar_padding_bottom", "Bottom padding"),
-                ("status_bar_padding_left", "Left padding"),
-                ("status_bar_padding_right", "Right padding"),
+            (tr("Status bar"), (
+                ("status_bar_height", tr("Content height")),
+                ("status_bar_padding_top", tr("Top padding")),
+                ("status_bar_padding_bottom", tr("Bottom padding")),
+                ("status_bar_padding_left", tr("Left padding")),
+                ("status_bar_padding_right", tr("Right padding")),
             )),
-            ("Navigation bar", (
-                ("navigation_bar_height", "Content height"),
-                ("navigation_bar_osk_height", "Height with keyboard"),
+            (tr("Navigation bar"), (
+                ("navigation_bar_height", tr("Content height")),
+                ("navigation_bar_osk_height", tr("Height with keyboard")),
             )),
-            ("Safe screen insets", (
-                ("safe_inset_top", "Top"),
-                ("safe_inset_bottom", "Bottom"),
-                ("safe_inset_left", "Left"),
-                ("safe_inset_right", "Right"),
+            (tr("Safe screen insets"), (
+                ("safe_inset_top", tr("Top")),
+                ("safe_inset_bottom", tr("Bottom")),
+                ("safe_inset_left", tr("Left")),
+                ("safe_inset_right", tr("Right")),
             )),
         ):
             section = group(page, title)
@@ -743,7 +745,7 @@ class SettingsWindow(Handy.ApplicationWindow):
                 spin.set_value(layout.get(key, MOBILE_LAYOUT_DEFAULTS[key]))
                 action_row(section, label, suffix=spin)
                 self._mobile_layout_inputs[key] = spin
-        save = Gtk.Button(label="Save mobile layout")
+        save = Gtk.Button(label=tr("Save mobile layout"))
         save.connect("clicked", self._save_mobile_layout)
         page.pack_start(save, False, False, 0)
         self._mobile_layout_status = Gtk.Label(xalign=0, wrap=True)
@@ -763,7 +765,7 @@ class SettingsWindow(Handy.ApplicationWindow):
             self._mobile_layout_status.set_text(f"Could not save mobile layout: {exc}")
         else:
             self._mobile_layout_status.set_text(
-                "Saved. Log out and back in to apply to the mobile shell. Desktop layout is unaffected."
+                tr("Saved. Log out and back in to apply to the mobile shell. Desktop layout is unaffected.")
             )
 
     def _add_lille_page(self):
@@ -772,21 +774,21 @@ class SettingsWindow(Handy.ApplicationWindow):
         config = load_config()
         page = make_page()
         description = Gtk.Label(
-            label=("Lille theft protection can watch the charger, nearby Wi-Fi networks, or both. "
+            label=(tr("Lille theft protection can watch the charger, nearby Wi-Fi networks, or both. "
                    "With networks configured, it arms after seeing any trusted SSID or BSSID. "
                    "Without networks, it arms only when Yui starts plugged in. "
-                   "Saved changes apply next session."), xalign=0, wrap=True)
+                   "Saved changes apply next session.")), xalign=0, wrap=True)
         description.set_max_width_chars(48)
         page.pack_start(description, False, False, 0)
-        self._lille_enabled = Gtk.CheckButton(label="Enable Lille")
+        self._lille_enabled = Gtk.CheckButton(label=tr("Enable Lille"))
         self._lille_enabled.set_active(config.get("enable_lille", False))
         page.pack_start(self._lille_enabled, False, False, 0)
-        page.pack_start(Gtk.Label(label="Return location", xalign=0), False, False, 0)
+        page.pack_start(Gtk.Label(label=tr("Return location"), xalign=0), False, False, 0)
         self._lille_location = Gtk.Entry(text=config.get("lille_location", "the front desk"))
         page.pack_start(self._lille_location, False, False, 0)
         self._lille_networks = {}
-        for key, title in (("lille_ssids", "Trusted SSIDs — one network name per line"),
-                           ("lille_bssids", "Trusted BSSIDs — one access-point address per line")):
+        for key, title in (("lille_ssids", tr("Trusted SSIDs — one network name per line")),
+                           ("lille_bssids", tr("Trusted BSSIDs — one access-point address per line"))):
             caption = Gtk.Label(label=title, xalign=0, wrap=True)
             caption.set_max_width_chars(48)
             page.pack_start(caption, False, False, 0)
@@ -800,33 +802,33 @@ class SettingsWindow(Handy.ApplicationWindow):
             scroll.add(editor)
             page.pack_start(scroll, False, False, 0)
             self._lille_networks[key] = editor
-        self._lille_require_charger = Gtk.CheckButton(label="Also require the charger to be disconnected")
+        self._lille_require_charger = Gtk.CheckButton(label=tr("Also require the charger to be disconnected"))
         self._lille_require_charger.set_active(config.get("lille_require_charger", True))
         page.pack_start(self._lille_require_charger, False, False, 0)
-        hint = Gtk.Label(label="This option applies only when trusted networks are configured.",
+        hint = Gtk.Label(label=tr("This option applies only when trusted networks are configured."),
                          xalign=0, wrap=True)
         hint.set_max_width_chars(48)
         page.pack_start(hint, False, False, 0)
-        page.pack_start(Gtk.Label(label="Delay before tripping (seconds)", xalign=0), False, False, 0)
+        page.pack_start(Gtk.Label(label=tr("Delay before tripping (seconds)"), xalign=0), False, False, 0)
         self._lille_delay = Gtk.SpinButton.new_with_range(0, 86400, 1)
         self._lille_delay.set_value(config.get("lille_delay_seconds", 0))
         page.pack_start(self._lille_delay, False, False, 0)
-        self._lille_disable_screen = Gtk.CheckButton(label="Disable the screen when Lille trips")
+        self._lille_disable_screen = Gtk.CheckButton(label=tr("Disable the screen when Lille trips"))
         self._lille_disable_screen.set_active(config.get("lille_disable_screen", True))
         page.pack_start(self._lille_disable_screen, False, False, 0)
-        self._lille_persist = Gtk.CheckButton(label="Keep the trip after reboot")
+        self._lille_persist = Gtk.CheckButton(label=tr("Keep the trip after reboot"))
         self._lille_persist.set_active(config.get("lille_persist_trip", False))
         page.pack_start(self._lille_persist, False, False, 0)
         actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        save = Gtk.Button(label="Save Lille settings")
+        save = Gtk.Button(label=tr("Save Lille settings"))
         save.connect("clicked", self._save_lille)
-        reset = Gtk.Button(label="Clear saved trip")
+        reset = Gtk.Button(label=tr("Clear saved trip"))
         reset.connect("clicked", self._clear_lille_trip)
         actions.pack_start(save, False, False, 0)
         actions.pack_start(reset, False, False, 0)
         page.pack_start(actions, False, False, 0)
         self._lille_status = Gtk.Label(
-            label="Saved trip: yes" if config.get("lille_trip_value", False) else "Saved trip: no",
+            label=tr("Saved trip: yes") if config.get("lille_trip_value", False) else tr("Saved trip: no"),
             xalign=0, wrap=True)
         self._lille_status.set_max_width_chars(48)
         page.pack_start(self._lille_status, False, False, 0)
@@ -852,7 +854,7 @@ class SettingsWindow(Handy.ApplicationWindow):
         except (OSError, ValueError) as exc:
             self._lille_status.set_text(str(exc))
         else:
-            self._lille_status.set_text("Saved. Log out and back in to apply.")
+            self._lille_status.set_text(tr("Saved. Log out and back in to apply."))
 
     def _clear_lille_trip(self, *_args):
         config = load_config()
@@ -862,17 +864,17 @@ class SettingsWindow(Handy.ApplicationWindow):
         except (OSError, ValueError) as exc:
             self._lille_status.set_text(str(exc))
         else:
-            self._lille_status.set_text("Saved trip cleared. Restart the Yui session to reset an active trip.")
+            self._lille_status.set_text(tr("Saved trip cleared. Restart the Yui session to reset an active trip."))
 
     def _add_software_rendering_controls(self, page: Gtk.Box) -> None:
         page.pack_start(Gtk.Separator(), False, False, 0)
-        page.pack_start(Gtk.Label(label="Software rendering", xalign=0), False, False, 0)
+        page.pack_start(Gtk.Label(label=tr("Software rendering"), xalign=0), False, False, 0)
         description = Gtk.Label(
             label=(
-                "Launch these apps with software rendering when opened from Yui. "
+                tr("Launch these apps with software rendering when opened from Yui. "
                 "Use the Desktop ID shown by right-clicking an app and choosing "
                 "Details, including .desktop. Changes apply the next time you "
-                "launch the app; close any running instance first."
+                "launch the app; close any running instance first.")
             ),
             xalign=0, wrap=True,
         )
@@ -884,7 +886,7 @@ class SettingsWindow(Handy.ApplicationWindow):
         self._software_app_entry.set_hexpand(True)
         self._software_app_entry.connect("activate", self._add_software_app)
         entry_row.pack_start(self._software_app_entry, True, True, 0)
-        add = Gtk.Button(label="Add")
+        add = Gtk.Button(label=tr("Add"))
         add.connect("clicked", self._add_software_app)
         entry_row.pack_end(add, False, False, 0)
         page.pack_start(entry_row, False, False, 0)
@@ -910,7 +912,7 @@ class SettingsWindow(Handy.ApplicationWindow):
             row.pack_end(remove, False, False, 0)
             self._software_app_list.add(row)
         if not app_ids:
-            self._software_app_list.add(Gtk.Label(label="No applications added.", xalign=0, margin=8))
+            self._software_app_list.add(Gtk.Label(label=tr("No applications added."), xalign=0, margin=8))
         self._software_app_list.show_all()
 
     def _save_software_apps(self, app_ids: list[str]) -> bool:
@@ -919,18 +921,18 @@ class SettingsWindow(Handy.ApplicationWindow):
         except (OSError, ValueError) as exc:
             self._software_app_status.set_text(f"Could not save: {exc}")
             return False
-        self._software_app_status.set_text("Saved. Applies to the next launch from Yui.")
+        self._software_app_status.set_text(tr("Saved. Applies to the next launch from Yui."))
         self._refresh_software_apps()
         return True
 
     def _add_software_app(self, _widget) -> None:
         app_id = self._software_app_entry.get_text().strip()
         if not app_id:
-            self._software_app_status.set_text("Enter a desktop ID first.")
+            self._software_app_status.set_text(tr("Enter a desktop ID first."))
             return
         app_ids = load_config()["software_rendering_apps"]
         if app_id in app_ids:
-            self._software_app_status.set_text("This application is already in the list.")
+            self._software_app_status.set_text(tr("This application is already in the list."))
             return
         if self._save_software_apps([*app_ids, app_id]):
             self._software_app_entry.set_text("")
@@ -948,11 +950,11 @@ class SettingsWindow(Handy.ApplicationWindow):
         self._undo_window_buttons.set_sensitive(writable)
         if not supported:
             self._window_button_status.set_text(
-                "Window-button settings are not supported by this desktop."
+                tr("Window-button settings are not supported by this desktop.")
             )
         elif not writable:
             self._window_button_status.set_text(
-                "The window-button layout is locked by your administrator."
+                tr("The window-button layout is locked by your administrator.")
             )
 
     def _on_window_button_fix(self, _button: Gtk.Button, enabled: bool) -> None:
@@ -964,7 +966,7 @@ class SettingsWindow(Handy.ApplicationWindow):
             self._window_button_status.set_text(str(exc))
         else:
             self._window_button_status.set_text(
-                "Window buttons enabled." if enabled else "Window buttons hidden."
+                tr("Window buttons enabled.") if enabled else tr("Window buttons hidden.")
             )
         self._refresh_window_button_controls()
 
@@ -981,15 +983,15 @@ class SettingsWindow(Handy.ApplicationWindow):
         name.set_attributes(attrs)
         identity.pack_start(name, False, False, 0)
         page.body.pack_start(identity, False, False, 0)
-        details = group(page.body, "System")
-        for title, text in (("Device name", platform.node()), ("Kernel", platform.release()),
-                            ("Architecture", platform.machine())):
+        details = group(page.body, tr("System"))
+        for title, text in ((tr("Device name"), platform.node()), (tr("Kernel"), platform.release()),
+                            (tr("Architecture"), platform.machine())):
             action_row(details, title, text)
-        machine = group(page.body, "Machine")
+        machine = group(page.body, tr("Machine"))
         for title, text in machine_details():
-            action_row(machine, title, text)
+            action_row(machine, tr(title), tr("Unknown") if text == "Unknown" else text)
         add_legal_section(page)
-        self._stack.add_titled(page, "about", "About")
+        self._stack.add_titled(page, "about", tr("About"))
 
     def _on_sidebar_row_selected(
         self, _sidebar: Gtk.ListBox, row: Gtk.ListBoxRow | None
@@ -1134,23 +1136,23 @@ class SettingsWindow(Handy.ApplicationWindow):
         return color
 
     def _open_palette_editor(self) -> None:
-        dialog = Gtk.Dialog(title="Advanced color changer", transient_for=self, modal=True)
+        dialog = Gtk.Dialog(title=tr("Advanced color changer"), transient_for=self, modal=True)
         dialog.set_default_size(400, 500)
-        dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+        dialog.add_button(tr("Close"), Gtk.ResponseType.CLOSE)
         dialog.connect("response", lambda dialog, _response: dialog.destroy())
         page = PreferencesPage()
         dialog.get_content_area().pack_start(page, True, True, 0)
         actions = Gtk.Box(spacing=8, homogeneous=True)
         page.body.pack_start(actions, False, False, 0)
-        import_button = Gtk.Button(label="Import JSON…")
-        export_button = Gtk.Button(label="Export JSON…")
+        import_button = Gtk.Button(label=tr("Import JSON…"))
+        export_button = Gtk.Button(label=tr("Export JSON…"))
         actions.pack_start(import_button, True, True, 0)
         actions.pack_start(export_button, True, True, 0)
         colors = group(page.body)
         defaults = self._theme_palette()
         pickers = {}
         for name, label in PALETTE_COLORS.items():
-            button = Gtk.ColorButton(title=f"Choose {label.lower()} color", use_alpha=False)
+            button = Gtk.ColorButton(title=tr("Choose {label} color").format(label=label.lower()), use_alpha=False)
             button.set_rgba(self._current_palette_color(name, defaults))
             button.connect("color-set", self._on_palette_color_set, name)
             row = action_row(colors, label, name, suffix=button)
@@ -1162,12 +1164,12 @@ class SettingsWindow(Handy.ApplicationWindow):
 
     def _choose_palette_file(self, parent: Gtk.Window, *, save: bool) -> Path | None:
         chooser = Gtk.FileChooserNative.new(
-            "Export color scheme" if save else "Import color scheme",
+            tr("Export color scheme") if save else tr("Import color scheme"),
             parent, Gtk.FileChooserAction.SAVE if save else Gtk.FileChooserAction.OPEN,
-            "Export" if save else "Import", "Cancel",
+            tr("Export") if save else tr("Import"), tr("Cancel"),
         )
         file_filter = Gtk.FileFilter()
-        file_filter.set_name("JSON files")
+        file_filter.set_name(tr("JSON files"))
         file_filter.add_mime_type("application/json")
         file_filter.add_pattern("*.json")
         chooser.add_filter(file_filter)

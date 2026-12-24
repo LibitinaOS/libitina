@@ -2,6 +2,17 @@
   "schema_version": 1,
   "flags": [
     {
+      "id": "use_generic_wlan",
+      "name": "Use WLAN in all languages",
+      "description": "Use WLAN wherever the interface would display Wi-Fi. When disabled, follow the locale.",
+      "default": "disabled",
+      "choices": [
+        {"id": "default", "name": "Default"},
+        {"id": "enabled", "name": "Enabled"},
+        {"id": "disabled", "name": "Disabled"}
+      ]
+    },
+    {
       "id": "yuisettings_enable_timedate_seconds",
       "name": "Show seconds option in Yui Settings",
       "description": "Adds a Show seconds switch to Time and Date.",

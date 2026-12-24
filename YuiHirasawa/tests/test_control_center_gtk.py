@@ -45,7 +45,7 @@ class ControlCenterGtkTests(unittest.TestCase):
         helpers = [node for node in tree.body if isinstance(node, ast.FunctionDef)
                    and node.name in {'round_window_corners', 'animate_window_from_edge',
                                      'slide_panel_from_right', 'open_animated_panel', 'close_animated_panel'}]
-        namespace = {'Gtk': Gtk, 'GLib': GLib, 'GtkLayerShell': Mock()}
+        namespace = {'tr': str, 'Gtk': Gtk, 'GLib': GLib, 'GtkLayerShell': Mock()}
         slides = ast.parse((root / 'panel_animation.py').read_text())
         sliding = [node for node in slides.body if isinstance(node, ast.FunctionDef)]
         exec(compile(ast.Module(body=sliding, type_ignores=[]), 'panel_animation.py', 'exec'), namespace)

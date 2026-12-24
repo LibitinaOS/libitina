@@ -94,7 +94,7 @@ class StatusLockTests(unittest.TestCase):
         node = next(node for node in tree.body if isinstance(node, ast.ClassDef)
                     and node.name == 'StatusControls')
         self.glib = Mock()
-        self.namespace = dict(GLib=self.glib, open_animated_panel=Mock())
+        self.namespace = dict(tr=str, GLib=self.glib, open_animated_panel=Mock())
         exec(compile(ast.Module(body=[node], type_ignores=[]), 'control_center.py', 'exec'), self.namespace)
         self.controls = self.namespace['StatusControls'].__new__(self.namespace['StatusControls'])
         self.controls.locked = False
@@ -148,7 +148,7 @@ class DesktopTaskbarLockTests(unittest.TestCase):
         node = next(node for node in tree.body if isinstance(node, ast.ClassDef)
                     and node.name == 'Taskbar')
         layers = Mock()
-        namespace = dict(Gtk=Mock(Window=Window), GtkLayerShell=layers, GLib=Mock(),
+        namespace = dict(tr=str, Gtk=Mock(Window=Window), GtkLayerShell=layers, GLib=Mock(),
                          ApplicationCatalog=type('Catalog', (), {}), WindowInfo=object,
                          WaylandWindowCollector=Mock(), ApplicationLauncher=Mock(),
                          LauncherControl=Mock(), SystemTray=Mock(), StatusControls=Mock(),

@@ -28,6 +28,7 @@ gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("GtkLayerShell", "0.1")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, GtkLayerShell
 
+from yui_i18n import translator
 from backend import (
     ApplicationCatalog,
     WaylandWindowCollector,
@@ -45,6 +46,8 @@ from shell_widgets import (
     attach_application_menu, close_animated_panel, launch_from_launcher, open_animated_panel,
     round_window_corners,
 )
+
+tr = translator("yuihirasawa")
 
 
 class ApplicationLauncher(Gtk.Window, ApplicationCatalog):
@@ -85,7 +88,7 @@ class ApplicationLauncher(Gtk.Window, ApplicationCatalog):
         header.pack_start(user, True, True, 0)
 
         power = Gtk.MenuButton()
-        power.set_tooltip_text("Power options")
+        power.set_tooltip_text(tr("Power options"))
         power.add(Gtk.Image.new_from_icon_name("system-shutdown-symbolic", Gtk.IconSize.BUTTON))
         power.set_popup(self._power_menu())
         header.pack_end(power, False, False, 0)
@@ -177,9 +180,9 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         self._install_css()
         bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         self._use_icons = get_choice("use_icons_desktop_yui") == "enabled"
-        launch_button = Gtk.Button(label="Launch")
+        launch_button = Gtk.Button(label=tr("Launch"))
         if self._use_icons:
-            self._set_button_icon(launch_button, "libitina/libitina.svg", "Launch")
+            self._set_button_icon(launch_button, "libitina/libitina.svg", tr("Launch"))
         launch_button.get_style_context().add_class("launch-button")
         launch_button.connect("clicked", lambda *_: self._launcher.toggle())
         bar.pack_start(launch_button, False, False, 0)
@@ -322,9 +325,9 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
 
     def _workspace_button(self) -> Gtk.MenuButton:
         button = Gtk.MenuButton(label="WS")
-        button.set_tooltip_text("Workspaces")
+        button.set_tooltip_text(tr("Workspaces"))
         if self._use_icons:
-            self._set_button_icon(button, "convergance/overview.svg", "Workspaces",
+            self._set_button_icon(button, "convergance/overview.svg", tr("Workspaces"),
                                   invert_in_light=True)
         button.get_style_context().add_class("launch-button")
 
@@ -337,7 +340,7 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
             margin=6
         )
 
-        wiplabel = Gtk.Label(label="Work In Progress!", xalign=0)
+        wiplabel = Gtk.Label(label=tr("Work In Progress!"), xalign=0)
         container.pack_start(wiplabel, False, False, 0)
 
         choices = Gtk.Box(

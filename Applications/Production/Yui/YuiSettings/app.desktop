@@ -19,7 +19,9 @@
 Version=1.0
 Type=Application
 Name=Settings
+Name[ja]=設定
 Comment=LibitinaOS settings app
+Comment[ja]=LibitinaOS の設定を変更します
 X-Purism-FormFactor=Workstation;Mobile;
 Icon=preferences-system
 StartupWMClass=org.libitina.Yui.Settings

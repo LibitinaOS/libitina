@@ -22,8 +22,11 @@ import sys
 
 from gi.repository import GLib, Gtk
 
+from yui_i18n import translator
 from backend import run_session_action
 from shell_widgets import show_error_dialog
+
+tr = translator("yuihirasawa")
 
 
 def create_power_menu(parent, on_success, on_error=None):
@@ -35,9 +38,9 @@ def create_power_menu(parent, on_success, on_error=None):
                 modal=True,
                 message_type=Gtk.MessageType.QUESTION,
                 buttons=Gtk.ButtonsType.CANCEL,
-                text=f"{label}?",
+                text=tr("{action}?").format(action=label),
             )
-            dialog.format_secondary_text("Any unsaved work may be lost.")
+            dialog.format_secondary_text(tr("Any unsaved work may be lost."))
             dialog.add_button(label, Gtk.ResponseType.OK)
             response = dialog.run()
             dialog.destroy()
@@ -48,30 +51,30 @@ def create_power_menu(parent, on_success, on_error=None):
             on_success()
         except GLib.Error as exc:
             if on_error is not None:
-                on_error(f"Could not {label.lower()}", exc.message)
+                on_error(tr("Could not {action}").format(action=label.lower()), exc.message)
             else:
-                show_error_dialog(parent, f"Could not {label.lower()}", exc.message)
+                show_error_dialog(parent, tr("Could not {action}").format(action=label.lower()), exc.message)
 
     menu = Gtk.Menu()
     for label, command, confirm in (
         # arranged as:
         # display label | command | should show warning
 
-        # ("Lock", ("loginctl", "lock-session"), False), # todo: add logind integration to our locker
+        # (tr("Lock"), ("loginctl", "lock-session"), False), # todo: add logind integration to our locker
         # for now we simply call the locker itself
-        ("Lock", (sys.executable, str(Path(__file__).with_name("locker.py").resolve())), False),
+        (tr("Lock"), (sys.executable, str(Path(__file__).with_name("locker.py").resolve())), False),
         # todo: add a log out option
 
         # power options
-        ("Suspend", ("systemctl", "suspend"), True),
-        ("Restart", ("systemctl", "reboot"), True),
-        ("Power Off", ("systemctl", "poweroff"), True),
+        (tr("Suspend"), ("systemctl", "suspend"), True),
+        (tr("Restart"), ("systemctl", "reboot"), True),
+        (tr("Power Off"), ("systemctl", "poweroff"), True),
     ):
         item = Gtk.MenuItem(label=label)
         item.connect("activate", activate, label, command, confirm)
         menu.append(item)
     menu.append(Gtk.SeparatorMenuItem())
-    kill_shell = Gtk.MenuItem(label="Kill Shell")
+    kill_shell = Gtk.MenuItem(label=tr("Kill Shell"))
     kill_shell.connect("activate", lambda _item: Gtk.main_quit())
     menu.append(kill_shell)
     menu.show_all()

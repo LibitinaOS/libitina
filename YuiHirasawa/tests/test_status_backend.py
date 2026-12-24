@@ -68,7 +68,8 @@ class StatusTests(unittest.TestCase):
         state = backend.bluetooth_state()
         self.assertEqual(state['icon'], 'bluetooth-active-symbolic')
         self.assertEqual(state['adapters'], ['/adapter'])
-        self.assertIn('1 connected', state['text'])
+        self.assertIn('1', state['detail'])
+        self.assertIn(state['detail'], state['text'])
 
     @patch.object(backend, '_session_call')
     def test_media_prefers_playing_and_targets_its_controls(self, call):

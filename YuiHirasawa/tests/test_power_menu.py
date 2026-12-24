@@ -18,6 +18,7 @@
 """Power menu behavior without executing system commands or opening GTK windows."""
 
 import ast
+import os
 import importlib.util
 from pathlib import Path
 import sys
@@ -25,6 +26,8 @@ from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 def load_menu():
     class ActionError(Exception):
@@ -53,6 +56,7 @@ def load_menu():
 
 
 class PowerMenuTests(unittest.TestCase):
+    @patch.dict(os.environ, LANG="en_US.UTF-8")
     def setUp(self):
         self.module, self.gtk, self.error = load_menu()
         self.parent = Mock()
@@ -72,7 +76,7 @@ class PowerMenuTests(unittest.TestCase):
         controls = next(node for node in tree.body
                         if isinstance(node, ast.ClassDef) and node.name == 'StatusControls')
         menu_factory = Mock(return_value=self.menu)
-        namespace = {'Gtk': self.gtk, 'create_power_menu': menu_factory,
+        namespace = {'tr': str, 'Gtk': self.gtk, 'create_power_menu': menu_factory,
                      '_prepare_launcher_dialog': Mock()}
         exec(compile(ast.Module(body=[controls], type_ignores=[]),
                      'control_center.py', 'exec'), namespace)

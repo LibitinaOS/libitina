@@ -46,9 +46,13 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(desktop.stat().st_mode & 0o777, 0o644)
             self.assertTrue((payload / 'launch.sh').stat().st_mode & 0o111)
             contents = desktop.read_text()
+            self.assertIn('Name[ja]=設定\n', contents)
+            self.assertIn('Comment[ja]=LibitinaOS の設定を変更します\n', contents)
             self.assertIn(f'Exec="{payload}/launch.sh"\n', contents)
             self.assertIn(f'Path={payload}\n', contents)
-            for name in ('displays.py', 'settings.py'):
+            catalog = Path("Locale/ja/yuisettings.json")
+            self.assertEqual((payload / catalog).read_bytes(), (APPLICATIONS.parent / catalog).read_bytes())
+            for name in ('displays.py', 'settings.py', 'yui_i18n.py'):
                 self.assertEqual((payload / name).read_bytes(),
                                  (APPLICATIONS.parent / 'YuiHirasawa' / name).read_bytes())
             self.assertEqual((payload / 'velocity.py').read_bytes(),

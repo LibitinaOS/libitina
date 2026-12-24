@@ -22,6 +22,11 @@ import importlib.util
 from pathlib import Path
 import re
 
+from yui_i18n import translator
+
+tr = translator('yuihirasawa')
+
+
 # Share the Settings adapters without importing its GTK pages or changing sys.path.
 _backend_path = (Path(__file__).resolve().parents[1] /
                  'Applications/Production/Yui/YuiSettings/system_backend.py')
@@ -38,7 +43,7 @@ def network_state():
     wired = next((row for row in connected if row[1] == 'ethernet'), None)
     wifi = next((row for row in connected if row[1] == 'wifi'), None)
     if wired:
-        return dict(icon='network-wired-symbolic', text=f'Connected: {wired[3]}', wifi=radio, wireless=wireless)
+        return dict(icon='network-wired-symbolic', text=tr('Connected: {name}').format(name=wired[3]), wifi=radio, wireless=wireless)
     if wifi:
         access_points = services.nm_rows('IN-USE,SIGNAL', 'device', 'wifi', 'list',
                                        'ifname', wifi[0], '--rescan', 'no')
@@ -46,19 +51,19 @@ def network_state():
         level = 'excellent' if signal >= 80 else 'good' if signal >= 55 else 'ok' if signal >= 30 else 'weak'
         return dict(icon=f'network-wireless-signal-{level}-symbolic', text=f'{wifi[3]} · {signal}%', wifi=radio, wireless=wireless)
     if connected:
-        return dict(icon='network-transmit-receive-symbolic', text=f'Connected: {connected[0][3]}', wifi=radio, wireless=wireless)
-    return dict(icon='network-offline-symbolic', text='Disconnected' if radio else 'Wi-Fi off', wifi=radio, wireless=wireless)
+        return dict(icon='network-transmit-receive-symbolic', text=tr('Connected: {name}').format(name=connected[0][3]), wifi=radio, wireless=wireless)
+    return dict(icon='network-offline-symbolic', text=tr('Disconnected') if radio else tr('Wi-Fi off'), wifi=radio, wireless=wireless)
 
 
 def audio_state():
     output = services.run('wpctl', 'get-volume', '@DEFAULT_AUDIO_SINK@', timeout=5)
     match = re.search(r'Volume:\s+([0-9.]+)', output)
     if not match:
-        raise ValueError('Could not read the default output volume.')
+        raise ValueError(tr('Could not read the default output volume.'))
     volume = round(float(match[1]) * 100)
     muted = '[MUTED]' in output
     level = 'muted' if muted or volume == 0 else 'low' if volume < 34 else 'medium' if volume < 67 else 'high'
-    return dict(icon=f'audio-volume-{level}-symbolic', text=f'{"Muted · " if muted else ""}{volume}%', volume=volume, muted=muted)
+    return dict(icon=f'audio-volume-{level}-symbolic', text=(tr('Muted') + ' · ' if muted else '') + f'{volume}%', volume=volume, muted=muted)
 
 
 def battery_state():
@@ -67,14 +72,14 @@ def battery_state():
                                'org.freedesktop.DBus.Properties', 'GetAll', '(s)',
                                ('org.freedesktop.UPower.Device',))[0]
     if not props.get('IsPresent'):
-        return dict(icon='battery-missing-symbolic', text='No system battery')
+        return dict(icon='battery-missing-symbolic', text=tr('No system battery'))
     percent = max(0, min(100, round(props.get('Percentage', 0))))
     state = props.get('State', 0)
     level = 'empty' if percent < 10 else 'caution' if percent < 20 else 'low' if percent < 40 else 'good' if percent < 80 else 'full'
     charging = state in (1, 5)
     suffix = '-charging' if charging else ''
     icon = 'battery-full-charged-symbolic' if state == 4 else f'battery-{level}{suffix}-symbolic'
-    description = 'Charging' if charging else 'Fully charged' if state == 4 else 'Discharging' if state == 2 else 'Battery'
+    description = tr('Charging') if charging else tr('Fully charged') if state == 4 else tr('Discharging') if state == 2 else tr('Battery')
     return dict(icon=icon, text=f'{description} · {percent}%')
 
 
@@ -83,8 +88,9 @@ def bluetooth_state():
     adapters = [(path, item['org.bluez.Adapter1']) for path, item in objects.items() if 'org.bluez.Adapter1' in item]
     powered = any(props.get('Powered') for _, props in adapters)
     connected = sum(bool(item.get('org.bluez.Device1', {}).get('Connected')) for item in objects.values())
+    detail = tr('{count} connected').format(count=connected) if powered else tr('Bluetooth off')
     return dict(icon='bluetooth-active-symbolic' if powered else 'bluetooth-disabled-symbolic',
-                text=f'Bluetooth · {connected} connected' if powered else 'Bluetooth off',
+                text='Bluetooth · ' + detail if powered else detail, detail=detail,
                 powered=powered, adapters=[path for path, _ in adapters])
 
 
@@ -169,7 +175,7 @@ def snapshot(media_player=None):
         try:
             return name, reader()
         except Exception as exc:
-            return name, dict(icon=fallbacks.get(name, ''), text=f'Unavailable: {exc}', error=str(exc))
+            return name, dict(icon=fallbacks.get(name, ''), text=tr('Unavailable: {error}').format(error=exc), error=str(exc))
     with ThreadPoolExecutor(max_workers=len(readers)) as pool:
         return dict(pool.map(read, readers.items()))
 

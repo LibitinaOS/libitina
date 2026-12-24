@@ -28,6 +28,11 @@ from lock_state import LockStateMonitor
 from shell_widgets import _prepare_launcher_dialog, round_window_corners, slide_panel_from_right, close_animated_panel, open_animated_panel
 
 
+from yui_i18n import translator
+
+tr = translator('yuihirasawa')
+
+
 class StatusControls:
     def __init__(self, parent, size, *, bottom_right=False):
         self.parent, self.size = parent, size
@@ -70,7 +75,7 @@ class StatusControls:
         image = Gtk.Image.new_from_icon_name('image-missing-symbolic', Gtk.IconSize.MENU)
         image.set_pixel_size(self.size)
         button.add(image)
-        button.set_tooltip_text('Reading status…')
+        button.set_tooltip_text(tr('Reading status…'))
         button.connect('clicked', self.show)
         button.set_sensitive(not self.locked)
         self.buttons[kind] = button
@@ -158,7 +163,7 @@ class StatusControls:
     def _create_dialog(self):
         # Match the launcher's plain window: Gtk.Dialog adds theme-owned content
         # and action backgrounds that can cover the rounded window corners.
-        self.dialog = Gtk.Window(title='Control Center', transient_for=self.parent,
+        self.dialog = Gtk.Window(title=tr('Control Center'), transient_for=self.parent,
                                  destroy_with_parent=True)
         self.dialog.set_decorated(False)
         self.dialog.connect('destroy', self._dialog_closed)
@@ -184,11 +189,11 @@ class StatusControls:
         contents.pack_start(scroller, True, True, 0)
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         footer.set_border_width(10)
-        power = Gtk.MenuButton(label='Power')
-        power.set_tooltip_text('Power options')
+        power = Gtk.MenuButton(label=tr('Power'))
+        power.set_tooltip_text(tr('Power options'))
         power.set_popup(create_power_menu(self.dialog, self._dismiss_dialog))
         footer.pack_start(power, False, False, 0)
-        close = Gtk.Button(label='Close', halign=Gtk.Align.END)
+        close = Gtk.Button(label=tr('Close'), halign=Gtk.Align.END)
         close.connect('clicked', self._dismiss_dialog)
         footer.pack_end(close, False, False, 0)
         contents.pack_end(footer, False, False, 0)
@@ -308,7 +313,7 @@ class StatusControls:
             def toggled(button):
                 if not self._syncing:
                     active = button.get_active()
-                    self._set_tile_detail(key, 'On' if active else 'Off', icon)
+                    self._set_tile_detail(key, tr('On') if active else tr('Off'), icon)
                     self.change(key, lambda: operation(active))
 
             tile.connect('toggled', toggled)
@@ -354,7 +359,7 @@ class StatusControls:
 
         def failed(detail):
             if self.alive and not self.locked:
-                self.error = f'Could not open Yui Settings. {detail}'
+                self.error = tr('Could not open Yui Settings.') + ' ' + detail
                 if self.body is None:
                     self.show()
                 if self.body is not None and self._built:
@@ -368,7 +373,7 @@ class StatusControls:
         tile, image, detail = self.tile_details[key]
         image.set_from_icon_name(icon, Gtk.IconSize.BUTTON)
         detail.set_text(text)
-        tile.get_parent().set_tooltip_text(f'{text}\nHold or right-click to open Settings')
+        tile.get_parent().set_tooltip_text(text + '\n' + tr('Hold or right-click to open Settings'))
         if isinstance(tile, Gtk.ToggleButton):
             tile.get_accessible().set_description(text)
 
@@ -391,9 +396,9 @@ class StatusControls:
         return row, scale
 
     def _build_brightness(self):
-        title = self._level_label('Brightness')
+        title = self._level_label(tr('Brightness'))
         self.brightness_picker = Gtk.ComboBoxText()
-        self.brightness_picker.get_accessible().set_name('Backlight device')
+        self.brightness_picker.get_accessible().set_name(tr('Backlight device'))
         for renderer in self.brightness_picker.get_cells():
             renderer.set_property('ellipsize', Pango.EllipsizeMode.END)
         self.brightness_picker.set_no_show_all(True)
@@ -403,7 +408,7 @@ class StatusControls:
         header.pack_end(self.brightness_picker, True, True, 0)
         self.levels.pack_start(header, False, False, 0)
         self.brightness_stack = Gtk.Stack()
-        unavailable = Gtk.Label(label='Brightness control unavailable', xalign=0, wrap=True)
+        unavailable = Gtk.Label(label=tr('Brightness control unavailable'), xalign=0, wrap=True)
         unavailable.get_style_context().add_class('dim-label')
         self.brightness_stack.add_named(unavailable, 'unavailable')
         self.levels.pack_start(self.brightness_stack, False, False, 0)
@@ -422,7 +427,7 @@ class StatusControls:
                 self.brightness.pop(name).get_parent().destroy()
             for name in devices.keys() - self.brightness.keys():
                 row, self.brightness[name] = self._scale(
-                    f'Brightness · {name}', 'display-brightness-symbolic', 1,
+                    tr('Brightness') + ' · ' + name, 'display-brightness-symbolic', 1,
                     lambda value, name=name: self.change(
                         'brightness:' + name, lambda: backend.services.set_brightness(name, value), True))
                 self.brightness_stack.add_named(row, f'device:{name}')
@@ -488,9 +493,9 @@ class StatusControls:
             self.cover.set_from_icon_name('audio-x-generic-symbolic', Gtk.IconSize.DND)
         action = 'Pause' if state['playing'] else 'Play'
         controls = (
-            ('Previous', 'Previous track', 'skip-backward', 'CanGoPrevious'),
-            ('PlayPause', action, 'playback-pause' if state['playing'] else 'playback-start', 'Can' + action),
-            ('Next', 'Next track', 'skip-forward', 'CanGoNext'),
+            ('Previous', tr('Previous track'), 'skip-backward', 'CanGoPrevious'),
+            ('PlayPause', tr(action), 'playback-pause' if state['playing'] else 'playback-start', 'Can' + action),
+            ('Next', tr('Next track'), 'skip-forward', 'CanGoNext'),
         )
         for method, title, icon, capability in controls:
             button = self.media_buttons[method]
@@ -504,8 +509,8 @@ class StatusControls:
         self.levels.get_style_context().add_class('yui-quick-levels')
         self.body.pack_start(self.levels, False, False, 0)
         self._build_brightness()
-        self.levels.pack_start(self._level_label('Volume'), False, False, 0)
-        row, self.volume = self._scale('Volume', 'audio-volume-medium-symbolic', 0, lambda value:
+        self.levels.pack_start(self._level_label(tr('Volume')), False, False, 0)
+        row, self.volume = self._scale(tr('Volume'), 'audio-volume-medium-symbolic', 0, lambda value:
                                       self.change('volume', lambda: backend.set_volume(value), True))
         self.levels.pack_start(row, False, False, 0)
 
@@ -514,12 +519,12 @@ class StatusControls:
         self.body.pack_start(self.tiles, False, False, 0)
         self.tile_details = {}
         self.tile_gestures = []
-        self.wifi = self._tile('wifi', 'Wi-Fi', 'network-wireless-symbolic', 0, 0, 'wifi', backend.set_wifi)
+        self.wifi = self._tile('wifi', tr('Wi-Fi'), 'network-wireless-symbolic', 0, 0, 'wifi', backend.set_wifi)
         self.bluetooth = self._tile('bluetooth', 'Bluetooth', 'bluetooth-active-symbolic', 1, 0, 'bluetooth',
                                    lambda active: backend.set_bluetooth(
                                        self.data.get('bt', {}).get('adapters', []), active))
-        self.mute = self._tile('mute', 'Sound', 'audio-volume-muted-symbolic', 0, 1, 'audio', backend.set_muted)
-        self._tile('battery', 'Battery', 'battery-missing-symbolic', 1, 1, 'power')
+        self.mute = self._tile('mute', tr('Sound'), 'audio-volume-muted-symbolic', 0, 1, 'audio', backend.set_muted)
+        self._tile('battery', tr('Battery'), 'battery-missing-symbolic', 1, 1, 'power')
         self.network_label = self._label('', 'dim-label')
         self.status = self._label('', 'dim-label')
         self.network_label.set_no_show_all(True)
@@ -532,7 +537,7 @@ class StatusControls:
         if key in self.pending or key in self.delays:
             return
         widget.set_active(supported and active)
-        self._set_tile_detail(key, detail if supported else 'Unavailable', icon)
+        self._set_tile_detail(key, detail if supported else tr('Unavailable'), icon)
 
     def _sync(self):
         self._syncing = True
@@ -547,22 +552,22 @@ class StatusControls:
                 self.volume.set_value(audio['volume'])
             muted = audio.get('muted', False)
             self._sync_toggle('mute', self.mute, muted, 'muted' in audio,
-                              'Muted' if muted else 'Sound on',
+                              tr('Muted') if muted else tr('Sound on'),
                               'audio-volume-muted-symbolic' if muted else 'audio-volume-high-symbolic')
             wifi_on = network.get('wifi', False)
             network_icon = network.get('icon', 'network-wireless-symbolic')
             other_connection = network_icon in ('network-wired-symbolic', 'network-transmit-receive-symbolic')
-            wifi_detail = network.get('text', 'On') if not other_connection else 'On'
+            wifi_detail = network.get('text', tr('On')) if not other_connection else tr('On')
             self._sync_toggle('wifi', self.wifi, wifi_on, 'wifi' in network and network.get('wireless', False),
-                              wifi_detail if wifi_on else 'Off',
+                              wifi_detail if wifi_on else tr('Off'),
                               network_icon if network_icon.startswith('network-wireless') else 'network-wireless-symbolic')
             bt_on = bluetooth.get('powered', False)
-            bt_detail = bluetooth.get('text', 'On').removeprefix('Bluetooth · ')
+            bt_detail = bluetooth.get('detail', tr('On'))
             self._sync_toggle('bluetooth', self.bluetooth, bt_on,
                               'powered' in bluetooth and bool(bluetooth.get('adapters')),
-                              bt_detail if bt_on else 'Off',
+                              bt_detail if bt_on else tr('Off'),
                               bluetooth.get('icon', 'bluetooth-active-symbolic'))
-            self._set_tile_detail('battery', 'Unavailable' if battery.get('error') else battery.get('text', 'Unavailable'),
+            self._set_tile_detail('battery', tr('Unavailable') if battery.get('error') else battery.get('text', tr('Unavailable')),
                                   battery.get('icon', 'battery-missing-symbolic'))
             self._sync_brightness()
             self._sync_media()

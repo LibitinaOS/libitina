@@ -20,6 +20,7 @@
 import time
 
 from gi.repository import Gio, GLib, Gtk
+from settings_i18n import tr
 
 import system_backend as backend
 from service_page import (ServicePage, action_row, choice_row, confirm, group, present_dialog, switch_row)
@@ -76,7 +77,7 @@ class BluetoothPage(ServicePage):
 
     def load(self):
         if self.bus is None:
-            raise backend.ServiceError("Waiting for the system Bluetooth service. Refresh to try again.")
+            raise backend.ServiceError(tr("Waiting for the system Bluetooth service. Refresh to try again."))
         self._bluez_owner = backend.dbus_call("org.freedesktop.DBus", "/org/freedesktop/DBus",
                                               "org.freedesktop.DBus", "GetNameOwner", "(s)", ("org.bluez",))[0]
         return backend.dbus_call(
@@ -86,7 +87,7 @@ class BluetoothPage(ServicePage):
         adapters = [(path, interfaces["org.bluez.Adapter1"]) for path, interfaces in objects.items()
                     if "org.bluez.Adapter1" in interfaces]
         if not adapters:
-            action_row(group(self.body), "No Bluetooth adapter", icon="bluetooth-disabled-symbolic")
+            action_row(group(self.body), tr("No Bluetooth adapter"), icon="bluetooth-disabled-symbolic")
             return
         if self.adapter not in dict(adapters):
             self.adapter = adapters[0][0]
@@ -95,12 +96,12 @@ class BluetoothPage(ServicePage):
         switch_row(controls, "Bluetooth", adapter_props.get("Powered", False),
                    lambda active: self.perform(lambda: self._set(self.adapter, "Adapter1", "Powered", active)))
         if len(adapters) > 1:
-            choice_row(controls, "Adapter", [(path, props.get("Alias", path)) for path, props in adapters],
+            choice_row(controls, tr("Adapter"), [(path, props.get("Alias", path)) for path, props in adapters],
                        self.adapter, self._adapter_changed)
         self._names = {}
         devices = [(path, interfaces["org.bluez.Device1"]) for path, interfaces in objects.items()
                    if "org.bluez.Device1" in interfaces and interfaces["org.bluez.Device1"].get("Adapter") == self.adapter]
-        for paired, title in ((True, "Paired devices"), (False, "Nearby devices")):
+        for paired, title in ((True, tr("Paired devices")), (False, tr("Nearby devices"))):
             matching = [(path, props) for path, props in devices if bool(props.get("Paired")) == paired]
             if not matching and paired:
                 continue
@@ -109,15 +110,15 @@ class BluetoothPage(ServicePage):
                 name = props.get("Alias", props.get("Address", path))
                 self._names[path] = name
                 connected = props.get("Connected", False)
-                action_row(rows, name, "Connected" if connected else "Not connected" if paired else "Ready to pair",
+                action_row(rows, name, tr("Connected") if connected else tr("Not connected") if paired else tr("Ready to pair"),
                            props.get("Icon") or "bluetooth-symbolic",
                            (lambda path=path, name=name: self._device_details(path, name)) if paired else
                            (lambda path=path: self._pair(path)))
             if not matching:
-                action_row(rows, "No nearby devices" if adapter_props.get("Powered") else "Bluetooth is off",
+                action_row(rows, tr("No nearby devices") if adapter_props.get("Powered") else tr("Bluetooth is off"),
                            icon="bluetooth-symbolic")
         options = group(self.body)
-        scan = action_row(options, "Stop scanning" if self._scanning else "Scan for devices",
+        scan = action_row(options, tr("Stop scanning") if self._scanning else tr("Scan for devices"),
                           icon="process-stop-symbolic" if self._scanning else "view-refresh-symbolic",
                           callback=self._stop_and_reload if self._scanning else self._scan)
         scan.set_sensitive(adapter_props.get("Powered", False))
@@ -152,7 +153,7 @@ class BluetoothPage(ServicePage):
             if self._scanning != adapter or not self._alive:
                 bluez(adapter, "Adapter1", "StopDiscovery")
 
-        self.perform(start, "Scanning for nearby devices…")
+        self.perform(start, tr("Scanning for nearby devices…"))
 
     def _poll_scan(self):
         if not self._alive or not self._scanning:
@@ -208,7 +209,7 @@ class BluetoothPage(ServicePage):
                     self._agent_registered = False
                 GLib.idle_add(self._pair_finished)
 
-        self.perform(pair, "Accessory paired and connected.")
+        self.perform(pair, tr("Accessory paired and connected."))
 
     def _pair_finished(self):
         self._pairing = None
@@ -240,19 +241,19 @@ class BluetoothPage(ServicePage):
             return
         self._close_prompt()
         name = self._names.get(args[0], args[0])
-        text = f"Pair with {name}?"
+        text = tr("Pair with {name}?").format(name=name)
         entry = None
         display = method in ("DisplayPasskey", "DisplayPinCode")
         if method == "RequestConfirmation":
-            text = f"Does {name} show this code?\n{args[1]:06d}"
+            text = tr("Does {name} show this code?\n{code:06d}").format(name=name, code=args[1])
         elif display:
             code = f"{args[1]:06d}" if method == "DisplayPasskey" else args[1]
-            text = f"Enter {code} on {name}, then press Enter on that accessory."
+            text = tr("Enter {code} on {name}, then press Enter on that accessory.").format(code=code, name=name)
         elif method in ("RequestPinCode", "RequestPasskey"):
-            text = f"Enter the pairing code for {name}."
+            text = tr("Enter the pairing code for {name}.").format(name=name)
             entry = Gtk.Entry()
         elif method == "AuthorizeService":
-            text = f"Allow {name} to use this Bluetooth service?\n{args[1]}"
+            text = tr("Allow {name} to use this Bluetooth service?\n{service}").format(name=name, service=args[1])
         dialog = Gtk.MessageDialog(transient_for=self.get_toplevel(), modal=True,
                                    message_type=Gtk.MessageType.QUESTION,
                                    buttons=Gtk.ButtonsType.CANCEL if display else Gtk.ButtonsType.OK_CANCEL,
@@ -309,15 +310,15 @@ class BluetoothDevicePage(ServicePage):
 
     def render(self, props):
         controls = group(self.body)
-        switch_row(controls, "Connected", props.get("Connected", False),
+        switch_row(controls, tr("Connected"), props.get("Connected", False),
                    lambda active: self.perform(lambda: bluez(self.path, "Device1", "Connect" if active else "Disconnect")))
-        switch_row(controls, "Trusted accessory", props.get("Trusted", False),
+        switch_row(controls, tr("Trusted accessory"), props.get("Trusted", False),
                    lambda active: self.perform(lambda: self.owner._set(self.path, "Device1", "Trusted", active)))
-        action_row(group(self.body, "Device details"), "Bluetooth address", props.get("Address", "Unknown"))
-        action_row(group(self.body), "Forget device…", icon="edit-delete-symbolic", callback=self._forget)
+        action_row(group(self.body, tr("Device details")), tr("Bluetooth address"), props.get("Address", tr("Unknown")))
+        action_row(group(self.body), tr("Forget device…"), icon="edit-delete-symbolic", callback=self._forget)
 
     def _forget(self):
-        if confirm(self, f"Forget {self.name}?", "You will need to pair this accessory again."):
+        if confirm(self, tr("Forget {name}?").format(name=self.name), tr("You will need to pair this accessory again.")):
             adapter, path = self.owner.adapter, self.path
             self.owner.perform(lambda: bluez(adapter, "Adapter1", "RemoveDevice", "(o)", (path,)))
             self.get_toplevel().destroy()

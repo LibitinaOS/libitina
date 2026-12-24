@@ -28,6 +28,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 temporary = tempfile.TemporaryDirectory(prefix='yui-settings-smoke-')
+# The smoke test locates rows by their English labels.
+os.environ['LANG'] = 'C.UTF-8'
 os.environ['GSETTINGS_BACKEND'] = 'memory'
 os.environ['XDG_CONFIG_HOME'] = temporary.name
 os.environ['XDG_DATA_HOME'] = temporary.name

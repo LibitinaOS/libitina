@@ -38,6 +38,7 @@ SHARED_FILES = {
     "YuiSettings": {
         "displays.py": "YuiHirasawa/displays.py",
         "settings.py": "YuiHirasawa/settings.py",
+        "yui_i18n.py": "YuiHirasawa/yui_i18n.py",
         "velocity.py": "Velocity/velocity.py",
         "legal/LICENSE": "LICENSE",
         "legal/OpenWidgets/nws-ez/LICENSE": "OpenWidgets/nws-ez/LICENSE",
@@ -254,6 +255,8 @@ def install(application: Application, user_data: Path, *, system: bool = False) 
         (repository / filename, target)
         for target, filename in SHARED_FILES.get(application.app_id, {}).items()
     )
+    catalogs = (repository / "Locale").glob(f"*/{application.app_id.lower()}.json")
+    shared_files += tuple((path, str(path.relative_to(repository))) for path in catalogs)
     directory_mode = 0o755 if system else 0o700
     replace_directory(application.source, install_directory, shared_files,
                       directory_mode=directory_mode)

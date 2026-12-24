@@ -20,6 +20,7 @@
 import threading
 
 from gi.repository import Gio, GLib, GObject, Gtk, Handy
+from settings_i18n import tr
 
 
 def label(text=""):
@@ -162,7 +163,7 @@ def size_dialog(dialog, parent, width, height):
 
 def present_dialog(parent, title, page, width=480, height=520):
     dialog = Gtk.Dialog(title=title, transient_for=parent.get_toplevel(), modal=True, use_header_bar=1)
-    dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+    dialog.add_button(tr("Close"), Gtk.ResponseType.CLOSE)
     size_dialog(dialog, parent, width, height)
     dialog.get_content_area().pack_start(page, True, True, 0)
     dialog.connect("response", lambda widget, *_: widget.destroy())
@@ -183,7 +184,7 @@ def confirm(parent, title, detail):
 def form(parent, title, fields):
     """A short preference dialog, with secrets cleared before destroying widgets."""
     dialog = Gtk.Dialog(title=title, transient_for=parent.get_toplevel(), modal=True, use_header_bar=1)
-    dialog.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Continue", Gtk.ResponseType.OK)
+    dialog.add_buttons(tr("Cancel"), Gtk.ResponseType.CANCEL, tr("Continue"), Gtk.ResponseType.OK)
     size_dialog(dialog, parent, 420, 340)
     page = PreferencesPage()
     content = group(page.body)
@@ -215,7 +216,7 @@ def form(parent, title, fields):
 class ServicePage(Gtk.Box):
     """Serialize service work; retain form edits after validation errors."""
 
-    def __init__(self, refresh_title="Refresh"):
+    def __init__(self, refresh_title=tr("Refresh")):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self._alive = True
         self._busy = False
@@ -250,7 +251,7 @@ class ServicePage(Gtk.Box):
         self._busy = True
         self.body.set_sensitive(False)
         self.refresh_button.set_sensitive(False)
-        self.status.set_text("Working…" if operation else "Reading settings…")
+        self.status.set_text(tr("Working…") if operation else tr("Reading settings…"))
 
         def work():
             error, data, loaded = "", None, False
@@ -258,7 +259,7 @@ class ServicePage(Gtk.Box):
                 if operation:
                     operation()
             except ValueError as exc:
-                GLib.idle_add(done, None, False, str(exc), True)
+                GLib.idle_add(done, None, False, tr(str(exc)), True)
                 return
             except Exception as exc:
                 error = str(exc)

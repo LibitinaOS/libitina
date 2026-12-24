@@ -21,6 +21,7 @@ from datetime import datetime
 import threading
 
 from gi.repository import Gio, GLib, Gtk
+from settings_i18n import tr
 
 import system_backend as backend
 from settings import format_clock_time, load_config, set_clock_format, set_clock_show_seconds
@@ -95,22 +96,22 @@ class AudioPage(ServicePage):
 
     def render(self, nodes):
         for kind in ("Output", "Input"):
-            devices = group(self.body, kind)
+            devices = group(self.body, tr(kind))
             matching = [node for node in nodes if node["kind"] == kind]
             if not matching:
-                action_row(devices, f"No {kind.lower()} devices", icon="audio-speakers-symbolic" if kind == "Output" else "audio-input-microphone-symbolic")
+                action_row(devices, tr("No output devices") if kind == "Output" else tr("No input devices"), icon="audio-speakers-symbolic" if kind == "Output" else "audio-input-microphone-symbolic")
                 continue
             selected = next((node for node in matching if node.get("default")), matching[0])
-            choice_row(devices, "Device", [(node["id"], node["name"]) for node in matching], selected["id"],
+            choice_row(devices, tr("Device"), [(node["id"], node["name"]) for node in matching], selected["id"],
                        lambda value: self.perform(lambda: backend.run("wpctl", "set-default", value)))
-            field(devices, "Volume", VolumeSlider(self, selected))
-            switch_row(devices, "Mute microphone" if kind == "Input" else "Mute output", selected["muted"],
+            field(devices, tr("Volume"), VolumeSlider(self, selected))
+            switch_row(devices, tr("Mute microphone") if kind == "Input" else tr("Mute output"), selected["muted"],
                        lambda active, device=selected["id"]: self.perform(
                            lambda: backend.run("wpctl", "set-mute", device, "1" if active else "0")))
 
 
-BATTERY_STATES = {0: "Unknown", 1: "Charging", 2: "Discharging", 3: "Empty", 4: "Fully charged",
-                  5: "Pending charge", 6: "Pending discharge"}
+BATTERY_STATES = {0: tr("Unknown"), 1: tr("Charging"), 2: tr("Discharging"), 3: tr("Empty"), 4: tr("Fully charged"),
+                  5: tr("Pending charge"), 6: tr("Pending discharge")}
 
 
 class PowerPage(ServicePage):
@@ -118,47 +119,47 @@ class PowerPage(ServicePage):
         return backend.power_snapshot()
 
     def render(self, data):
-        batteries = group(self.body, "Battery")
+        batteries = group(self.body, tr("Battery"))
         for battery in data["batteries"]:
             percent = battery.get("Percentage", 0)
             level = Gtk.LevelBar(value=percent / 100)
             level.set_size_request(84, -1)
-            action_row(batteries, battery.get("Model") or "Battery",
-                       f"{percent:.0f}% · {BATTERY_STATES.get(battery.get('State'), 'Unknown')}",
+            action_row(batteries, battery.get("Model") or tr("Battery"),
+                       f"{percent:.0f}% · {BATTERY_STATES.get(battery.get('State'), BATTERY_STATES[0])}",
                        "battery-symbolic", lambda battery=battery: self._details(battery), level)
         if not data["batteries"]:
-            action_row(batteries, "Battery information unavailable" if data["battery_error"] else "No battery",
+            action_row(batteries, tr("Battery information unavailable") if data["battery_error"] else tr("No battery"),
                        data["battery_error"], "battery-missing-symbolic")
-        modes = group(self.body, "Power")
+        modes = group(self.body, tr("Power"))
         if data["profiles"]:
-            choice_row(modes, "Power mode", [(name, name.replace("-", " ").capitalize()) for name in data["profiles"]],
+            choice_row(modes, tr("Power mode"), [(name, tr(name.replace("-", " ").capitalize())) for name in data["profiles"]],
                        data["active"], lambda value: self.perform(lambda: backend.set_power_profile(value)))
         else:
-            action_row(modes, "Power modes unavailable", data["profile_error"])
-        action_row(modes, "Suspend…", icon="system-suspend-symbolic", callback=self._suspend)
+            action_row(modes, tr("Power modes unavailable"), data["profile_error"])
+        action_row(modes, tr("Suspend…"), icon="system-suspend-symbolic", callback=self._suspend)
 
     def _details(self, battery):
         page = PreferencesPage()
         rows = group(page.body)
-        action_row(rows, "Battery health", f"{battery.get('Capacity', 0):.0f}% of original capacity")
+        action_row(rows, tr("Battery health"), tr("{capacity:.0f}% of original capacity").format(capacity=battery.get("Capacity", 0)))
         seconds = battery.get("TimeToEmpty") or battery.get("TimeToFull")
         if seconds:
-            action_row(rows, "Time until full" if battery.get("TimeToFull") else "Time remaining",
-                       f"{seconds // 3600}h {(seconds % 3600) // 60}m")
-        for key, title in (("Vendor", "Manufacturer"), ("Model", "Model"), ("Serial", "Serial number")):
+            action_row(rows, tr("Time until full") if battery.get("TimeToFull") else tr("Time remaining"),
+                       tr("{hours}h {minutes}m").format(hours=seconds // 3600, minutes=seconds % 3600 // 60))
+        for key, title in (("Vendor", tr("Manufacturer")), ("Model", tr("Model")), ("Serial", tr("Serial number"))):
             if battery.get(key):
                 action_row(rows, title, battery[key])
-        present_dialog(self, "Battery details", page, height=380)
+        present_dialog(self, tr("Battery details"), page, height=380)
 
     def _suspend(self):
-        if confirm(self, "Suspend this device?", "The system will sleep until you wake it."):
+        if confirm(self, tr("Suspend this device?"), tr("The system will sleep until you wake it.")):
             self.perform(lambda: backend.dbus_call(
                 "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager",
                 "Suspend", "(b)", (True,)))
 
 
 class DateTimePage(ServicePage):
-    CLOCK_FORMAT_CHOICES = (("24h", "24-hour"), ("12h", "12-hour"))
+    CLOCK_FORMAT_CHOICES = (("24h", tr("24-hour")), ("12h", tr("12-hour")))
 
     def __init__(self):
         self._zones = None
@@ -171,14 +172,14 @@ class DateTimePage(ServicePage):
         display = group(preferences)
         preferences.reorder_child(display, 0)
         self._clock_format_row = choice_row(
-            display, "Time format", self.CLOCK_FORMAT_CHOICES,
+            display, tr("Time format"), self.CLOCK_FORMAT_CHOICES,
             active=self._clock_format, changed=self._on_clock_format_changed,
         )
 
         if get_choice("yuisettings_enable_timedate_seconds") == "enabled":
             self._show_seconds = config["clock_show_seconds"]
             self._seconds_switch = switch_row(
-                display, "Show seconds", self._show_seconds, self._on_seconds_changed,
+                display, tr("Show seconds"), self._show_seconds, self._on_seconds_changed,
             )
 
     def _on_seconds_changed(self, enabled):
@@ -229,14 +230,14 @@ class DateTimePage(ServicePage):
 
     def render(self, data):
         clock = group(self.body)
-        automatic = switch_row(clock, "Automatic date & time", data.get("NTP") == "yes",
+        automatic = switch_row(clock, tr("Automatic date & time"), data.get("NTP") == "yes",
                                lambda active: self.perform(lambda: backend.set_clock("SetNTP", "(bb)", active)),
-                               "Synchronized" if data.get("NTPSynchronized") == "yes" else "")
+                               tr("Synchronized") if data.get("NTPSynchronized") == "yes" else "")
         automatic.set_sensitive(data.get("CanNTP") == "yes")
-        self._manual_date_row = action_row(clock, "Date & time", self._date_time_summary(),
+        self._manual_date_row = action_row(clock, tr("Date & time"), self._date_time_summary(),
                                            "preferences-system-time-symbolic", self._manual)
         self._manual_date_row.set_sensitive(data.get("NTP") != "yes")
-        action_row(group(self.body), "Time zone", data.get("Timezone", "Unknown").replace("_", " "),
+        action_row(group(self.body), tr("Time zone"), data.get("Timezone", tr("Unknown")).replace("_", " "),
                    "find-location-symbolic", lambda: self._timezone(data.get("Timezone", "")))
 
     def _timezone(self, current):
@@ -248,24 +249,24 @@ class DateTimePage(ServicePage):
         completion.set_model(model)
         completion.set_text_column(0)
         entry.set_completion(completion)
-        values = form(self, "Time zone", [("Time zone", entry)])
+        values = form(self, tr("Time zone"), [(tr("Time zone"), entry)])
         if values:
             name = values[0].strip()
             if name not in self._zones:
-                self.status.set_text("Choose a valid time zone from the suggestions.")
+                self.status.set_text(tr("Choose a valid time zone from the suggestions."))
                 return
             self.perform(lambda: backend.set_clock("SetTimezone", "(sb)", name))
 
     def _manual(self):
-        values = form(self, "Set date & time", [
-            ("Local date and time", Gtk.Entry(text=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))),
+        values = form(self, tr("Set date & time"), [
+            (tr("Local date and time"), Gtk.Entry(text=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))),
         ])
         if not values:
             return
         try:
             microseconds = int(datetime.strptime(values[0], "%Y-%m-%d %H:%M:%S").timestamp() * 1_000_000)
         except (ValueError, OverflowError):
-            self.status.set_text("Enter a valid date and time as YYYY-MM-DD HH:MM:SS.")
+            self.status.set_text(tr("Enter a valid date and time as YYYY-MM-DD HH:MM:SS."))
             return
         self.perform(lambda: backend.set_clock("SetTime", "(xbb)", microseconds, False))
 
@@ -277,32 +278,32 @@ class AccessibilityPage(PreferencesPage):
         source = Gio.SettingsSchemaSource.get_default()
         schema = source.lookup("org.gnome.desktop.interface", True) if source else None
         if schema is None:
-            action_row(group(self.body), "Text preferences unavailable", "Install gsettings-desktop-schemas")
+            action_row(group(self.body), tr("Text preferences unavailable"), tr("Install gsettings-desktop-schemas"))
             return
         settings = Gio.Settings.new_full(schema, None, None)
         self._settings.append(settings)
-        text = group(self.body, "Text")
+        text = group(self.body, tr("Text"))
         if schema.has_key("font-name"):
-            row = action_row(text, "Interface font", callback=lambda: self._choose_font(settings))
+            row = action_row(text, tr("Interface font"), callback=lambda: self._choose_font(settings))
             settings.bind("font-name", row, "subtitle", Gio.SettingsBindFlags.GET)
             row.set_sensitive(settings.is_writable("font-name"))
         if schema.has_key("text-scaling-factor"):
             scale = Gtk.SpinButton.new_with_range(0.75, 3.0, 0.05)
             scale.set_digits(2)
             settings.bind("text-scaling-factor", scale, "value", Gio.SettingsBindFlags.DEFAULT)
-            field(text, "Text scaling", scale)
-        interaction = group(self.body, "Pointer & interaction")
-        for key, title in (("enable-animations", "Interface animations"), ("cursor-blink", "Blink text cursor")):
+            field(text, tr("Text scaling"), scale)
+        interaction = group(self.body, tr("Pointer & interaction"))
+        for key, title in (("enable-animations", tr("Interface animations")), ("cursor-blink", tr("Blink text cursor"))):
             if schema.has_key(key):
                 widget = switch_row(interaction, title, False)
                 settings.bind(key, widget, "active", Gio.SettingsBindFlags.DEFAULT)
         if schema.has_key("cursor-size"):
             size = Gtk.SpinButton.new_with_range(16, 96, 4)
             settings.bind("cursor-size", size, "value", Gio.SettingsBindFlags.DEFAULT)
-            field(interaction, "Pointer size", size)
+            field(interaction, tr("Pointer size"), size)
 
     def _choose_font(self, settings):
-        dialog = Gtk.FontChooserDialog(title="Interface font", transient_for=self.get_toplevel(), modal=True)
+        dialog = Gtk.FontChooserDialog(title=tr("Interface font"), transient_for=self.get_toplevel(), modal=True)
         dialog.set_font(settings.get_string("font-name"))
         if dialog.run() == Gtk.ResponseType.OK:
             settings.set_string("font-name", dialog.get_font())

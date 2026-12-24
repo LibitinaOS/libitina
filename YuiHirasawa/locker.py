@@ -36,8 +36,11 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GtkLayerShell", "0.1")
 from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell
 
+from yui_i18n import translator
 from settings import system_clock_time, load_config
 from user_display import display_name
+
+tr = translator("yuihirasawa")
 
 PAM_SUCCESS = 0
 PAM_SYSTEM_ERR = 4
@@ -326,8 +329,8 @@ class LockScreen(Gtk.Window):
         clock.pack_start(self._clock_label, False, False, 0)
         clock.pack_start(self._date_label, False, False, 0)
         cover_box.pack_start(clock, True, True, 0)
-        hint = Gtk.Label(label="⌃\nSwipe up or click to unlock" if self._desktop
-                         else "⌃\nSwipe up to unlock")
+        hint = Gtk.Label(label="⌃\n" + (tr("Swipe up or click to unlock") if self._desktop
+                                     else tr("Swipe up to unlock")))
         hint.set_justify(Gtk.Justification.CENTER)
         hint.get_style_context().add_class("lock-hint")
         cover_box.pack_end(hint, False, False, 12)
@@ -360,16 +363,16 @@ class LockScreen(Gtk.Window):
         self._entry.set_visibility(False)
         self._entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
         self._entry.set_max_length(self.MAX_PASSWORD_LENGTH)
-        self._entry.set_placeholder_text("Password")
+        self._entry.set_placeholder_text(tr("Password"))
         self._entry.set_input_hints(Gtk.InputHints.NO_SPELLCHECK | Gtk.InputHints.NO_EMOJI)
         self._entry.connect("changed", self._on_entry_changed)
         self._entry.connect("activate", self._submit)
         box.pack_start(self._entry, False, False, 0)
-        keyboard = Gtk.Button(label="On-screen keyboard")
+        keyboard = Gtk.Button(label=tr("On-screen keyboard"))
         keyboard.set_can_focus(False)
         keyboard.connect("clicked", self._show_keyboard)
         box.pack_start(keyboard, False, False, 0)
-        self._submit_button = Gtk.Button(label="Unlock")
+        self._submit_button = Gtk.Button(label=tr("Unlock"))
         self._submit_button.set_sensitive(False)
         self._submit_button.connect("clicked", self._submit)
         box.pack_start(self._submit_button, False, False, 0)
@@ -378,7 +381,7 @@ class LockScreen(Gtk.Window):
         self._status.set_line_wrap(True)
         self._status.set_max_width_chars(32)
         self._status.set_justify(Gtk.Justification.CENTER)
-        back = Gtk.Button(label="Back")
+        back = Gtk.Button(label=tr("Back"))
         back.connect("clicked", self._show_clock)
         box.pack_start(back, False, False, 0)
         self._password_page = password_page
@@ -585,7 +588,7 @@ class LockScreen(Gtk.Window):
             )
         except GLib.Error:
             if visible and not self._closing and serial == self._keyboard_request:
-                self._status.set_text("On-screen keyboard unavailable. Start squeekboard first.")
+                self._status.set_text(tr("On-screen keyboard unavailable. Start squeekboard first."))
 
     def _keyboard_shown(self, bus, result, request) -> None:
         try:
@@ -593,7 +596,7 @@ class LockScreen(Gtk.Window):
         except GLib.Error:
             serial, visible = request
             if visible and not self._closing and serial == self._keyboard_request:
-                self._status.set_text("On-screen keyboard unavailable. Start squeekboard first.")
+                self._status.set_text(tr("On-screen keyboard unavailable. Start squeekboard first."))
 
     def _on_entry_changed(self, entry: Gtk.Entry) -> None:
         if not self._authenticating:
@@ -611,7 +614,7 @@ class LockScreen(Gtk.Window):
         self._authenticating = True
         self._entry.set_sensitive(False)
         self._submit_button.set_sensitive(False)
-        self._status.set_text("Checking...")
+        self._status.set_text(tr("Checking..."))
         threading.Thread(
             target=self._authenticate_worker,
             args=(password,),
