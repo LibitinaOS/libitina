@@ -39,6 +39,6 @@ service dependencies and available settings.
 Place `banner.png` alongside `app.desktop` and rerun the installer. It sets
 `X-LibitinaOS-NanaIcon` to the installed banner's absolute path. External apps
 can add `X-LibitinaOS-NanaIcon=/opt/myapp/banner.png` under `[Desktop Entry]`.
-Nana fits the image above the app name and preserves its aspect ratio.
+Nana fits the image to the whole tile, preserving its aspect ratio and hiding the name.
 See [local overrides](../YuiHirasawa/assets/icons/nana_overrides/) for apps
 without a usable banner.

@@ -236,18 +236,18 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
         tile.get_accessible().set_name(app.get_display_name())
         tile.get_style_context().add_class("yui-tv-button")
         tile.get_style_context().add_class("yui-tv-tile")
-        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         banner = _nana_banner(app)
-        if banner is None:
+        if banner is not None:
+            content = Gtk.DrawingArea()
+            content.connect("draw", _draw_banner, banner)
+        else:
+            content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             icon = application_icon(app, Gtk.IconSize.DIALOG)
             icon.set_pixel_size(56)
-        else:
-            icon = Gtk.DrawingArea()
-            icon.connect("draw", _draw_banner, banner)
-        content.pack_start(icon, True, True, 0)
-        content.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
-        label = Gtk.Label(label=app.get_display_name(), ellipsize=Pango.EllipsizeMode.END)
-        content.pack_start(label, False, False, 0)
+            content.pack_start(icon, True, True, 0)
+            content.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
+            label = Gtk.Label(label=app.get_display_name(), ellipsize=Pango.EllipsizeMode.END)
+            content.pack_start(label, False, False, 0)
         tile.add(content)
         tile.connect("clicked", self._launch_app, app)
         attach_application_menu(tile, self, app, self._launch_app)
