@@ -20,6 +20,7 @@
 # this is most likely a bad way to do stuff but anyway!!! :3
 import argparse
 import json
+import os
 import re
 from pathlib import Path
 from urllib.parse import quote_plus
@@ -599,7 +600,8 @@ def main():
     parser.add_argument('--tv', action='store_true', help='Enable fullscreen television interface')
     parser.add_argument('url', nargs='?', help='Initial URL or search query')
     args = parser.parse_args()
-    return BrowserApplication(tv=args.tv, initial_url=args.url).run([])
+    tv = args.tv or os.environ.get('YUI_INTERFACE') == 'tv'
+    return BrowserApplication(tv=tv, initial_url=args.url).run([])
 
 if __name__ == '__main__':
     raise SystemExit(main())
