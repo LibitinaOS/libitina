@@ -63,6 +63,10 @@ interface name (`desktop`, `mobile`, `tv`, or `watch`). For example, running
 `tv.py --windowed` sets `YUI_INTERFACE=tv` even when the configured shell is
 `desktop`. D-Bus-only activation may use the service manager’s environment.
 
+In **Yui Settings → Advanced → Nana → Wordmark**, choose Nana,
+LibitinaOS in Inclusive Sans Medium (the default), or custom text in either style.
+Select **Save wordmark** and restart Nana to update the header.
+
 To show only apps with usable banners, enable **Yui Settings → Advanced → Nana →
 Hide apps without banners** and restart Nana. Local banner overrides count.
 The filter is off by default.

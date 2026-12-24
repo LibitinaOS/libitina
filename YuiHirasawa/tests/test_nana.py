@@ -29,6 +29,19 @@ from gi.repository import GdkPixbuf, Gio
 
 
 class NanaTests(unittest.TestCase):
+    def test_wordmarks(self):
+        for mode, expected in (
+            ("nana", ("Nana", False)),
+            ("libitina", ("LibitinaOS", True)),
+            ("custom", ("Living Room", False)),
+            ("custom_medium", ("Living Room", True)),
+        ):
+            with self.subTest(mode=mode):
+                self.assertEqual(tv._wordmark({"nana_wordmark": mode, "nana_custom_text": "Living Room"}),
+                                 expected)
+        self.assertEqual(tv._wordmark({"nana_wordmark": "custom_medium", "nana_custom_text": " "}),
+                         ("Nana", False))
+
     def test_banner_filter(self):
         launcher = Mock()
         launcher._applications.return_value = ['plain', 'custom']

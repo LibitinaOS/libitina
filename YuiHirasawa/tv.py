@@ -49,6 +49,7 @@ CSS = b"""
     -gtk-icon-shadow: 0 0 3px rgba(0, 0, 0, 0.8), 0 1px 2px rgba(0, 0, 0, 0.65);
 }
 .yui-tv-brand { font-size: 32px; font-weight: bold; }
+.yui-tv-brand.medium { font-family: "Inclusive Sans"; font-weight: 500; }
 .yui-tv-header .clock { font-size: 19px; }
 .yui-tv-heading, .yui-tv-count { font-size: 17px; }
 .yui-tv-content button.yui-tv-button {
@@ -83,6 +84,16 @@ OPTIONS_KEYS = (Gdk.KEY_asterisk, Gdk.KEY_KP_Multiply, Gdk.KEY_Menu)
 
 
 NANA_OVERRIDES = Path(__file__).resolve().parent / "assets/icons/nana_overrides"
+
+
+def _wordmark(config):
+    mode = config["nana_wordmark"]
+    if mode == "libitina":
+        return "LibitinaOS", True
+    text = config["nana_custom_text"].strip()
+    if mode in ("custom", "custom_medium") and text:
+        return text, mode == "custom_medium"
+    return "Nana", False
 
 
 def _nana_banner(app):
@@ -144,7 +155,11 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
 
         header = Gtk.Box(spacing=18)
         header.get_style_context().add_class("yui-tv-header")
-        brand = Gtk.Label(label=self.TITLE, xalign=0)
+        config = load_config()
+        text, medium = _wordmark(config)
+        brand = Gtk.Label(label=text, xalign=0, single_line_mode=True, ellipsize=Pango.EllipsizeMode.END)
+        if medium:
+            brand.get_style_context().add_class("medium")
         brand.get_style_context().add_class("yui-tv-brand")
         header.pack_start(brand, True, True, 0)
         header.pack_start(ClockLabel(), False, False, 0)
@@ -215,7 +230,7 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
         self._grid.set_focus_vadjustment(self._scroll.get_vadjustment())
         self._scroll.add(self._grid)
         self._scroll.get_child().set_shadow_type(Gtk.ShadowType.NONE)
-        self._banners_only = load_config()["nana_banners_only"]
+        self._banners_only = config["nana_banners_only"]
         self._tiles = self._app_tiles()
         self._layout_tiles(self.MAX_COLUMNS)
         self._options.set_sensitive(bool(self._tiles))

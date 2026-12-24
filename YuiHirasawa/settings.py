@@ -44,6 +44,7 @@ MOBILE_LAYOUT_DEFAULTS = {
     "safe_inset_right": 0,
 }
 MAX_NUMBERED_WORKSPACES = 9
+NANA_WORDMARKS = ("nana", "libitina", "custom", "custom_medium")
 DEFAULT_CONFIG: dict[str, Any] = {
     "mobile_layout": MOBILE_LAYOUT_DEFAULTS.copy(),
     "wallpaper": "zohran", "wallpaper_enabled": True, "shell": "desktop", "software_rendering_apps": [],
@@ -53,6 +54,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "needed_workspaces": 4,
     "squeekboard_enabled": False,
     "nana_banners_only": False,
+    "nana_wordmark": "libitina",
+    "nana_custom_text": "",
     "enable_lille": False,
     "lille_location": "the front desk",
     "lille_ssids": [],
@@ -218,6 +221,10 @@ def load_config() -> dict[str, Any]:
         else DEFAULT_CONFIG["wallpaper_enabled"],
         "shell": shell if shell in SHELL_OPTIONS else DEFAULT_CONFIG["shell"],
         "needed_workspaces": needed_workspaces,
+        "nana_wordmark": data.get("nana_wordmark")
+        if data.get("nana_wordmark") in NANA_WORDMARKS else DEFAULT_CONFIG["nana_wordmark"],
+        "nana_custom_text": data.get("nana_custom_text", "")
+        if isinstance(data.get("nana_custom_text"), str) else "",
         "nana_banners_only": data.get("nana_banners_only") is True,
         "clock_show_seconds": data.get("clock_show_seconds") is True,
         "clock_format": clock_format
@@ -242,6 +249,10 @@ def save_config(config: Mapping[str, Any]) -> None:
         raise ValueError("wallpaper_enabled must be a boolean")
     if not isinstance(config.get("clock_show_seconds", False), bool):
         raise ValueError("clock_show_seconds must be a boolean")
+    if config.get("nana_wordmark", DEFAULT_CONFIG["nana_wordmark"]) not in NANA_WORDMARKS:
+        raise ValueError("Invalid Nana wordmark")
+    if not isinstance(config.get("nana_custom_text", ""), str):
+        raise ValueError("Nana custom text must be a string")
     if not isinstance(config.get("nana_banners_only", False), bool):
         raise ValueError("nana_banners_only must be a boolean")
     squeekboard_enabled = config.get("squeekboard_enabled", False)

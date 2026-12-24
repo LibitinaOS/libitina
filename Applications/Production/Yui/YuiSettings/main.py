@@ -35,7 +35,7 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Handy, Pango
 
 from settings_i18n import tr
-from service_page import PreferencesPage, action_row, choice_row, group, switch_row
+from service_page import PreferencesPage, action_row, choice_row, field, group, switch_row
 import gtk4_appearance
 from gtk4_appearance import (
     DELETESCAPE_THEME, DELETESCAPE_DARK_THEME, DELETESCAPE_THEMES,
@@ -640,8 +640,10 @@ class SettingsWindow(Handy.ApplicationWindow):
         )
         reset_colors_row.set_activatable_widget(reset_colors)
         config = load_config()
+        nana = group(page, "Nana")
+        self._add_nana_wordmark(nana, config)
         banners_only = switch_row(
-            group(page, "Nana"), tr("Hide apps without banners"), config.get("nana_banners_only", False),
+            nana, tr("Hide apps without banners"), config.get("nana_banners_only", False),
         )
         banners_only.connect("notify::active", self._on_advanced_switch, "nana_banners_only",
                              tr("Could not save the Nana setting."))
@@ -693,6 +695,40 @@ class SettingsWindow(Handy.ApplicationWindow):
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll.add(page)
         self._stack.add_titled(scroll, "advanced", tr("Advanced"))
+
+    def _add_nana_wordmark(self, nana, config):
+        mode = choice_row(nana, tr("Wordmark"), [
+            ("nana", "Nana"),
+            ("libitina", "LibitinaOS"),
+            ("custom", tr("Custom text (standard)")),
+            ("custom_medium", tr("Custom text (Inclusive Sans Medium)")),
+        ], active=config["nana_wordmark"])
+        entry = field(nana, tr("Custom text"), Gtk.Entry(text=config["nana_custom_text"]))
+        save = Gtk.Button(label=tr("Save wordmark"))
+        row = action_row(nana, tr("Restart Nana to apply."), suffix=save)
+        row.set_activatable_widget(save)
+
+        def update(*_args):
+            row.set_title(tr("Restart Nana to apply."))
+            custom = mode.get_active_id() in ("custom", "custom_medium")
+            entry.set_sensitive(custom)
+            save.set_sensitive(not custom or bool(entry.get_text().strip()))
+
+        def apply(*_args):
+            try:
+                current = load_config()
+                current["nana_wordmark"] = mode.get_active_id()
+                current["nana_custom_text"] = entry.get_text().strip()
+                save_config(current)
+            except (OSError, ValueError) as exc:
+                self._show_appearance_error(tr("Could not save the Nana setting."), exc)
+            else:
+                row.set_title(tr("Saved. Restart Nana to apply."))
+
+        mode.connect("notify::selected-index", update)
+        entry.connect("changed", update)
+        save.connect("clicked", apply)
+        update()
 
     def _on_advanced_switch(self, switch, _pspec, key, error_message) -> None:
         enabled = switch.get_active()

@@ -38,6 +38,21 @@ class AppSettingsTests(unittest.TestCase):
         config_patch.start()
         self.addCleanup(config_patch.stop)
 
+    def test_nana_wordmark(self):
+        config = settings.load_config()
+        self.assertEqual(config["nana_wordmark"], "libitina")
+        config.update(nana_wordmark="custom_medium", nana_custom_text="テレビ")
+        settings.save_config(config)
+        loaded = settings.load_config()
+        self.assertEqual(loaded["nana_wordmark"], "custom_medium")
+        self.assertEqual(loaded["nana_custom_text"], "テレビ")
+        config.update(nana_wordmark="unknown", nana_custom_text=42)
+        with self.assertRaises(ValueError):
+            settings.save_config(config)
+        self.path.write_text(json.dumps(config))
+        self.assertEqual(settings.load_config()["nana_wordmark"], "libitina")
+        self.assertEqual(settings.load_config()["nana_custom_text"], "")
+
     def test_nana_banners_only(self):
         config = settings.load_config()
         self.assertFalse(config["nana_banners_only"])
