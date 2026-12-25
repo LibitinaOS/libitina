@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """GTK authentication agent for the current Yui login session."""
 
+import locale
 import os
 import pwd
 import signal
@@ -21,8 +22,25 @@ except (ImportError, ValueError) as exc:
 from gi.repository import Gio, GLib, Gtk, Polkit, PolkitAgent
 
 
-def auth_error(code, message):
-    return GLib.Error.new_literal(Polkit.Error.quark(), message, code)
+AGENT_PATH = "/org/libitina/Yui/AuthenticationAgent"
+AGENT_INTERFACE = Gio.DBusNodeInfo.new_for_xml("""
+<node>
+  <interface name="org.freedesktop.PolicyKit1.AuthenticationAgent">
+    <method name="BeginAuthentication">
+      <arg type="s" direction="in"/>
+      <arg type="s" direction="in"/>
+      <arg type="s" direction="in"/>
+      <arg type="a{ss}" direction="in"/>
+      <arg type="s" direction="in"/>
+      <arg type="a(sa{sv})" direction="in"/>
+    </method>
+    <method name="CancelAuthentication">
+      <arg type="s" direction="in"/>
+    </method>
+  </interface>
+</node>
+""").interfaces[0]
+ERROR_PREFIX = "org.freedesktop.PolicyKit1.Error."
 
 
 def username(identity):
@@ -34,14 +52,13 @@ def username(identity):
 
 
 class AuthenticationPrompt:
-    def __init__(self, agent, task, message, identities, cookie):
+    def __init__(self, agent, invocation, message, identities, cookie):
         self.agent = agent
-        self.task = task
+        self.invocation = invocation
         self.identities = identities
         self.cookie = cookie
         self.session = None
         self.finished = False
-        self.cancel_handler = 0
 
         self.dialog = Gtk.Dialog(title="Authentication required", modal=True)
         self.dialog.set_default_size(400, -1)
@@ -75,16 +92,10 @@ class AuthenticationPrompt:
         content.pack_start(self.status, False, False, 0)
 
     def start(self):
-        cancellable = self.task.get_cancellable()
-        if cancellable is not None:
-            # Marshal cancellation into GTK and disconnect outside the signal.
-            self.cancel_handler = cancellable.connect(lambda *_: GLib.idle_add(self.cancel))
-            if cancellable.is_cancelled():
-                self.cancel()
-                return
         self.dialog.show_all()
         self.start_session()
-        self.dialog.present()
+        if not self.finished:
+            self.dialog.present()
 
     def start_session(self, *_args):
         self.stop_session()
@@ -147,68 +158,98 @@ class AuthenticationPrompt:
             session.cancel()
 
     def cancel(self):
-        self.finish(auth_error(Polkit.Error.CANCELLED, "Authentication cancelled"))
+        self.finish(cancelled=True)
 
-    def finish(self, error=None):
+    def finish(self, cancelled=False):
         if self.finished:
             return
         self.finished = True
-        if self.cancel_handler:
-            self.task.get_cancellable().disconnect(self.cancel_handler)
         self.stop_session()
         self.entry.set_text("")
         self.dialog.destroy()
         self.agent.prompt = None
-        if error is None:
-            self.task.return_boolean(True)
+        if cancelled:
+            self.invocation.return_dbus_error(ERROR_PREFIX + "Cancelled", "Authentication cancelled")
         else:
-            self.task.return_error(error)
+            self.invocation.return_value(None)
 
 
-class Agent(PolkitAgent.Listener):
-    def __init__(self):
-        super().__init__()
+class Agent:
+    def __init__(self, authority):
+        self.authority = authority
+        self.owner = authority.get_owner()
         self.prompt = None
 
-    def do_initiate_authentication(self, _action_id, message, _icon, _details,
-                                   cookie, identities, cancellable, callback, data):
-        task = Gio.Task.new(self, cancellable, callback, data)
-        if task.return_error_if_cancelled():
+    def handle_call(self, _bus, sender, _path, _interface, method, parameters, invocation):
+        if sender != self.owner or sender != self.authority.get_owner():
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.AccessDenied",
+                                         "Only the Polkit authority may request authentication")
             return
-        users = [identity for identity in identities if isinstance(identity, Polkit.UnixUser)]
-        if not users:
-            task.return_error(auth_error(Polkit.Error.NOT_SUPPORTED, "No user accounts to authenticate"))
-        elif self.prompt is not None:
-            task.return_error(auth_error(Polkit.Error.FAILED, "Another authentication request is active"))
-        else:
-            self.prompt = AuthenticationPrompt(self, task, message, users, cookie)
-            self.prompt.start()
 
-    def do_initiate_authentication_finish(self, result):
-        return result.propagate_boolean()
+        if method == "CancelAuthentication":
+            (cookie,) = parameters.unpack()
+            if self.prompt is not None and self.prompt.cookie == cookie:
+                self.prompt.cancel()
+            invocation.return_value(None)
+            return
+
+        if self.prompt is not None:
+            invocation.return_dbus_error(ERROR_PREFIX + "Failed", "Another authentication request is active")
+            return
+
+        _action, message, _icon, _details, cookie, identities = parameters.unpack()
+        users = [Polkit.UnixUser.new(details["uid"]) for kind, details in identities
+                 if kind == "unix-user"]
+        if not users:
+            invocation.return_dbus_error(ERROR_PREFIX + "NotSupported", "No user accounts to authenticate")
+            return
+
+        self.prompt = AuthenticationPrompt(self, invocation, message, users, cookie)
+        self.prompt.start()
 
 
 def main():
     if not Gtk.init_check()[0]:
         print("Yui Polkit agent: no GTK display", file=sys.stderr)
         return 0
-    agent = Agent()
+    registration = 0
     try:
         subject = Polkit.UnixSession.new_for_process_sync(os.getpid(), None)
-        registration = agent.register(0, subject, "/org/libitina/Yui/AuthenticationAgent")
+        authority = Polkit.Authority.get_sync(None)
+        agent = Agent(authority)
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        # Reply over D-Bus directly. PyGObject drops the native callback data
+        # passed to PolkitAgent.Listener's authentication virtual method.
+        registration = bus.register_object(AGENT_PATH, AGENT_INTERFACE, agent.handle_call, None, None)
+        authority.register_authentication_agent_sync(
+            subject, locale.setlocale(locale.LC_MESSAGES), AGENT_PATH, None)
     except GLib.Error as exc:
+        if registration:
+            bus.unregister_object(registration)
         print(f"Yui Polkit agent: {exc.message}", file=sys.stderr)
         return 0
 
+    def owner_changed(*_args):
+        if authority.get_owner() != agent.owner:
+            Gtk.main_quit()
+
+    authority.connect("notify::owner", owner_changed)
     for signum in (signal.SIGINT, signal.SIGTERM):
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signum, Gtk.main_quit)
     try:
-        Gtk.main()
+        if authority.get_owner() == agent.owner:
+            Gtk.main()
     finally:
         if agent.prompt is not None:
             agent.prompt.cancel()
-        PolkitAgent.Listener.unregister(registration)
-    return 0
+        try:
+            if authority.get_owner() == agent.owner:
+                authority.unregister_authentication_agent_sync(subject, AGENT_PATH, None)
+        except GLib.Error as exc:
+            print(f"Yui Polkit agent: {exc.message}", file=sys.stderr)
+        finally:
+            bus.unregister_object(registration)
+    return int(authority.get_owner() != agent.owner)
 
 
 if __name__ == "__main__":
