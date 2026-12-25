@@ -108,6 +108,8 @@ packages=(
     python3-gi-cairo
     python3-pywayland
     python3-systemd
+    python3-flask
+    python3-zeroconf
 )
 
 echo "Installing Labwc and Yui dependencies..."
