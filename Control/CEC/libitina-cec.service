@@ -1,0 +1,13 @@
+[Unit]
+Description=LibitinaOS HDMI-CEC remote and TV wake
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/share/libitina/cec/main.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
