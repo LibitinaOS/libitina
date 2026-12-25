@@ -67,6 +67,8 @@ interface name (`desktop`, `mobile`, `tv`, or `watch`). For example, running
 `tv.py --windowed` sets `YUI_INTERFACE=tv` even when the configured shell is
 `desktop`. D-Bus-only activation may use the service manager’s environment.
 
+### TV shell (Nana)
+
 In TV mode, Nana shows a bouncing white “Ranboo” on black after two minutes
 of session-wide inactivity. Press a key, click, touch the screen, or move the
 pointer to dismiss it. This requires Wayland `ext_idle_notifier_v1` support.
@@ -98,6 +100,11 @@ replaces the grid in the same pane. Press Right to focus its controls or Back to
 return to Home, where the grid reappears. Back on Home minimizes the
 launcher, and Super brings it back in the YuiHirasawa Labwc session. Press F11 to
 toggle fullscreen or run `python3 YuiHirasawa/tv.py --windowed` to preview the layout.
+
+Launch [Forum](../Applications/Production/Yui/Forum/Readme.md) from Nana for a
+fullscreen browser with directional navigation and an on-screen keyboard. On
+Raspberry Pi, see the [HDMI-CEC setup guide](../Control/CEC/README.md) to use
+your TV remote with Nana and Forum.
 
 ### Watch shell
 

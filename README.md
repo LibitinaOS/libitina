@@ -28,6 +28,22 @@ Alpine is the base of Nura, and is itself a very minimal Linux distro. Currently
 # YuiHirasawa, the shell
 YuiHirasawa is the main shell of the system, responsible for the desktop wallpaper, application launcher, control center, etc.
 
+Nana, Yui's TV mode, provides a remote-friendly app grid and a screensaver that
+starts after two minutes of idle time. See the [Yui shell documentation](YuiHirasawa/README.md)
+for TV controls, banner settings, and playback inhibition. Raspberry Pi users
+can also set up an [HDMI-CEC remote](Control/CEC/README.md).
+
+## Forum
+
+[Forum](Applications/Production/Yui/Forum/Readme.md) is LibitinaOS's experimental web
+browser. Launch it from Nana to open the fullscreen TV interface with directional
+navigation and an on-screen keyboard.
+
+## Project documentation
+
+The [LibitinaOS system overview](Documentation/LibitinaOS%20Documentation.docx)
+covers the shell, applications, and build and installation tools.
+
 # Velocity
 Velocity is the system feature flag store, used to allow experimental options to be turned off/on without modifying the system.
 
