@@ -25,6 +25,12 @@ import tv_screensaver as saver
 
 
 class ScreenSaverTests(unittest.TestCase):
+    def test_idle_bindings_without_packaged_extension(self):
+        with patch.dict(sys.modules, {"pywayland.protocol.ext_idle_notify_v1": None}):
+            notifier = saver._idle_notifier()
+        self.assertEqual(notifier.name, "ext_idle_notifier_v1")
+        self.assertTrue(hasattr(notifier.proxy_class, "get_idle_notification"))
+
     def test_media(self):
         for status, metadata, expected in (
             ("Paused", {"xesam:url": "file:///film.mp4"}, False),

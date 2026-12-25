@@ -36,6 +36,41 @@ IDLE_MS = 5_000  # Temporary debug timeout. Normally 120_000 ms.
 SAVER_BUS = "org.freedesktop.ScreenSaver"
 
 
+# Some distributions ship PyWayland with only the core Wayland bindings.
+# Version 1 tracks session idle time and respects compositor inhibitors.
+IDLE_PROTOCOL_XML = """
+<protocol name="ext_idle_notify_v1">
+  <interface name="ext_idle_notifier_v1" version="1">
+    <request name="destroy" type="destructor"/>
+    <request name="get_idle_notification">
+      <arg name="id" type="new_id" interface="ext_idle_notification_v1"/>
+      <arg name="timeout" type="uint"/>
+      <arg name="seat" type="object" interface="wl_seat"/>
+    </request>
+  </interface>
+  <interface name="ext_idle_notification_v1" version="1">
+    <request name="destroy" type="destructor"/>
+    <event name="idled"/>
+    <event name="resumed"/>
+  </interface>
+</protocol>
+"""
+
+
+def _idle_notifier():
+    try:
+        from pywayland.protocol.ext_idle_notify_v1 import ExtIdleNotifierV1
+    except ImportError:
+        from backend import WaylandWindowCollector
+        ExtIdleNotifierV1 = WaylandWindowCollector._generate_protocol_class(
+            IDLE_PROTOCOL_XML, "ext_idle_notify_v1", "ExtIdleNotifierV1",
+            ("ext_idle_notifier_v1", "ext_idle_notification_v1"),
+        )
+        if ExtIdleNotifierV1 is None:
+            raise RuntimeError("PyWayland cannot load or generate ext_idle_notify_v1")
+    return ExtIdleNotifierV1
+
+
 def playing_video(props):
     if props.get("PlaybackStatus") != "Playing":
         return False
@@ -169,8 +204,9 @@ class ScreenSaver:
 
     def _connect_idle(self):
         from pywayland.client import Display
-        from pywayland.protocol.ext_idle_notify_v1 import ExtIdleNotifierV1
         from pywayland.protocol.wayland import WlSeat
+
+        ExtIdleNotifierV1 = _idle_notifier()
 
         self.display = Display()
         self.display.connect()
