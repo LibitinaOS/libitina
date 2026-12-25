@@ -24,6 +24,11 @@ Apps that open local files can declare their supported `MimeType` values and set
 `X-LibitinaOS-OpenFiles=true` in `app.desktop`. The installer adds `%F` to the
 generated `Exec` field so the desktop can pass multiple paths to `launch.sh`.
 
+An app can include an optional `AdditionalFiles.json` object. Each key is a
+file path relative to the installed app directory, and its value is a source
+file path relative to the repository root. For example, Resonance uses
+`{"cookiezi_cast.py": "Cookiezi/cookiezi_cast.py"}` to bundle its casting client.
+
 Run `python3 Applications/install.py` from the repository root to install or
 update applications for the current user. To install only Yui applications, use
 `python3 Applications/install.py --environment Yui`. The installer bundles

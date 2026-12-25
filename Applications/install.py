@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import stat
@@ -33,22 +34,6 @@ from pathlib import Path
 
 KINDS = ("Internal", "Production")
 ENVIRONMENTS = ("Global", "Phosh", "Yui")
-# Repository files needed alongside an installed application's own payload.
-SHARED_FILES = {
-    "YuiSettings": {
-        "displays.py": "YuiHirasawa/displays.py",
-        "settings.py": "YuiHirasawa/settings.py",
-        "yui_i18n.py": "YuiHirasawa/yui_i18n.py",
-        "velocity.py": "Velocity/velocity.py",
-        "legal/LICENSE": "LICENSE",
-        "legal/OpenWidgets/nws-ez/LICENSE": "OpenWidgets/nws-ez/LICENSE",
-        "legal/Fonts/InclusiveSans/OPL.txt": "Fonts/InclusiveSans/OPL.txt",
-        "legal/YuiHirasawa/assets/icons/backgrounds/README.md":
-            "YuiHirasawa/assets/icons/backgrounds/README.md",
-    },
-    "NotifyTester": {"playground.py": "Applications/Internal/playground.py"},
-    "FeedbackTest": {"playground.py": "Applications/Internal/playground.py"},
-}
 
 
 @dataclass(frozen=True)
@@ -163,6 +148,32 @@ def make_desktop_entry(template: str, app_directory: Path, *, has_banner: bool =
     return "\n".join(result) + "\n"
 
 
+def read_additional_files(source: Path, repository: Path) -> tuple[tuple[Path, str], ...]:
+    """Read an optional map of payload paths to repository files."""
+    manifest = source / "AdditionalFiles.json"
+    try:
+        entries = json.loads(manifest.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return ()
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{manifest.name}: {error}") from error
+    if not isinstance(entries, dict):
+        raise ValueError(f"{manifest.name} must contain an object of destination and source paths")
+
+    files = []
+    for destination, filename in entries.items():
+        if not isinstance(filename, str):
+            raise ValueError(f"{manifest.name}: source for {destination!r} must be a path string")
+        for path in (Path(destination), Path(filename)):
+            if path == Path(".") or path.is_absolute() or ".." in path.parts:
+                raise ValueError(f"{manifest.name}: expected a relative file path, got {str(path)!r}")
+        origin = (repository / filename).resolve()
+        if not origin.is_relative_to(repository) or not origin.is_file():
+            raise ValueError(f"{manifest.name}: {filename!r} must name a file in the repository")
+        files.append((origin, destination))
+    return tuple(files)
+
+
 def replace_directory(
     source: Path, destination: Path, shared_files: tuple[tuple[Path, str], ...] = (),
     *, directory_mode: int = 0o700,
@@ -174,8 +185,11 @@ def replace_directory(
     backup = staging_root / "previous"
     try:
         shutil.copytree(source, staged, symlinks=True)
+        staged_root = staged.resolve()
         for shared_file, relative_target in shared_files:
             target = staged / relative_target
+            if not target.resolve().is_relative_to(staged_root):
+                raise ValueError(f"Additional file destination escapes the app directory: {relative_target}")
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(shared_file, target)
         launcher = staged / "launch.sh"
@@ -261,10 +275,7 @@ def install(application: Application, user_data: Path, *, system: bool = False) 
         template, install_directory.resolve(), has_banner=(application.source / "banner.png").is_file()
     )
     repository = Path(__file__).resolve().parent.parent
-    shared_files = tuple(
-        (repository / filename, target)
-        for target, filename in SHARED_FILES.get(application.app_id, {}).items()
-    )
+    shared_files = read_additional_files(application.source, repository)
     catalogs = (repository / "Locale").glob(f"*/{application.app_id.lower()}.json")
     shared_files += tuple((path, str(path.relative_to(repository))) for path in catalogs)
     directory_mode = 0o755 if system else 0o700
