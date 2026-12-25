@@ -36,6 +36,7 @@ from power_menu import create_power_menu
 from settings import load_config
 from shell_widgets import ClockLabel, application_icon, attach_application_menu, launch_from_launcher
 from wallpaper import Wallpaper
+from tv_screensaver import ScreenSaver
 
 
 CSS = b"""
@@ -246,6 +247,7 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
         if not windowed:
             self.fullscreen()
         self._launcher_control = LauncherControl(self)
+        self._screensaver = ScreenSaver()
         self._lock_watch = LockStateMonitor(self._set_locked)
 
     def _app_tiles(self):
@@ -427,6 +429,7 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
 
     def _set_locked(self, locked):
         self._locked = locked
+        self._screensaver.set_locked(locked)
         self._gear.set_sensitive(not locked)
         self._power.set_sensitive(not locked)
         if locked:
@@ -452,6 +455,7 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
         if self._resize_source is not None:
             GLib.source_remove(self._resize_source)
         self._launcher_control.close()
+        self._screensaver.close()
         self._lock_watch.close()
 
 

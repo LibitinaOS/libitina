@@ -63,6 +63,18 @@ interface name (`desktop`, `mobile`, `tv`, or `watch`). For example, running
 `tv.py --windowed` sets `YUI_INTERFACE=tv` even when the configured shell is
 `desktop`. D-Bus-only activation may use the service manager’s environment.
 
+In TV mode, Nana shows a bouncing white “Ranboo” on black after two minutes
+of session-wide inactivity. Press a key, click, touch the screen, or move the
+pointer to dismiss it. This requires Wayland `ext_idle_notifier_v1` support.
+Nana honors compositor idle inhibitors, logind idle locks, and GNOME session
+idle inhibitors. When available, it owns `org.freedesktop.ScreenSaver` to
+handle apps' `Inhibit` and `UnInhibit` requests.
+
+Nana checks all playing MPRIS players for video using media type metadata
+and URL extensions. Paused media, audio, and unidentified streams do not
+block the screensaver on their own. Video players that omit this information
+should request idle inhibition during playback.
+
 In **Yui Settings → Advanced → Nana → Wordmark**, choose Nana,
 LibitinaOS in Inclusive Sans Medium (the default), or custom text in either style.
 Select **Save wordmark** and restart Nana to update the header.
