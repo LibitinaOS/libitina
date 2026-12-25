@@ -90,6 +90,17 @@
       ]
     },
     {
+      "id": "nana_launch_cookiezi",
+      "name": "Start Cookiezi in Nana",
+      "description": "Starts the Cookiezi casting receiver when Yui starts in Nana (TV) mode.",
+      "default": "disabled",
+      "choices": [
+        {"id": "default", "name": "Default"},
+        {"id": "enabled", "name": "Enabled"},
+        {"id": "disabled", "name": "Disabled"}
+      ]
+    },
+    {
       "id": "enable_lille_config",
       "name": "Show Lille settings",
       "description": "Shows the Lille page in Yui Settings.",

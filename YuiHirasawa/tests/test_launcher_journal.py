@@ -28,6 +28,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import launcher
+from settings import DEFAULT_CONFIG, SHELL_OPTIONS
 
 
 class JournalTests(unittest.TestCase):
@@ -37,7 +38,8 @@ class JournalTests(unittest.TestCase):
                     patch.object(sys, "argv", ["launcher.py", "--worker"]), \
                     patch.object(launcher, "connect_journal"), \
                     patch.object(launcher, "prepare_clients"), \
-                    patch.object(launcher, "load_config", return_value={"squeekboard_enabled": enabled}), \
+                    patch.object(launcher, "load_config",
+                                 return_value=dict(DEFAULT_CONFIG, squeekboard_enabled=enabled)), \
                     patch.object(launcher, "supervise", return_value=0) as supervise:
                 self.assertEqual(launcher.main(), 0)
                 commands = supervise.call_args.args[0]
@@ -59,7 +61,7 @@ class JournalTests(unittest.TestCase):
                     patch.object(sys, "argv", ["launcher.py", "--worker"]), \
                     patch.object(launcher, "connect_journal"), \
                     patch.object(launcher, "prepare_clients"), \
-                    patch.object(launcher, "load_config", return_value={"squeekboard_enabled": False}), \
+                    patch.object(launcher, "load_config", return_value=DEFAULT_CONFIG), \
                     patch.object(Path, "read_bytes", side_effect=[compatible]), \
                     patch.object(launcher, "supervise", return_value=0) as supervise:
                 self.assertEqual(launcher.main(), 0)
@@ -70,6 +72,26 @@ class JournalTests(unittest.TestCase):
                 if is_pi:
                     self.assertEqual(commands["EbenEvergarden"],
                                      [sys.executable, str(launcher.ROOT / "EbenEvergarden" / "main.py")])
+
+    def test_worker_starts_cookiezi_only_in_nana_with_flag_enabled(self):
+        for shell in SHELL_OPTIONS:
+            for choice in ("disabled", "enabled"):
+                with self.subTest(shell=shell, choice=choice), \
+                        patch.object(sys, "argv", ["launcher.py", "--worker"]), \
+                        patch.object(launcher, "connect_journal"), \
+                        patch.object(launcher, "prepare_clients"), \
+                        patch.object(launcher, "load_config", return_value=dict(DEFAULT_CONFIG, shell=shell)), \
+                        patch.object(launcher, "get_choice", return_value=choice) as get_choice, \
+                        patch.object(launcher, "supervise", return_value=0) as supervise:
+                    self.assertEqual(launcher.main(), 0)
+                    commands = supervise.call_args.args[0]
+                    if shell == "tv":
+                        get_choice.assert_called_once_with("nana_launch_cookiezi")
+                    if shell == "tv" and choice == "enabled":
+                        self.assertEqual(commands["Cookiezi"],
+                                         [sys.executable, str(launcher.ROOT.parent / "Cookiezi" / "main.py")])
+                    else:
+                        self.assertNotIn("Cookiezi", commands)
 
     def test_drnaomi_stops_after_fifteen_attempts(self):
         for failure in (None, FileNotFoundError()):

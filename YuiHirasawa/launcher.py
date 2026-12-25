@@ -30,6 +30,7 @@ import time
 import uuid
 
 from settings import load_config
+from velocity import get_choice
 
 ROOT = Path(__file__).resolve().parent
 RESTART_DELAY = 1.0
@@ -192,13 +193,16 @@ def main():
         return run_session()
     prepare_clients()
     if args.worker:
+        config = load_config()
         commands = {name: [sys.executable, str(ROOT / name)]
                     for name in ("notification.py", "main.py", "displays.py", "polkit_agent.py")}
         commands["DrNaomi"] = [sys.executable, str(ROOT.parent / "DrNaomi" / "main.py")]
         if is_raspberry_pi():
             commands["EbenEvergarden"] = [sys.executable, str(ROOT / "EbenEvergarden" / "main.py")]
-        if load_config()["squeekboard_enabled"]:
+        if config["squeekboard_enabled"]:
             commands["squeekboard"] = ["squeekboard"]
+        if config["shell"] == "tv" and get_choice("nana_launch_cookiezi") == "enabled":
+            commands["Cookiezi"] = [sys.executable, str(ROOT.parent / "Cookiezi" / "main.py")]
         return supervise(commands)
 
     # Hold the lock in the supervisor so a restarted worker cannot race autostart.
