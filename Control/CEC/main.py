@@ -23,8 +23,10 @@ import argparse
 import fcntl
 import os
 from pathlib import Path
-import selectors
 import re
+import selectors
+import signal
+import sys
 import struct
 import subprocess
 import time
@@ -42,6 +44,11 @@ KEYMAP = {
     0x09: 139,  # Device root menu -> Menu
     0x0D: 1,  # Back -> Escape
     0x11: 139,  # Context menu -> Menu
+    0x2C: 125,  # Samsung Exit (CEC Clear) -> Left Super
+    0x71: 59,  # Blue -> F1
+    0x72: 60,  # Red -> F2
+    0x73: 61,  # Green -> F3
+    0x74: 62,  # Yellow -> F4
     **{0x20 + digit: code for digit, code in enumerate((11, 2, 3, 4, 5, 6, 7, 8, 9, 10))},
 }
 
@@ -68,8 +75,34 @@ def find_adapter(paths):
     return None
 
 
+class SelectHold:
+    """Samsung sends Select once, then Release even for a multi-second hold."""
+
+    def __init__(self, device):
+        self.device = device
+        self.deadline = None
+        # Avoid rc-core's early key-up. CEC Enter (0x2b) keeps KEY_ENTER
+        # advertised by the same input device while Select is unmapped.
+        fcntl.ioctl(device.fd, EVIOCSKEYCODE, struct.pack("II", 0, 0))
+
+    def update(self, pressed):
+        if pressed != (self.deadline is not None):
+            self.device.write(1, KEYMAP[0], int(pressed))
+            self.device.syn()
+        # A lost release must not leave the focused app repeating forever.
+        self.deadline = time.monotonic() + 10 if pressed else None
+
+    def close(self):
+        try:
+            self.update(False)
+            fcntl.ioctl(self.device.fd, EVIOCSKEYCODE, struct.pack("II", 0, KEYMAP[0]))
+        finally:
+            self.device.close()
+
+
 class Playback:
     def __init__(self, path, address):
+        self.select_hold = None
         self.path = path
         self.address = address
         self.route = ".".join(f"{address:04x}")
@@ -114,6 +147,8 @@ class Playback:
         if len(message) < 2:
             return
         source, opcode = message[0] >> 4, message[1]
+        if self.select_hold and opcode in (0x44, 0x45, 0x36):
+            self.select_hold.update(opcode == 0x44 and message[2:3] == b"\x00")
         if opcode == 0x8f:  # Give Device Power Status
             ctl(self.path, "-s", "-t", str(source), "--report-power-status", "pwr-state=on")
         elif opcode == 0x8d:  # Menu Request
@@ -133,6 +168,19 @@ class Playback:
                 self.announce()
 
 
+def remote_rule():
+    """Expose the remapped keys before libinput caches device capabilities."""
+    from evdev import ecodes
+
+    fields = ['ACTION=="add"', 'SUBSYSTEM=="input"', 'KERNEL=="event*"',
+              'ATTRS{name}=="vc4-hdmi-[0-9]*"', 'ATTRS{phys}=="vc4-hdmi-*/input0"']
+    for scan, code in sorted(KEYMAP.items()):
+        name = ecodes.KEY[code].removeprefix("KEY_").lower()
+        fields.append(f'ENV{{KEYBOARD_KEY_{scan:x}}}="{name}"')
+    fields.append('IMPORT{builtin}="keyboard"')
+    return ", ".join(fields)
+
+
 def map_remote(device):
     for scan, key in KEYMAP.items():
         current = fcntl.ioctl(device.fd, EVIOCGKEYCODE, struct.pack("II", scan, 0))
@@ -140,7 +188,7 @@ def map_remote(device):
             fcntl.ioctl(device.fd, EVIOCSKEYCODE, struct.pack("II", scan, key))
 
 
-def discover(selector, seen):
+def discover(selector, seen, playback):
     from evdev import InputDevice, ecodes, list_devices
 
     paths = set(list_devices())
@@ -153,6 +201,10 @@ def discover(selector, seen):
         try:
             if re.fullmatch(r"vc4-hdmi-\d+", device.name):
                 map_remote(device)
+                parent = Path("/sys/class/input", Path(path).name, "device/device/device")
+                if (parent / playback.path.name).exists() and playback.select_hold is None:
+                    playback.select_hold = SelectHold(device)
+                    device = None
             else:
                 keys = device.capabilities().get(ecodes.EV_KEY, [])
                 if ecodes.KEY_A in keys or ecodes.KEY_UP in keys or ecodes.BTN_GAMEPAD in keys:
@@ -178,12 +230,18 @@ def serve(playback):
                 if now >= refresh:
                     if physical_address(playback.device.fileno()) != playback.address:
                         return
-                    discover(selector, seen)
+                    discover(selector, seen, playback)
                     refresh = now + 2
                 if playback.retry is not None and now >= playback.retry:
                     playback.retry = None
                     playback.announce()
                 deadline = min(refresh, playback.retry or refresh)
+                hold = playback.select_hold
+                if hold and hold.deadline is not None:
+                    if now >= hold.deadline:
+                        hold.update(False)
+                    else:
+                        deadline = min(deadline, hold.deadline)
                 for key, _ in selector.select(max(0, deadline - time.monotonic())):
                     if key.fileobj is playback.device:
                         playback.receive()
@@ -198,6 +256,8 @@ def serve(playback):
                     if any(event.type == ecodes.EV_KEY and event.value == 1 for event in events):
                         playback.key_pressed(time.monotonic())
         finally:
+            if playback.select_hold:
+                playback.select_hold.close()
             for key in selector.get_map().values():
                 if key.fileobj is not playback.device:
                     key.fileobj.close()
@@ -207,7 +267,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", type=Path, help="Use a specific adapter such as /dev/cec0")
     parser.add_argument("--activate", action="store_true", help="Wake the TV and select the Pi once")
+    parser.add_argument("--udev-rule", action="store_true", help="Print the HDMI remote key mapping rule")
     args = parser.parse_args()
+    if args.udev_rule:
+        print(remote_rule())
+        return
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     while True:
         adapter = find_adapter([args.device] if args.device else sorted(Path("/dev").glob("cec[0-9]*")))
         if adapter:
