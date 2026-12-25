@@ -1,0 +1,1222 @@
+#!/usr/bin/env python3
+"""Resonance — a local GTK 3 music and video player."""
+import json
+import os
+import random
+import sys
+import threading
+from pathlib import Path
+
+import gi
+for namespace, version in (
+    ("Gtk", "3.0"), ("Gdk", "3.0"), ("Handy", "1"),
+    ("Gst", "1.0"), ("GstPbutils", "1.0"),
+):
+    gi.require_version(namespace, version)
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gst, GstPbutils, Gtk, Handy, Pango
+
+APP_ID = "org.libitina.Resonance"
+CONFIG = Path(GLib.get_user_config_dir()) / "resonance"
+CACHE = Path(GLib.get_user_cache_dir()) / "resonance"
+AUDIO = {".mp3", ".flac", ".wav", ".ogg", ".oga", ".opus", ".m4a", ".aac",
+         ".wma", ".aiff", ".aif", ".alac", ".ape", ".mka", ".mod", ".it",
+         ".xm", ".s3m", ".mid", ".midi", ".ac3"}
+VIDEO = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".wmv", ".m4v", ".mpeg",
+         ".mpg", ".ts", ".m2ts", ".ogv", ".3gp", ".flv", ".vob"}
+SUPPORTED = AUDIO | VIDEO
+
+CSS = """
+@define-color resonance_accent @theme_selected_bg_color;
+@define-color resonance_accent_fg @theme_selected_fg_color;
+@define-color resonance_surface mix(@theme_bg_color, @theme_fg_color, 0.04);
+@define-color resonance_border mix(@theme_bg_color, @theme_fg_color, 0.14);
+
+.resonance {
+    background-color: @theme_bg_color;
+    color: @theme_fg_color;
+}
+
+.res-header {
+    background: @theme_bg_color;
+    border-bottom: 1px solid @resonance_border;
+    padding: 7px;
+}
+
+.sidebar {
+    background: shade(@theme_bg_color, 0.94);
+    padding: 13px 9px;
+    border-right: 1px solid @resonance_border;
+}
+
+.sidebar row {
+    border-radius: 9px;
+    margin: 2px 0;
+    padding: 10px 12px;
+}
+
+.sidebar row:selected {
+    background: alpha(@resonance_accent, 0.20);
+    color: @theme_fg_color;
+}
+
+.sidebar row:hover {
+    background: alpha(@theme_fg_color, 0.07);
+}
+
+.sidebar row:selected:hover {
+    background: alpha(@resonance_accent, 0.30);
+}
+
+.section-title {
+    font-size: 28px;
+    font-weight: 700;
+}
+
+.subtitle {
+    color: mix(@theme_fg_color, @theme_bg_color, 0.28);
+}
+
+.library-header {
+    padding: 22px 25px 14px;
+}
+
+.transport {
+    background-color: shade(@theme_bg_color, 0.95);
+    border-top: 1px solid @resonance_border;
+    padding: 11px 17px;
+}
+
+.transport button {
+    border-radius: 99px;
+    padding: 9px;
+}
+
+.transport .play {
+    background: @resonance_accent;
+    color: @resonance_accent_fg;
+    border: none;
+    min-width: 33px;
+    min-height: 33px;
+}
+
+.transport .play:hover {
+    background: shade(@resonance_accent, 1.15);
+}
+
+.transport .play:active {
+    background: shade(@resonance_accent, 0.85);
+}
+
+.transport button:checked {
+    color: @resonance_accent;
+}
+
+scale highlight {
+    background-color: @resonance_accent;
+}
+
+.art {
+    background: mix(@theme_bg_color, @resonance_accent, 0.12);
+    border-radius: 18px;
+    color: @resonance_accent;
+}
+
+.now-title {
+    font-size: 24px;
+    font-weight: 700;
+}
+
+.video-stage {
+    background-color: #000000;
+}
+
+.small-art {
+    background-color: mix(@theme_bg_color, @resonance_accent, 0.12);
+    border-radius: 8px;
+    color: @resonance_accent;
+}
+"""
+
+
+def read_json(path, default):
+    try:
+        with path.open(encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    with temporary.open("w", encoding="utf-8") as f:
+        json.dump(value, f, ensure_ascii=False)
+    temporary.replace(path)
+
+
+def fmt(seconds):
+    seconds = max(0, int(seconds or 0))
+    h, remainder = divmod(seconds, 3600)
+    m, s = divmod(remainder, 60)
+    return f"{h}:{m:02}:{s:02}" if h else f"{m}:{s:02}"
+
+
+def default_folders():
+    result = []
+    for kind, fallback in ((GLib.UserDirectory.DIRECTORY_MUSIC, "Music"),
+                           (GLib.UserDirectory.DIRECTORY_VIDEOS, "Videos")):
+        path = GLib.get_user_special_dir(kind) or str(Path.home() / fallback)
+        if path not in result:
+            result.append(path)
+    return result
+
+
+def bare_track(path):
+    p = Path(path)
+    return {"path": str(p), "title": p.stem, "artist": "Unknown artist",
+            "album": "Unknown album", "duration": 0, "video": p.suffix.lower() in VIDEO}
+
+
+def tag_string(tags, key):
+    if tags:
+        try:
+            ok, value = tags.get_string(key)
+            if ok and value:
+                return value
+        except (TypeError, GLib.Error):
+            pass
+    return None
+
+
+def discover(path, discoverer):
+    track = bare_track(path)
+    try:
+        info = discoverer.discover_uri(Path(path).as_uri())
+        tags = [info.get_tags()]
+        tags.extend(s.get_tags() for s in info.get_stream_list())
+        for field, key in (("title", Gst.TAG_TITLE), ("artist", Gst.TAG_ARTIST),
+                           ("album", Gst.TAG_ALBUM)):
+            for t in tags:
+                value = tag_string(t, key)
+                if value:
+                    track[field] = value
+                    break
+        duration = info.get_duration()
+        if duration != Gst.CLOCK_TIME_NONE:
+            track["duration"] = duration / Gst.SECOND
+        streams = info.get_video_streams()
+        if streams or info.get_audio_streams():
+            track["video"] = any(not s.is_image() for s in streams)
+    except (GLib.Error, OSError, TypeError):
+        pass
+    return track
+
+
+def style(widget, name):
+    widget.get_style_context().add_class(name)
+    return widget
+
+
+def label(text="", cls=None, xalign=0):
+    widget = Gtk.Label(label=text, xalign=xalign)
+    if cls:
+        style(widget, cls)
+    return widget
+
+
+def icon(name, size=Gtk.IconSize.BUTTON):
+    return Gtk.Image.new_from_icon_name(name, size)
+
+
+def button(name, tooltip, callback, toggle=False):
+    b = Gtk.ToggleButton() if toggle else Gtk.Button()
+    b.set_image(icon(name))
+    b.set_tooltip_text(tooltip)
+    b.get_accessible().set_name(tooltip)
+    b.set_relief(Gtk.ReliefStyle.NONE)
+    b.connect("toggled" if toggle else "clicked", callback)
+    return b
+
+
+def pack(box, widget, expand=False, end=False):
+    if end:
+        box.pack_end(widget, expand, expand, 0)
+    else:
+        box.pack_start(widget, expand, expand, 0)
+    return widget
+
+
+def vbox(spacing=0):
+    return Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
+
+
+def hbox(spacing=0):
+    return Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=spacing)
+
+
+class PlayerWindow(Handy.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app)
+        self.set_title("Resonance")
+        self.set_default_size(1100, 740)
+        self.set_size_request(660, 420)
+        self.set_icon_name("multimedia-player")
+        style(self, "resonance")
+        self.settings = read_json(CONFIG / "settings.json", {})
+        self.folders = self.settings.get("folders", default_folders())
+        if not isinstance(self.folders, list):
+            self.folders = default_folders()
+        self.extra_files = set(self.settings.get("files", []))
+        self.library = {}
+        self.cache = read_json(CACHE / "library.json", {})
+        self.library = {p: entry["track"] for p, entry in self.cache.items()
+                        if isinstance(entry, dict) and "track" in entry and Path(p).is_file()}
+        self.queue = []
+        self.index = -1
+        self.current = None
+        self.page = "Songs"
+        self.group = None
+        self.scanning = False
+        self.rescan_pending = False
+        self.closing = False
+        self.want_play = False
+        self.dragging = False
+        self.updating = False
+        self.is_fullscreen = False
+        self.sidebar_wanted = True
+        self.repeat = 0
+        self.shuffle_history = []
+        self.shuffle_seen = set()
+        self.duration = 0
+        self.art_found = False
+        self.generation = 0
+        self.error_dialog = None
+
+        self.player = Gst.ElementFactory.make("playbin", "player")
+        self.sink = Gst.ElementFactory.make("gtksink", "embedded-video")
+        if not self.player or not self.sink:
+            raise RuntimeError("GStreamer playbin or gtksink is missing. Install the GTK and base GStreamer plugins.")
+        self.player.set_property("video-sink", self.sink)
+        self.player.set_property("volume", min(1, max(0, float(self.settings.get("volume", .8)))))
+        self.bus = self.player.get_bus()
+        self.bus.add_signal_watch()
+        self.bus.connect("message", self.on_message)
+        self.player.connect("notify::n-video", self.video_changed)
+
+        Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme",
+                                              bool(self.settings.get("dark", True)))
+        self.build()
+        self.connect("key-press-event", self.on_key)
+        self.connect("delete-event", self.on_delete)
+        self.connect("window-state-event", self.on_window_state)
+        self.timer = GLib.timeout_add(250, self.tick)
+        self.show_all()
+        self.navigate("Songs")
+        self.scan()
+
+    def save_settings(self):
+        self.settings.update(folders=self.folders, files=sorted(self.extra_files),
+                             volume=self.player.get_property("volume"))
+        try:
+            write_json(CONFIG / "settings.json", self.settings)
+        except OSError:
+            pass
+
+    def build(self):
+        root = vbox()
+        self.add(root)
+        self.header = style(Handy.HeaderBar(), "res-header")
+        self.header.set_title("Resonance")
+        self.header.set_show_close_button(True)
+        self.header.pack_start(button("open-menu-symbolic", "Toggle navigation", self.toggle_sidebar))
+        self.header.pack_start(button("document-open-symbolic", "Open media files (Ctrl+O)", self.open_dialog))
+        self.header.pack_end(button("view-fullscreen-symbolic", "Fullscreen (F11)", self.toggle_fullscreen))
+        menu = Gtk.MenuButton()
+        menu.set_image(icon("emblem-system-symbolic"))
+        menu.set_relief(Gtk.ReliefStyle.NONE)
+        menu.set_tooltip_text("Settings")
+        pop = Gtk.Popover.new(menu)
+        items = vbox(8)
+        items.set_border_width(12)
+        for title, callback in (("Manage library folders", self.manage_folders),
+                                ("Rescan library", lambda *_: self.scan()),
+                                ("Switch light / dark appearance", self.toggle_theme),
+                                ("About Resonance", self.about)):
+            item = Gtk.Button(label=title)
+            item.set_relief(Gtk.ReliefStyle.NONE)
+            item.connect("clicked", lambda b, cb=callback: (pop.popdown(), cb(b)))
+            pack(items, item)
+        pop.add(items)
+        items.show_all()
+        menu.set_popover(pop)
+        self.header.pack_end(menu)
+        pack(root, self.header)
+
+        body = pack(root, hbox(), True)
+        self.sidebar = style(vbox(12), "sidebar")
+        self.sidebar.set_size_request(190, -1)
+        pack(body, self.sidebar)
+        brand = label("Library", "subtitle")
+        brand.set_margin_start(12)
+        pack(self.sidebar, brand)
+        self.nav = Gtk.ListBox()
+        self.nav.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.nav.set_activate_on_single_click(True)
+        self.nav.get_style_context().add_class("navigation-sidebar")
+        pack(self.sidebar, self.nav)
+        self.nav_rows = {}
+        for name, symbol in (("Songs", "audio-x-generic-symbolic"),
+                             ("Albums", "media-optical-symbolic"),
+                             ("Artists", "avatar-default-symbolic"),
+                             ("Videos", "video-x-generic-symbolic"),
+                             ("Now playing", "media-playback-start-symbolic"),
+                             ("Play queue", "view-list-symbolic")):
+            row = Gtk.ListBoxRow()
+            contents = hbox(10)
+            pack(contents, icon(symbol))
+            pack(contents, label(name), True)
+            row.add(contents)
+            self.nav.add(row)
+            self.nav_rows[name] = row
+        self.nav.connect("row-activated", self.on_nav)
+        self.scan_label = label("Scanning library…", "subtitle")
+        self.scan_label.set_line_wrap(True)
+        self.scan_label.set_margin_start(10)
+        pack(self.sidebar, self.scan_label, end=True)
+        folder_button = Gtk.Button(label="Library folders…")
+        folder_button.set_relief(Gtk.ReliefStyle.NONE)
+        folder_button.connect("clicked", self.manage_folders)
+        pack(self.sidebar, folder_button, end=True)
+
+        self.stack = Gtk.Stack()
+        self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.stack.set_transition_duration(140)
+        pack(body, self.stack, True)
+        self.build_library()
+        self.build_now()
+        self.transport = self.build_transport()
+        pack(root, self.transport)
+
+    def build_library(self):
+        page = vbox()
+        header = style(vbox(10), "library-header")
+        top = hbox(10)
+        self.group_back = button("go-previous-symbolic", "Back to groups", self.back_group)
+        pack(top, self.group_back)
+        self.heading = label("Songs", "section-title")
+        self.heading.set_ellipsize(Pango.EllipsizeMode.END)
+        pack(top, self.heading, True)
+        self.search = Gtk.SearchEntry()
+        self.search.set_placeholder_text("Search your library")
+        self.search.set_width_chars(18)
+        self.search.connect("search-changed", lambda *_: self.refresh())
+        pack(top, self.search)
+        pack(header, top)
+        sub = hbox(9)
+        self.count = label("", "subtitle")
+        pack(sub, self.count, True)
+        self.play_all = Gtk.Button(label="Play all")
+        self.play_all.set_image(icon("media-playback-start-symbolic"))
+        self.play_all.set_always_show_image(True)
+        style(self.play_all, "suggested-action")
+        self.play_all.connect("clicked", self.play_visible)
+        pack(sub, self.play_all)
+        self.add_queue_btn = button("list-add-symbolic", "Add selected tracks to queue", self.add_selected)
+        pack(sub, self.add_queue_btn)
+        self.remove_queue_btn = button("list-remove-symbolic", "Remove selected entries from queue", self.remove_selected)
+        pack(sub, self.remove_queue_btn)
+        pack(header, sub)
+        pack(page, header)
+        self.store = Gtk.ListStore(str, str, str, str, str, str, int)
+        self.tree = Gtk.TreeView(model=self.store)
+        self.tree.set_enable_search(False)
+        self.tree.set_headers_visible(True)
+        self.tree.set_rules_hint(True)
+        self.tree.get_selection().set_mode(Gtk.SelectionMode.MULTIPLE)
+        self.tree.connect("row-activated", self.row_activated)
+        self.columns = []
+        for i, name in enumerate(("Title", "Artist", "Album", "Length")):
+            renderer = Gtk.CellRendererText()
+            renderer.set_property("ellipsize", Pango.EllipsizeMode.END)
+            renderer.set_property("ypad", 10)
+            if i == 3:
+                renderer.set_property("xalign", 1.0)
+            column = Gtk.TreeViewColumn(name, renderer, text=i)
+            column.set_resizable(True)
+            column.set_expand(i == 0)
+            column.set_min_width(72 if i == 3 else 120)
+            if i == 3:
+                column.set_alignment(1)
+            self.tree.append_column(column)
+            self.columns.append(column)
+        self.list_stack = Gtk.Stack()
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        scroll.add(self.tree)
+        self.list_stack.add_named(scroll, "list")
+        empty = vbox(12)
+        empty.set_valign(Gtk.Align.CENTER)
+        empty.set_halign(Gtk.Align.CENTER)
+        empty_icon = icon("folder-music-symbolic")
+        empty_icon.set_pixel_size(64)
+        pack(empty, empty_icon)
+        self.empty_title = label("Nothing here yet", "now-title", .5)
+        pack(empty, self.empty_title)
+        self.empty_text = label("Add a folder to discover your media.", "subtitle", .5)
+        pack(empty, self.empty_text)
+        add_folder = Gtk.Button(label="Manage library folders")
+        add_folder.connect("clicked", self.manage_folders)
+        pack(empty, add_folder)
+        self.list_stack.add_named(empty, "empty")
+        pack(page, self.list_stack, True)
+        self.stack.add_named(page, "library")
+
+    def build_now(self):
+        self.now_stack = Gtk.Stack()
+        music = vbox(16)
+        music.set_margin_top(18)
+        music.set_margin_bottom(18)
+        music.set_margin_start(20)
+        music.set_margin_end(20)
+        music.set_valign(Gtk.Align.CENTER)
+        music.set_halign(Gtk.Align.CENTER)
+        self.art_frame = style(Gtk.EventBox(), "art")
+        self.art_frame.set_size_request(250, 250)
+        self.art_frame.set_halign(Gtk.Align.CENTER)
+        self.big_art = icon("audio-x-generic-symbolic")
+        self.big_art.set_pixel_size(110)
+        self.art_frame.add(self.big_art)
+        pack(music, self.art_frame)
+        self.now_title = label("Nothing playing", "now-title", .5)
+        self.now_title.set_line_wrap(True)
+        self.now_title.set_max_width_chars(40)
+        pack(music, self.now_title)
+        self.now_artist = label("Choose a song or video to begin", "subtitle", .5)
+        self.now_artist.set_line_wrap(True)
+        self.now_artist.set_max_width_chars(45)
+        pack(music, self.now_artist)
+        clamp = Handy.Clamp()
+        clamp.set_maximum_size(760)
+        clamp.add(music)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.add(clamp)
+        self.now_stack.add_named(scroll, "music")
+        stage = style(Gtk.EventBox(), "video-stage")
+        video = self.sink.get_property("widget")
+        video.set_hexpand(True)
+        video.set_vexpand(True)
+        stage.add(video)
+        stage.set_above_child(True)
+        stage.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        stage.connect("button-press-event", self.video_click)
+        self.now_stack.add_named(stage, "video")
+        self.stack.add_named(self.now_stack, "now")
+
+    def build_transport(self):
+        outer = style(vbox(8), "transport")
+        seek_row = hbox(10)
+        self.elapsed = label("0:00", "subtitle")
+        self.elapsed.set_width_chars(5)
+        pack(seek_row, self.elapsed)
+        self.seek = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 1, 1)
+        self.seek.set_draw_value(False)
+        self.seek.set_sensitive(False)
+        self.seek.connect("button-press-event", self.seek_press)
+        self.seek.connect("button-release-event", self.seek_release)
+        self.seek.connect("value-changed", self.seek_changed)
+        self.seek.get_accessible().set_name("Playback position")
+        pack(seek_row, self.seek, True)
+        self.total = label("0:00", "subtitle", 1)
+        self.total.set_width_chars(5)
+        pack(seek_row, self.total)
+        pack(outer, seek_row)
+
+        bar = hbox(12)
+        info = hbox(9)
+        cover = style(Gtk.EventBox(), "small-art")
+        cover.set_size_request(46, 46)
+        self.small_art = icon("audio-x-generic-symbolic")
+        self.small_art.set_pixel_size(27)
+        cover.add(self.small_art)
+        cover.connect("button-press-event", lambda *_: self.navigate("Now playing"))
+        pack(info, cover)
+        meta = vbox(3)
+        meta.set_valign(Gtk.Align.CENTER)
+        self.mini_title = label("Nothing playing")
+        self.mini_title.set_ellipsize(Pango.EllipsizeMode.END)
+        self.mini_title.set_max_width_chars(24)
+        self.mini_artist = label("Select media", "subtitle")
+        self.mini_artist.set_ellipsize(Pango.EllipsizeMode.END)
+        self.mini_artist.set_max_width_chars(24)
+        pack(meta, self.mini_title)
+        pack(meta, self.mini_artist)
+        pack(info, meta, True)
+        pack(bar, info, True)
+
+        controls = hbox(3)
+        self.shuffle_btn = button("media-playlist-shuffle-symbolic", "Shuffle queue", self.shuffle_changed, True)
+        pack(controls, self.shuffle_btn)
+        pack(controls, button("media-skip-backward-symbolic", "Previous track", self.previous))
+        self.play_btn = style(button("media-playback-start-symbolic", "Play / pause (Space)", self.toggle_play), "play")
+        pack(controls, self.play_btn)
+        pack(controls, button("media-skip-forward-symbolic", "Next track", self.next_track))
+        self.repeat_btn = button("media-playlist-repeat-symbolic", "Repeat: off", self.cycle_repeat)
+        pack(controls, self.repeat_btn)
+        pack(bar, controls)
+        right = hbox(5)
+        self.volume = Gtk.VolumeButton()
+        self.volume.set_value(self.player.get_property("volume"))
+        self.volume.set_tooltip_text("Volume")
+        self.volume.connect("value-changed", self.volume_changed)
+        pack(right, self.volume)
+        pack(right, button("view-list-symbolic", "Show play queue", lambda *_: self.navigate("Play queue")))
+        pack(right, button("view-fullscreen-symbolic", "Toggle fullscreen", self.toggle_fullscreen))
+        right.set_halign(Gtk.Align.END)
+        pack(bar, right, True)
+        pack(outer, bar)
+        return outer
+
+    def on_nav(self, _box, row):
+        for name, r in self.nav_rows.items():
+            if r == row:
+                self.navigate(name)
+                break
+
+    def navigate(self, page):
+        self.page = page
+        self.group = None
+        self.search.set_text("")
+        self.nav.select_row(self.nav_rows[page])
+        if page == "Now playing":
+            self.stack.set_visible_child_name("now")
+        else:
+            if self.is_fullscreen:
+                self.unfullscreen()
+            self.stack.set_visible_child_name("library")
+            self.refresh()
+        return True
+
+    def back_group(self, *_):
+        self.group = None
+        self.search.set_text("")
+        self.refresh()
+
+    def visible_tracks(self):
+        query = self.search.get_text().strip().casefold()
+        if self.page == "Play queue":
+            tracks = [self.library.get(path, bare_track(path)) for path in self.queue]
+        else:
+            tracks = [t for t in self.library.values() if t["video"] == (self.page == "Videos")]
+            if self.group:
+                field = "album" if self.page == "Albums" else "artist"
+                tracks = [t for t in tracks if t[field] == self.group]
+            tracks.sort(key=lambda t: (t["title"].casefold(), t["artist"].casefold(), t["path"]))
+        return [t for t in tracks if not query or query in
+                " ".join(t[k] for k in ("title", "artist", "album", "path")).casefold()]
+
+    def refresh(self):
+        if self.page == "Now playing":
+            return
+        grouped = self.page in ("Albums", "Artists") and not self.group
+        self.group_back.set_visible(bool(self.group))
+        self.heading.set_text(self.group or self.page)
+        self.remove_queue_btn.set_visible(self.page == "Play queue")
+        self.add_queue_btn.set_visible(not grouped and self.page != "Play queue")
+        tracks = self.visible_tracks()
+        self.store.clear()
+        if grouped:
+            field = "album" if self.page == "Albums" else "artist"
+            groups = {}
+            for track in tracks:
+                groups.setdefault(track[field], []).append(track)
+            for name, members in sorted(groups.items(), key=lambda v: v[0].casefold()):
+                artists = sorted({t["artist"] for t in members})
+                desc = artists[0] if field == "album" and len(artists) == 1 else ""
+                self.store.append([name, desc, f"{len(members)} tracks",
+                                   fmt(sum(t["duration"] for t in members)), "", name, -1])
+            self.columns[0].set_title("Album" if field == "album" else "Artist")
+            self.columns[1].set_title("Artist")
+            self.columns[2].set_title("Tracks")
+            self.columns[1].set_visible(field == "album")
+            self.count.set_text(f"{len(groups)} {'albums' if field == 'album' else 'artists'}")
+        else:
+            self.columns[0].set_title("Title")
+            self.columns[1].set_title("Artist")
+            self.columns[2].set_title("Album")
+            self.columns[1].set_visible(True)
+            queue_positions = list(enumerate(self.queue)) if self.page == "Play queue" else []
+            query = self.search.get_text().strip().casefold()
+            if queue_positions:
+                rows = []
+                for i, path in queue_positions:
+                    t = self.library.get(path, bare_track(path))
+                    if not query or query in " ".join(t[k] for k in ("title", "artist", "album", "path")).casefold():
+                        rows.append((i, t))
+            else:
+                rows = [(-1, t) for t in tracks]
+            for i, t in rows:
+                prefix = "▶  " if (i == self.index and i >= 0) or (i < 0 and self.current and t["path"] == self.current["path"]) else ""
+                self.store.append([prefix + t["title"], t["artist"], t["album"],
+                                   fmt(t["duration"]) if t["duration"] else "—", t["path"], "", i])
+            self.count.set_text(f"{len(tracks)} {'videos' if self.page == 'Videos' else 'tracks'}")
+        has_rows = len(self.store) > 0
+        self.play_all.set_sensitive(bool(tracks))
+        self.add_queue_btn.set_sensitive(has_rows)
+        self.remove_queue_btn.set_sensitive(has_rows)
+        self.empty_title.set_text("No matches" if self.search.get_text() else "Nothing here yet")
+        self.empty_text.set_text("Try a different search." if self.search.get_text() else
+                                 "Play some media to fill the queue." if self.page == "Play queue" else
+                                 "Add a folder to discover your media.")
+        self.list_stack.set_visible_child_name("list" if has_rows else "empty")
+
+    def row_activated(self, _tree, path, _column):
+        row = self.store[path]
+        if row[5]:
+            self.group = row[5]
+            self.search.set_text("")
+            self.refresh()
+            return
+        if self.page == "Play queue":
+            self.play_index(row[6])
+        else:
+            self.set_queue([r[4] for r in self.store], path.get_indices()[0])
+
+    def play_visible(self, *_):
+        if self.page == "Play queue":
+            if len(self.store):
+                self.play_index(self.store[0][6])
+        else:
+            self.set_queue([t["path"] for t in self.visible_tracks()])
+
+    def add_selected(self, *_):
+        model, paths = self.tree.get_selection().get_selected_rows()
+        self.queue.extend(model[p][4] for p in paths if model[p][4])
+        self.scan_label.set_text(f"{len(self.queue)} tracks in play queue")
+
+    def remove_selected(self, *_):
+        model, rows = self.tree.get_selection().get_selected_rows()
+        indexes = sorted({model[p][6] for p in rows if model[p][6] >= 0}, reverse=True)
+        for i in indexes:
+            self.queue.pop(i)
+            if i < self.index:
+                self.index -= 1
+            elif i == self.index:
+                self.stop()
+                self.current = None
+                self.index = -1
+                self.reset_art()
+                self.update_metadata()
+                self.now_stack.set_visible_child_name("music")
+                self.duration = 0
+                self.elapsed.set_text("0:00")
+                self.total.set_text("0:00")
+                self.updating = True
+                self.seek.set_value(0)
+                self.updating = False
+        self.shuffle_history.clear()
+        self.shuffle_seen = {self.index} if self.index >= 0 else set()
+        self.refresh()
+
+    def set_queue(self, paths, start=0):
+        self.queue = list(paths)
+        self.shuffle_history.clear()
+        self.shuffle_seen.clear()
+        if self.queue:
+            self.play_index(start)
+
+    def play_index(self, index):
+        if not 0 <= index < len(self.queue):
+            return
+        self.generation += 1
+        self.player.set_state(Gst.State.NULL)
+        self.index = index
+        self.shuffle_seen.add(index)
+        path = self.queue[index]
+        self.current = dict(self.library.get(path, bare_track(path)))
+        self.duration = self.current["duration"]
+        self.art_found = False
+        self.reset_art()
+        self.update_metadata()
+        self.now_stack.set_visible_child_name("video" if self.current["video"] else "music")
+        if self.current["video"]:
+            self.navigate("Now playing")
+        self.player.set_property("uri", Path(path).as_uri())
+        self.want_play = True
+        self.player.set_state(Gst.State.PLAYING)
+        self.set_play_icon(True)
+        self.updating = True
+        self.seek.set_range(0, max(1, self.duration))
+        self.seek.set_value(0)
+        self.seek.set_sensitive(self.duration > 0)
+        self.updating = False
+        self.elapsed.set_text("0:00")
+        self.total.set_text(fmt(self.duration))
+        self.refresh()
+
+    def stop(self):
+        self.want_play = False
+        self.player.set_state(Gst.State.NULL)
+        self.set_play_icon(False)
+        self.seek.set_sensitive(False)
+
+    def toggle_play(self, *_):
+        if not self.current:
+            if self.queue:
+                self.play_index(0)
+            else:
+                self.play_visible()
+            return
+        self.want_play = not self.want_play
+        self.player.set_state(Gst.State.PLAYING if self.want_play else Gst.State.PAUSED)
+        self.set_play_icon(self.want_play)
+
+    def set_play_icon(self, playing):
+        self.play_btn.set_image(icon("media-playback-pause-symbolic" if playing else "media-playback-start-symbolic"))
+
+    def next_track(self, *_ , automatic=False):
+        if not self.queue:
+            return
+        if automatic and self.repeat == 2:
+            self.play_index(self.index)
+            return
+        if self.shuffle_btn.get_active() and len(self.queue) > 1:
+            remaining = [i for i in range(len(self.queue)) if i not in self.shuffle_seen]
+            if not remaining and self.repeat == 1:
+                self.shuffle_seen = {self.index}
+                remaining = [i for i in range(len(self.queue)) if i != self.index]
+            if remaining:
+                self.shuffle_history.append(self.index)
+                self.play_index(random.choice(remaining))
+            elif automatic:
+                self.want_play = False
+                self.player.set_state(Gst.State.PAUSED)
+                self.do_seek(0)
+                self.set_play_icon(False)
+        elif self.index + 1 < len(self.queue):
+            self.play_index(self.index + 1)
+        elif self.repeat == 1:
+            self.play_index(0)
+        elif automatic:
+            self.want_play = False
+            self.player.set_state(Gst.State.PAUSED)
+            self.do_seek(0)
+            self.set_play_icon(False)
+
+    def previous(self, *_):
+        ok, pos = self.player.query_position(Gst.Format.TIME)
+        if ok and pos > 3 * Gst.SECOND:
+            self.do_seek(0)
+        elif self.shuffle_btn.get_active() and self.shuffle_history:
+            self.play_index(self.shuffle_history.pop())
+        elif self.index > 0:
+            self.play_index(self.index - 1)
+        elif self.current:
+            self.do_seek(0)
+
+    def shuffle_changed(self, *_):
+        self.shuffle_history.clear()
+        self.shuffle_seen = {self.index} if self.index >= 0 else set()
+
+    def cycle_repeat(self, *_):
+        self.repeat = (self.repeat + 1) % 3
+        self.repeat_btn.set_tooltip_text(("Repeat: off", "Repeat: queue", "Repeat: current track")[self.repeat])
+        self.repeat_btn.set_image(icon("media-playlist-repeat-song-symbolic" if self.repeat == 2 else "media-playlist-repeat-symbolic"))
+        context = self.repeat_btn.get_style_context()
+        if self.repeat:
+            context.add_class("suggested-action")
+        else:
+            context.remove_class("suggested-action")
+
+    def volume_changed(self, _button, value):
+        self.player.set_property("volume", value)
+
+    def seek_press(self, *_):
+        self.dragging = True
+        return False
+
+    def seek_release(self, *_):
+        self.dragging = False
+        self.do_seek(self.seek.get_value())
+        return False
+
+    def seek_changed(self, *_):
+        if not self.updating:
+            self.elapsed.set_text(fmt(self.seek.get_value()))
+            if not self.dragging:
+                self.do_seek(self.seek.get_value())
+
+    def do_seek(self, seconds):
+        if self.current and self.duration:
+            self.player.seek_simple(Gst.Format.TIME, Gst.SeekFlags.FLUSH | Gst.SeekFlags.KEY_UNIT,
+                                    int(max(0, min(seconds, self.duration)) * Gst.SECOND))
+
+    def tick(self):
+        if self.closing:
+            return False
+        if self.current:
+            ok, duration = self.player.query_duration(Gst.Format.TIME)
+            if ok and duration > 0:
+                self.duration = duration / Gst.SECOND
+                self.total.set_text(fmt(self.duration))
+                self.seek.set_sensitive(True)
+            ok, position = self.player.query_position(Gst.Format.TIME)
+            if ok and not self.dragging:
+                self.updating = True
+                self.seek.set_range(0, max(1, self.duration))
+                self.seek.set_value(position / Gst.SECOND)
+                self.elapsed.set_text(fmt(position / Gst.SECOND))
+                self.updating = False
+        return True
+
+    def video_changed(self, *_):
+        GLib.idle_add(self.apply_video_state, self.generation)
+
+    def apply_video_state(self, generation):
+        if self.current and generation == self.generation and not self.closing:
+            if self.player.get_property("n-video") > 0:
+                self.now_stack.set_visible_child_name("video")
+            else:
+                self.now_stack.set_visible_child_name("music")
+        return False
+
+    def on_message(self, _bus, message):
+        if self.closing:
+            return
+        if message.type == Gst.MessageType.EOS:
+            self.next_track(automatic=True)
+        elif message.type == Gst.MessageType.ERROR:
+            error, _debug = message.parse_error()
+            self.stop()
+            self.alert("Playback failed", error.message)
+        elif message.type == Gst.MessageType.TAG and self.current:
+            tags = message.parse_tag()
+            for field, key in (("title", Gst.TAG_TITLE), ("artist", Gst.TAG_ARTIST), ("album", Gst.TAG_ALBUM)):
+                value = tag_string(tags, key)
+                if value:
+                    self.current[field] = value
+            self.update_metadata()
+            if not self.art_found:
+                self.load_art(tags)
+        elif message.type == Gst.MessageType.BUFFERING:
+            if self.want_play:
+                self.player.set_state(Gst.State.PAUSED if message.parse_buffering() < 100 else Gst.State.PLAYING)
+
+    def update_metadata(self):
+        t = self.current
+        title = t["title"] if t else "Nothing playing"
+        artist = t["artist"] if t else "Choose a song or video to begin"
+        self.now_title.set_text(title)
+        self.now_artist.set_text(artist + ("  ·  " + t["album"] if t and t["album"] != "Unknown album" else ""))
+        self.mini_title.set_text(title)
+        self.mini_artist.set_text(artist if t else "Select media")
+
+    def reset_art(self):
+        symbol = "video-x-generic-symbolic" if self.current and self.current["video"] else "audio-x-generic-symbolic"
+        self.big_art.set_from_icon_name(symbol, Gtk.IconSize.DIALOG)
+        self.big_art.set_pixel_size(110)
+        self.small_art.set_from_icon_name(symbol, Gtk.IconSize.DIALOG)
+        self.small_art.set_pixel_size(27)
+
+    def load_art(self, tags):
+        for key in (Gst.TAG_IMAGE, Gst.TAG_PREVIEW_IMAGE):
+            try:
+                ok, sample = tags.get_sample(key)
+                if not ok or not sample:
+                    continue
+                buf = sample.get_buffer()
+                if buf.get_size() > 15 * 1024 * 1024:
+                    continue
+                loader = GdkPixbuf.PixbufLoader()
+                loader.set_size(250, 250)
+                loader.write(buf.extract_dup(0, buf.get_size()))
+                loader.close()
+                pix = loader.get_pixbuf()
+                if pix:
+                    self.big_art.set_from_pixbuf(pix)
+                    self.small_art.set_from_pixbuf(pix.scale_simple(46, 46, GdkPixbuf.InterpType.BILINEAR))
+                    self.art_found = True
+                    return
+            except (GLib.Error, TypeError, AttributeError):
+                continue
+
+    def toggle_sidebar(self, *_):
+        self.sidebar_wanted = not self.sidebar_wanted
+        if not self.is_fullscreen:
+            self.sidebar.set_visible(self.sidebar_wanted)
+
+    def toggle_fullscreen(self, *_):
+        if self.is_fullscreen:
+            self.unfullscreen()
+        else:
+            self.navigate("Now playing")
+            self.fullscreen()
+
+    def on_window_state(self, _widget, event):
+        self.is_fullscreen = bool(event.new_window_state & Gdk.WindowState.FULLSCREEN)
+        self.header.set_visible(not self.is_fullscreen)
+        self.sidebar.set_visible(not self.is_fullscreen and self.sidebar_wanted)
+        return False
+
+    def video_click(self, _widget, event):
+        if event.type == Gdk.EventType.DOUBLE_BUTTON_PRESS:
+            self.toggle_fullscreen()
+            return True
+        return False
+
+    def on_key(self, _window, event):
+        key = Gdk.keyval_name(event.keyval)
+        ctrl = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
+        focus = self.get_focus()
+        if key == "F11" or (key == "f" and ctrl):
+            self.toggle_fullscreen()
+        elif key == "Escape" and self.is_fullscreen:
+            self.unfullscreen()
+        elif ctrl and key == "o":
+            self.open_dialog()
+        elif isinstance(focus, Gtk.Entry):
+            return False
+        elif key in ("space", "AudioPlay", "AudioPause"):
+            if key == "space" and isinstance(focus, Gtk.Button):
+                return False
+            self.toggle_play()
+        elif key == "AudioNext":
+            self.next_track()
+        elif key == "AudioPrev":
+            self.previous()
+        elif key in ("Left", "Right") and self.page == "Now playing":
+            self.do_seek(self.seek.get_value() + (5 if key == "Right" else -5))
+        else:
+            return False
+        return True
+
+    def open_dialog(self, *_):
+        chooser = Gtk.FileChooserDialog(title="Open media", transient_for=self,
+                                        action=Gtk.FileChooserAction.OPEN)
+        chooser.add_buttons("_Cancel", Gtk.ResponseType.CANCEL, "_Open", Gtk.ResponseType.OK)
+        chooser.set_select_multiple(True)
+        media = Gtk.FileFilter()
+        media.set_name("Audio and video")
+        media.add_mime_type("audio/*")
+        media.add_mime_type("video/*")
+        for suffix in sorted(SUPPORTED):
+            media.add_pattern("*" + suffix)
+            media.add_pattern("*" + suffix.upper())
+        chooser.add_filter(media)
+        all_files = Gtk.FileFilter()
+        all_files.set_name("All files")
+        all_files.add_pattern("*")
+        chooser.add_filter(all_files)
+        response = chooser.run()
+        paths = chooser.get_filenames() if response == Gtk.ResponseType.OK else []
+        chooser.destroy()
+        if paths:
+            self.open_paths(paths)
+
+    def open_paths(self, paths):
+        valid = []
+        for path in paths:
+            p = Path(path).expanduser().resolve()
+            if p.is_file():
+                name = str(p)
+                self.extra_files.add(name)
+                self.library.setdefault(name, bare_track(name))
+                valid.append(name)
+        if valid:
+            self.save_settings()
+            self.set_queue(valid)
+            self.navigate("Now playing")
+            self.scan()
+
+    def manage_folders(self, *_):
+        dialog = Gtk.Dialog(title="Library folders", transient_for=self, modal=True)
+        dialog.add_button("_Close", Gtk.ResponseType.CLOSE)
+        dialog.set_default_size(510, 330)
+        content = dialog.get_content_area()
+        content.set_border_width(16)
+        content.set_spacing(12)
+        explanation = label("Resonance searches these folders and their subfolders for audio and video.")
+        explanation.set_line_wrap(True)
+        pack(content, explanation)
+        model = Gtk.ListStore(str)
+        for folder in self.folders:
+            model.append([folder])
+        tree = Gtk.TreeView(model=model)
+        tree.append_column(Gtk.TreeViewColumn("Folders", Gtk.CellRendererText(), text=0))
+        scroll = Gtk.ScrolledWindow()
+        scroll.add(tree)
+        pack(content, scroll, True)
+        actions = hbox(8)
+        add = Gtk.Button(label="Add folder…")
+        remove = Gtk.Button(label="Remove selected")
+        pack(actions, add)
+        pack(actions, remove)
+        pack(content, actions)
+        def add_folder(*_):
+            chooser = Gtk.FileChooserDialog(title="Add media folder", transient_for=dialog,
+                                            action=Gtk.FileChooserAction.SELECT_FOLDER)
+            chooser.add_buttons("_Cancel", Gtk.ResponseType.CANCEL, "_Add", Gtk.ResponseType.OK)
+            if chooser.run() == Gtk.ResponseType.OK:
+                path = chooser.get_filename()
+                if path and path not in [r[0] for r in model]:
+                    model.append([path])
+            chooser.destroy()
+        def remove_folder(*_):
+            _, itr = tree.get_selection().get_selected()
+            if itr is not None:
+                model.remove(itr)
+        add.connect("clicked", add_folder)
+        remove.connect("clicked", remove_folder)
+        dialog.show_all()
+        dialog.run()
+        self.folders = [r[0] for r in model]
+        dialog.destroy()
+        self.save_settings()
+        self.scan()
+
+    def scan(self):
+        if self.scanning:
+            self.rescan_pending = True
+            return
+        self.scanning = True
+        self.scan_label.set_text("Scanning library…")
+        folders = list(self.folders)
+        extra = list(self.extra_files)
+        old = dict(self.cache)
+        def worker():
+            found = {}
+            cache = {}
+            error = None
+            try:
+                discoverer = GstPbutils.Discoverer.new(4 * Gst.SECOND)
+                candidates = set(extra)
+                for folder in folders:
+                    for root, dirs, names in os.walk(folder, followlinks=False):
+                        dirs[:] = [d for d in dirs if not d.startswith(".")]
+                        for name in names:
+                            if Path(name).suffix.lower() in SUPPORTED and not name.startswith("."):
+                                candidates.add(str(Path(root, name).resolve()))
+                for n, path in enumerate(sorted(candidates)):
+                    if self.closing:
+                        return
+                    try:
+                        stat = os.stat(path)
+                        stamp = [stat.st_mtime_ns, stat.st_size]
+                        entry = old.get(path, {})
+                        track = entry["track"] if entry.get("stamp") == stamp else discover(path, discoverer)
+                        found[path] = track
+                        cache[path] = {"stamp": stamp, "track": track}
+                    except (OSError, KeyError):
+                        continue
+                    if n % 30 == 0:
+                        GLib.idle_add(self.scan_progress, len(found), len(candidates))
+                try:
+                    write_json(CACHE / "library.json", cache)
+                except OSError:
+                    pass
+            except Exception as exc:
+                error = str(exc)
+            GLib.idle_add(self.scan_done, found, cache, error)
+        threading.Thread(target=worker, name="media-discovery", daemon=True).start()
+
+    def scan_progress(self, count, total):
+        if not self.closing:
+            self.scan_label.set_text(f"Scanning {count}/{total} files…")
+        return False
+
+    def scan_done(self, found, cache, error):
+        if self.closing:
+            return False
+        self.scanning = False
+        if not error:
+            # Keep files added while the background scan was running.
+            for path in self.extra_files:
+                if path not in found and Path(path).is_file():
+                    found[path] = self.library.get(path, bare_track(path))
+            self.library = found
+            self.cache = cache
+            songs = sum(not t["video"] for t in found.values())
+            self.scan_label.set_text(f"{songs} songs · {len(found) - songs} videos")
+            self.refresh()
+        else:
+            self.scan_label.set_text("Library scan failed")
+            self.alert("Couldn't scan library", error)
+        if self.rescan_pending:
+            self.rescan_pending = False
+            self.scan()
+        return False
+
+    def toggle_theme(self, *_):
+        dark = not bool(self.settings.get("dark", True))
+        self.settings["dark"] = dark
+        Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", dark)
+        self.save_settings()
+
+    def alert(self, primary, secondary):
+        if self.error_dialog:
+            return
+        dialog = Gtk.MessageDialog(transient_for=self, modal=True,
+                                   message_type=Gtk.MessageType.ERROR,
+                                   buttons=Gtk.ButtonsType.CLOSE, text=primary)
+        dialog.format_secondary_text(secondary)
+        self.error_dialog = dialog
+        def close(*_):
+            self.error_dialog = None
+            dialog.destroy()
+        dialog.connect("response", close)
+        dialog.show()
+
+    def about(self, *_):
+        Gtk.show_about_dialog(self, program_name="Resonance", version="1.0",
+                              comments="A local music and video player for GNOME.",
+                              logo_icon_name="multimedia-player")
+
+    def on_delete(self, *_):
+        self.closing = True
+        self.save_settings()
+        self.player.set_state(Gst.State.NULL)
+        self.bus.remove_signal_watch()
+        GLib.source_remove(self.timer)
+        return False
+
+
+class Resonance(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_OPEN)
+        self.window = None
+
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        Handy.init()
+        Gst.init(None)
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS.encode("utf-8"))
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
+                                                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    def do_activate(self):
+        if self.window is None:
+            try:
+                self.window = PlayerWindow(self)
+            except RuntimeError as error:
+                dlg = Gtk.MessageDialog(message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.CLOSE,
+                                        text="Resonance could not start")
+                dlg.format_secondary_text(str(error))
+                dlg.run()
+                dlg.destroy()
+                self.quit()
+                return
+            self.window.connect("destroy", self.on_window_destroy)
+        self.window.present()
+
+    def on_window_destroy(self, *_):
+        self.window = None
+
+    def do_open(self, files, _n_files, _hint):
+        self.activate()
+        if self.window:
+            self.window.open_paths([f.get_path() for f in files if f.get_path()])
+
+
+if __name__ == "__main__":
+    sys.exit(Resonance().run(sys.argv))
