@@ -67,7 +67,7 @@ interface name (`desktop`, `mobile`, `tv`, or `watch`). For example, running
 `tv.py --windowed` sets `YUI_INTERFACE=tv` even when the configured shell is
 `desktop`. D-Bus-only activation may use the service manager’s environment.
 
-In TV mode, Nana shows a bouncing white “Ranboo” on black after five seconds
+In TV mode, Nana shows a bouncing white “Ranboo” on black after two minutes
 of session-wide inactivity. Press a key, click, touch the screen, or move the
 pointer to dismiss it. This requires Wayland `ext_idle_notifier_v1` support.
 Nana honors compositor idle inhibitors, logind idle locks, and GNOME session

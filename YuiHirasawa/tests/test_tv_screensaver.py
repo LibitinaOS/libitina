@@ -65,7 +65,7 @@ class ScreenSaverTests(unittest.TestCase):
 
     @patch.object(saver, "SaverWindow")
     def test_idle_resume_and_late_query(self, window):
-        self.assertEqual(saver.IDLE_MS, 5_000)
+        self.assertEqual(saver.IDLE_MS, 120_000)
         with patch.object(self.monitor, "_check"):
             self.monitor._idled()
         self.monitor._update(True)
