@@ -138,19 +138,22 @@ def make_desktop_entry(template: str, app_directory: Path, *, has_banner: bool =
             section_end = index
             break
 
-    managed = {"Exec", "Path"}
+    managed = {"Exec", "Path", "X-LibitinaOS-OpenFiles"}
     if has_banner:
         managed.add("X-LibitinaOS-NanaIcon")
-    body = [
-        line
-        for line in lines[section_start + 1 : section_end]
-        if line.split("=", 1)[0].strip() not in managed
-    ]
+    launch_arguments = ""
+    body = []
+    for line in lines[section_start + 1 : section_end]:
+        key, _, value = line.partition("=")
+        if key.strip() == "X-LibitinaOS-OpenFiles" and value.strip() == "true":
+            launch_arguments = " %F"
+        if key.strip() not in managed:
+            body.append(line)
     while body and not body[-1].strip():
         body.pop()
     body.extend(
         (
-            f"Exec={desktop_exec_argument(app_directory / 'launch.sh')}",
+            f"Exec={desktop_exec_argument(app_directory / 'launch.sh')}{launch_arguments}",
             f"Path={desktop_path_value(app_directory)}",
         )
     )

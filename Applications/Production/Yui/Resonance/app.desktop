@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Resonance
+Comment=Play local music and videos
+Icon=multimedia-player
+Categories=AudioVideo;Audio;Video;Player;
+X-Purism-FormFactor=Workstation;Mobile;
+StartupWMClass=org.libitina.Resonance
+X-LibitinaOS-OpenFiles=true
+MimeType=audio/aac;audio/ac3;audio/flac;audio/matroska;audio/midi;audio/mp4;audio/mpeg;audio/ogg;audio/vnd.wave;audio/webm;audio/x-aiff;audio/x-ape;audio/x-flac+ogg;audio/x-it;audio/x-mod;audio/x-ms-wma;audio/x-opus+ogg;audio/x-s3m;audio/x-speex+ogg;audio/x-vorbis+ogg;audio/x-xm;video/3gpp;video/matroska;video/mp2t;video/mp4;video/mpeg;video/ogg;video/quicktime;video/vnd.avi;video/webm;video/x-flv;video/x-ms-wmv;video/x-theora+ogg;

@@ -20,6 +20,10 @@ Inside each is folders for each app. Each app contains a app.desktop file. These
 
 Treat the folder name like an app ID, so for example if the folder name is "ChatClient" make sure you name your apps desktop files are "libitina-ChatClient.desktop" and such. This is so we can update applications without leaving duplicates.
 
+Apps that open local files can declare their supported `MimeType` values and set
+`X-LibitinaOS-OpenFiles=true` in `app.desktop`. The installer adds `%F` to the
+generated `Exec` field so the desktop can pass multiple paths to `launch.sh`.
+
 Run `python3 Applications/install.py` from the repository root to install or
 update applications for the current user. To install only Yui applications, use
 `python3 Applications/install.py --environment Yui`. The installer bundles
