@@ -33,6 +33,7 @@ from settings import load_config
 
 ROOT = Path(__file__).resolve().parent
 RESTART_DELAY = 1.0
+DRNAOMI_MAX_ATTEMPTS = 15
 
 
 def journal_stream(priority):
@@ -110,7 +111,17 @@ def supervise(commands):
     stopping = False
     children = {}
     retry_at = {}
+    naomi_attempts = 0
     from lille import protection_triggered
+
+    def schedule_retry(name, reason):
+        if name == "DrNaomi" and naomi_attempts >= DRNAOMI_MAX_ATTEMPTS:
+            retry_at[name] = float("inf")
+            action = f"giving up after {naomi_attempts} attempts"
+        else:
+            retry_at[name] = time.monotonic() + RESTART_DELAY
+            action = "restarting"
+        print(f"Yui: {name} {reason}; {action}", file=sys.stderr, flush=True)
 
     def stop(signum, frame):
         nonlocal stopping
@@ -134,18 +145,18 @@ def supervise(commands):
                         del children[name]
                         retry_at[name] = float("inf")
                         continue
-                    print(f"Yui: {name} exited ({status}); restarting", file=sys.stderr, flush=True)
                     if name == "launcher":
                         terminate_group(child)
                     del children[name]
-                    retry_at[name] = time.monotonic() + RESTART_DELAY
+                    schedule_retry(name, f"exited ({status})")
                 if time.monotonic() >= retry_at.get(name, 0):
+                    if name == "DrNaomi":
+                        naomi_attempts += 1
                     try:
                         children[name] = subprocess.Popen(command, cwd=ROOT, start_new_session=(name == "launcher"))
                         print(f"Yui: started {name} (PID {children[name].pid})", file=sys.stderr, flush=True)
                     except OSError as exc:
-                        print(f"Yui: could not start {name}: {exc}", file=sys.stderr, flush=True)
-                        retry_at[name] = time.monotonic() + RESTART_DELAY
+                        schedule_retry(name, f"could not start ({exc})")
             time.sleep(0.1)
     finally:
         for name, child in children.items():

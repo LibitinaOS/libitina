@@ -24,7 +24,7 @@ import tempfile
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import launcher
@@ -70,6 +70,37 @@ class JournalTests(unittest.TestCase):
                 if is_pi:
                     self.assertEqual(commands["EbenEvergarden"],
                                      [sys.executable, str(launcher.ROOT / "EbenEvergarden" / "main.py")])
+
+    def test_drnaomi_stops_after_fifteen_attempts(self):
+        for failure in (None, FileNotFoundError()):
+            with self.subTest(failure=failure):
+                handlers = {}
+                def install(sig, handler):
+                    handlers[sig] = handler
+
+                ticks = iter(range(25))
+                def tick(_delay):
+                    if next(ticks) == 24:
+                        handlers[launcher.signal.SIGTERM](None, None)
+
+                attempts = []
+                def spawn(command, **kwargs):
+                    attempts.append(command[0])
+                    if command[0] == "DrNaomi" and failure:
+                        raise failure
+                    child = Mock()
+                    child.poll.return_value = 1
+                    return child
+
+                with patch.object(launcher.signal, "signal", side_effect=install), \
+                        patch.object(launcher.time, "sleep", side_effect=tick), \
+                        patch.object(launcher, "RESTART_DELAY", 0), \
+                        patch.object(launcher.subprocess, "Popen", side_effect=spawn), \
+                        patch.object(sys, "stderr") as log:
+                    launcher.supervise({"DrNaomi": ["DrNaomi"], "other": ["other"]})
+                self.assertEqual(attempts.count("DrNaomi"), 15)
+                self.assertEqual(attempts.count("other"), 25)
+                self.assertEqual(sum("giving up" in call.args[0] for call in log.write.call_args_list), 1)
 
     def test_journal_stream_protocol(self):
         from unittest.mock import MagicMock

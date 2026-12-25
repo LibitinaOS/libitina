@@ -33,7 +33,11 @@ On systems without systemd-journald, Yui logs to its inherited stdout/stderr.
 
 The session launcher starts DrNaomi on all hardware. Its crash dialogs require
 the Python systemd bindings and journal entries from `systemd-coredump`. The
-Debian installer supplies the bindings. The launcher also starts EbenEvergarden
+Debian installer supplies the bindings (`python3-systemd`). If DrNaomi keeps
+exiting or fails to start, the worker stops trying after 15 launches, including
+the initial attempt. Other services continue running.
+
+The launcher also starts EbenEvergarden
 when the device tree identifies a Raspberry Pi.
 
 Yui starts a GTK Polkit agent at login. It displays authentication prompts for

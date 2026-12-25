@@ -20,6 +20,7 @@
 import os
 import signal
 import threading
+import time
 import subprocess
 import shlex
 
@@ -282,9 +283,9 @@ class CrashMonitor:
             COREDUMP_UID=str(self.uid)
         )
 
-        # Ignore crashes that occurred before startup.
-        self.reader.seek_tail()
-        self.reader.get_previous()
+        # A filtered journal can be empty at startup. Seeking backwards from
+        # its tail can leave the reader past future matches on this boot.
+        self.reader.seek_realtime(time.time())
 
     def show_crash(self, entry):
         dialog = CrashDialog(entry)
