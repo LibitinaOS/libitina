@@ -32,7 +32,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell, Pango, PangoCairo
 
 from status_backend import MPRIS_PATH, MPRIS_PLAYER, MPRIS_PREFIX, _session_call
 
-IDLE_MS = 120_000
+IDLE_MS = 5_000  # Temporary debug timeout. Normally 120_000 ms.
 SAVER_BUS = "org.freedesktop.ScreenSaver"
 
 
