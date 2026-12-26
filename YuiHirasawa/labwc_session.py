@@ -122,8 +122,7 @@ def main():
         elif environment.get("DISPLAY"):
             environment["WLR_BACKENDS"] = "x11"
         else:
-            print("No parent display available", file=sys.stderr)
-            return 1
+            pass
     else:
         environment.pop("DISPLAY", None)
         environment.pop("WAYLAND_DISPLAY", None)
