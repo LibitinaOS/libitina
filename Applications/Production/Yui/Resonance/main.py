@@ -1930,6 +1930,8 @@ class Resonance(Gtk.Application):
         self.window = None
 
     def do_startup(self):
+        GLib.set_prgname(APP_ID)
+        Gdk.set_program_class(APP_ID)
         Gtk.Application.do_startup(self)
         Handy.init()
         Gst.init(None)

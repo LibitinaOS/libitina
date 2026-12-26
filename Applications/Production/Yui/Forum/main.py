@@ -586,6 +586,8 @@ class BrowserApplication(Gtk.Application):
         self.initial_url = initial_url
 
     def do_startup(self):
+        GLib.set_prgname(APP_ID)
+        Gdk.set_program_class(APP_ID)
         Gtk.Application.do_startup(self)
         Handy.init()
 
