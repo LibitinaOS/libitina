@@ -100,6 +100,8 @@ class StatusLockTests(unittest.TestCase):
         self.controls.locked = False
         self.controls.buttons = {'pwr': Mock(), 'audio': Mock()}
         self.controls.dialog = Mock()
+        self.controls._mpris_debug_window = Mock()
+        self.controls.embedded = False
         self.controls.delays = {'volume': 9}
         self.controls.pending = {'wifi': Mock()}
         self.controls._syncing = False
@@ -112,6 +114,7 @@ class StatusLockTests(unittest.TestCase):
         controls._set_locked(True)
         self.assertTrue(controls.locked)
         controls.dialog.destroy.assert_called_once()
+        controls._mpris_debug_window.destroy.assert_called_once()
         controls.parent.hide.assert_not_called()
         for button in controls.buttons.values():
             button.set_sensitive.assert_called_with(False)

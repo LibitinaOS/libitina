@@ -28,6 +28,7 @@ from lock_state import LockStateMonitor
 from shell_widgets import _prepare_launcher_dialog, round_window_corners, slide_panel_from_right, close_animated_panel, open_animated_panel
 
 
+from velocity import get_choice
 from yui_i18n import translator
 
 tr = translator('yuihirasawa')
@@ -40,6 +41,7 @@ class StatusControls:
         self.top_right = top_right
         self.buttons = {}
         self.dialog = None
+        self._mpris_debug_window = None
         self.body = None
         self.embedded = False
         self.data = {}
@@ -67,6 +69,8 @@ class StatusControls:
                 GLib.source_remove(source)
             self.delays.clear()
             self.pending.clear()
+            if self._mpris_debug_window is not None:
+                self._mpris_debug_window.destroy()
             if self.dialog:
                 self.dialog.destroy()
 
@@ -469,11 +473,17 @@ class StatusControls:
                 widget.set_value(percent)
 
     def _build_media(self):
-        self.media = Gtk.Box(spacing=6)
-        self.media.get_style_context().add_class('yui-quick-levels')
+        self.media = Gtk.EventBox(visible_window=False)
+        content = Gtk.Box(spacing=6)
+        content.get_style_context().add_class('yui-quick-levels')
+        self.media.add(content)
         self.body.pack_start(self.media, False, False, 0)
+        self._media_context = Gtk.GestureMultiPress.new(self.media)
+        self._media_context.set_button(Gdk.BUTTON_SECONDARY)
+        self._media_context.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        self._media_context.connect('pressed', self._open_mpris_debug)
         self.cover = Gtk.Image(width_request=42, height_request=42)
-        self.media.pack_start(self.cover, False, False, 0)
+        content.pack_start(self.cover, False, False, 0)
         labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
         self.media_title = self._level_label('')
         self.media_artist = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
@@ -482,16 +492,74 @@ class StatusControls:
             label.set_single_line_mode(True)
             label.set_max_width_chars(12)
             labels.pack_start(label, False, False, 0)
-        self.media.pack_start(labels, True, True, 0)
+        content.pack_start(labels, True, True, 0)
         self.media_buttons = {}
         for method in ('Previous', 'PlayPause', 'Next'):
             button = Gtk.Button(relief=Gtk.ReliefStyle.NONE)
             button.set_image(Gtk.Image())
             button.connect('clicked', self._media_clicked, method)
-            self.media.pack_start(button, False, False, 0)
+            content.pack_start(button, False, False, 0)
             self.media_buttons[method] = button
         self.media.show_all()
         self.media.set_no_show_all(True)
+
+    def _open_mpris_debug(self, gesture, *_):
+        if self.locked or get_choice('yui_debug_mpris') != 'enabled':
+            return
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        if self._mpris_debug_window is not None:
+            self._mpris_debug_window.present()
+            return
+
+        # A regular toplevel lets the window manager size and decorate it.
+        window = Gtk.Window(title=tr('MPRIS Debug'))
+        window.set_default_size(720, 520)
+        self._mpris_debug_window = window
+
+        scroller = Gtk.ScrolledWindow()
+        view = Gtk.TextView(editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        view.set_left_margin(12)
+        view.set_right_margin(12)
+        view.set_top_margin(12)
+        view.set_bottom_margin(12)
+        buffer = view.get_buffer()
+        last_text = tr('Reading MPRIS players…')
+        buffer.set_text(last_text)
+        scroller.add(view)
+        window.add(scroller)
+
+        busy = False
+
+        def refresh():
+            nonlocal busy
+            if not busy:
+                busy = True
+                threading.Thread(target=read, daemon=True).start()
+            return True
+
+        def read():
+            GLib.idle_add(update, backend.mpris_debug_text())
+
+        def update(text):
+            nonlocal busy, last_text
+            busy = False
+            if self._mpris_debug_window is window and text != last_text:
+                buffer.set_text(text)
+                last_text = text
+            return False
+
+        def closed(*_):
+            GLib.source_remove(timer)
+            self._mpris_debug_window = None
+
+        timer = GLib.timeout_add(1000, refresh)
+        window.connect('destroy', closed)
+        # Release the overlay's keyboard focus before presenting the inspector.
+        if self.dialog is not None and GtkLayerShell.is_layer_window(self.dialog):
+            self.dialog.destroy()
+        window.show_all()
+        window.present()
+        refresh()
 
     def _media_clicked(self, button, method):
         name = self.data.get('media', {}).get('name')
@@ -500,8 +568,16 @@ class StatusControls:
 
     def _sync_media(self):
         state = self.data.get('media', {})
-        self.media.set_visible(bool(state.get('name')))
-        if not self.media.get_visible():
+        active = bool(state.get('name'))
+        debug_enabled = get_choice('yui_debug_mpris') == 'enabled'
+        self.media.set_visible(active or debug_enabled)
+        self.cover.set_visible(active)
+        for button in self.media_buttons.values():
+            button.set_visible(active)
+        if not active:
+            self.media_title.set_text(tr('MPRIS'))
+            self.media_artist.hide()
+            self.media.set_tooltip_text(tr('Right-click to inspect MPRIS players'))
             return
         self.media_title.set_text(state['title'])
         self.media_artist.set_text(state['artist'])
@@ -606,5 +682,7 @@ class StatusControls:
         for source in self.delays.values():
             GLib.source_remove(source)
         self.delays.clear()
+        if self._mpris_debug_window is not None:
+            self._mpris_debug_window.destroy()
         if self.dialog:
             self.dialog.destroy()

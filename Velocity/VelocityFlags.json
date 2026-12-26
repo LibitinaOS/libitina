@@ -101,6 +101,17 @@
       ]
     },
     {
+      "id": "yui_debug_mpris",
+      "name": "Yui MPRIS debug window",
+      "description": "Right-click the Control Center media section to inspect live MPRIS properties.",
+      "default": "disabled",
+      "choices": [
+        {"id": "default", "name": "Default"},
+        {"id": "enabled", "name": "Enabled"},
+        {"id": "disabled", "name": "Disabled"}
+      ]
+    },
+    {
       "id": "enable_lille_config",
       "name": "Show Lille settings",
       "description": "Shows the Lille page in Yui Settings.",

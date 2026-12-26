@@ -24,6 +24,7 @@ allocation, drawing, frame-clock transitions and control signals use real GTK.
 import ast
 import os
 from pathlib import Path
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -54,6 +55,7 @@ class ControlCenterGtkTests(unittest.TestCase):
         control = next(node for node in tree.body if isinstance(node, ast.ClassDef)
                        and node.name == 'StatusControls')
         namespace.update(Gdk=Gdk, GtkLayerShell=Mock(), backend=Mock(),
+                         get_choice=lambda _: "disabled", threading=threading,
                          LockStateMonitor=lambda changed: (changed(False), Mock())[1],
                          launch_settings=Mock(return_value=False),
                          create_power_menu=Mock(side_effect=lambda *args: Gtk.Menu()),
@@ -170,6 +172,45 @@ class ControlCenterGtkTests(unittest.TestCase):
         controls._sync()
         controls.dialog.show_all()
         self.assertFalse(controls.media.get_visible())
+
+    def test_mpris_debug_is_gated_and_refreshes_without_an_active_player(self):
+        controls = self.controls
+        controls.show()
+        gesture = Mock()
+        controls._open_mpris_debug(gesture)
+        self.assertIsNone(controls._mpris_debug_window)
+        gesture.set_state.assert_not_called()
+
+        globals_ = self.Controls._open_mpris_debug.__globals__
+        layer_shell = globals_['GtkLayerShell']
+        with patch.dict(globals_, get_choice=lambda _: 'enabled'), \
+                patch.object(layer_shell, 'is_layer_window', return_value=True), \
+                patch.object(layer_shell, 'init_for_window') as init_layer_window, \
+                patch.object(self.backend, 'mpris_debug_text', side_effect=['First snapshot',
+                                                                          'Second snapshot',
+                                                                          'Second snapshot']):
+            controls._sync()
+            self.assertTrue(controls.media.get_visible())
+            controls._open_mpris_debug(gesture)
+            window = controls._mpris_debug_window
+            self.assertIsNotNone(window)
+            self.assertTrue(window.get_decorated())
+            self.assertIsNone(controls.dialog)
+            init_layer_window.assert_not_called()
+            controls._open_mpris_debug(gesture)
+            self.assertIs(controls._mpris_debug_window, window)
+            scroller = window.get_child()
+            buffer = scroller.get_child().get_buffer()
+
+            def displayed():
+                return buffer.get_text(*buffer.get_bounds(), True)
+
+            self.settle(lambda: displayed() == 'First snapshot'
+                        and scroller.get_allocated_width() >= 600
+                        and scroller.get_allocated_height() >= 400)
+            self.settle(lambda: displayed() == 'Second snapshot')
+            controls._set_locked(True)
+            self.assertIsNone(controls._mpris_debug_window)
 
     def test_real_controls_slide_at_constant_size_and_remain_usable(self):
         self.open_panel()

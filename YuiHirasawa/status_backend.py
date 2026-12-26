@@ -20,6 +20,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 from pathlib import Path
+from pprint import pformat
 import re
 
 from yui_i18n import translator
@@ -123,19 +124,51 @@ def _cover_art(uri):
     return None
 
 
+def _mpris_names():
+    names = _session_call('org.freedesktop.DBus', '/org/freedesktop/DBus',
+                          'org.freedesktop.DBus', 'ListNames')[0]
+    return [name for name in names if name.startswith(MPRIS_PREFIX)]
+
+
+def _mpris_properties(name, interface):
+    return _session_call(name, MPRIS_PATH, 'org.freedesktop.DBus.Properties',
+                         'GetAll', interface)[0]
+
+
+def mpris_debug_text():
+    try:
+        players = sorted(_mpris_names())
+    except RuntimeError as exc:
+        return tr('Could not list MPRIS players: {error}').format(error=exc)
+    if not players:
+        return tr('No MPRIS players found.')
+
+    def describe(name):
+        sections = [name]
+        for interface in (MPRIS_PREFIX.rstrip('.'), MPRIS_PLAYER,
+                          MPRIS_PREFIX + 'TrackList', MPRIS_PREFIX + 'Playlists'):
+            try:
+                properties = _mpris_properties(name, interface)
+                details = pformat(properties, width=100)
+            except RuntimeError as exc:
+                details = str(exc)
+            sections.append(f'{interface}\n{details}')
+        return '\n\n'.join(sections)
+
+    with ThreadPoolExecutor(max_workers=min(8, len(players))) as pool:
+        return '\n\n'.join(pool.map(describe, players))
+
+
 def media_state(preferred=''):
     try:
-        names = _session_call('org.freedesktop.DBus', '/org/freedesktop/DBus',
-                              'org.freedesktop.DBus', 'ListNames')[0]
+        players = _mpris_names()
     except RuntimeError:
         return {}
     # Keep the current player after pausing, unless another one is playing.
-    players = [name for name in names if name.startswith(MPRIS_PREFIX)]
     selected = None
     for name in sorted(players, key=lambda item: (item != preferred, item)):
         try:
-            props = _session_call(name, MPRIS_PATH, 'org.freedesktop.DBus.Properties',
-                                  'GetAll', MPRIS_PLAYER)[0]
+            props = _mpris_properties(name, MPRIS_PLAYER)
         except RuntimeError:
             continue  # A player can exit between discovery and GetAll.
         status = props.get('PlaybackStatus')
