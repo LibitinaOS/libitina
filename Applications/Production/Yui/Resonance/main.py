@@ -91,6 +91,29 @@ CSS = """
     padding: 11px 17px;
 }
 
+.compact .res-header {
+    padding: 4px;
+}
+
+.compact .res-header button {
+    min-width: 20px;
+    padding-left: 5px;
+    padding-right: 5px;
+}
+
+.compact .library-header {
+    padding: 12px;
+}
+
+.compact .transport {
+    padding-top: 7px;
+    padding-bottom: 7px;
+}
+
+.compact .transport .secondary button {
+    padding: 6px;
+}
+
 .transport button {
     border-radius: 99px;
     padding: 9px;
@@ -263,8 +286,11 @@ class PlayerWindow(Handy.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app)
         self.set_title("Resonance")
-        self.set_default_size(1100, 740)
-        self.set_size_request(660, 420)
+        display = self.get_display()
+        monitor = display.get_primary_monitor() or display.get_monitor(0)
+        workarea = monitor.get_workarea() if monitor else None
+        self.set_default_size(min(1100, workarea.width) if workarea else 1100,
+                              min(740, workarea.height) if workarea else 740)
         self.set_icon_name("multimedia-player")
         style(self, "resonance")
         self.settings = read_json(CONFIG / "settings.json", {})
@@ -289,6 +315,7 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.updating = False
         self.is_fullscreen = False
         self.sidebar_wanted = True
+        self.compact = False
         self.repeat = 0
         self.shuffle_history = []
         self.shuffle_seen = set()
@@ -318,6 +345,8 @@ class PlayerWindow(Handy.ApplicationWindow):
         Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme",
                                               bool(self.settings.get("dark", True)))
         self.build()
+        if workarea and workarea.width < 650:
+            self.set_compact_layout(True)
         self.connect("key-press-event", self.on_key)
         self.connect("delete-event", self.on_delete)
         self.connect("window-state-event", self.on_window_state)
@@ -335,14 +364,29 @@ class PlayerWindow(Handy.ApplicationWindow):
             pass
 
     def build(self):
-        root = vbox()
+        root = self.root = vbox()
         self.add(root)
         self.header = style(Handy.HeaderBar(), "res-header")
+        self.header_spacing = self.header.get_property("spacing")
         self.header.set_title("Resonance")
         self.header.set_show_close_button(True)
-        self.header.pack_start(button("open-menu-symbolic", "Toggle navigation", self.toggle_sidebar))
-        self.header.pack_start(button("document-open-symbolic", "Open media files (Ctrl+O)", self.open_dialog))
-        self.header.pack_end(button("view-fullscreen-symbolic", "Fullscreen (F11)", self.toggle_fullscreen))
+        self.compact_titlebar = vbox()
+        self.compact_titlebar.set_valign(Gtk.Align.CENTER)
+        self.compact_title = label("", "title", .5)
+        self.compact_title.set_ellipsize(Pango.EllipsizeMode.END)
+        pack(self.compact_titlebar, self.compact_title)
+        self.compact_subtitle = label("", "subtitle", .5)
+        self.compact_subtitle.set_ellipsize(Pango.EllipsizeMode.END)
+        self.compact_subtitle.set_no_show_all(True)
+        pack(self.compact_titlebar, self.compact_subtitle)
+        self.header.connect("notify::subtitle", self.update_compact_subtitle)
+        self.compact_titlebar.show_all()
+        self.navigation_button = button("open-menu-symbolic", "Toggle navigation", self.toggle_sidebar)
+        self.header.pack_start(self.navigation_button)
+        self.open_button = button("document-open-symbolic", "Open media files (Ctrl+O)", self.open_dialog)
+        self.open_button.set_no_show_all(True)
+        self.open_button.show()
+        self.header.pack_start(self.open_button)
         menu = Gtk.MenuButton()
         menu.set_image(icon("emblem-system-symbolic"))
         menu.set_relief(Gtk.ReliefStyle.NONE)
@@ -350,6 +394,11 @@ class PlayerWindow(Handy.ApplicationWindow):
         pop = Gtk.Popover.new(menu)
         items = vbox(8)
         items.set_border_width(12)
+        self.open_menu_item = Gtk.Button(label="Open media files…")
+        self.open_menu_item.set_relief(Gtk.ReliefStyle.NONE)
+        self.open_menu_item.set_no_show_all(True)
+        self.open_menu_item.connect("clicked", lambda b: (pop.popdown(), self.open_dialog(b)))
+        pack(items, self.open_menu_item)
         for title, callback in (("Manage library folders", self.manage_folders),
                                 ("Rescan library", lambda *_: self.scan()),
                                 ("Switch light / dark appearance", self.toggle_theme),
@@ -364,11 +413,32 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.header.pack_end(menu)
         pack(root, self.header)
 
-        body = pack(root, hbox(), True)
+        self.body_wide = Handy.Leaflet()
+        self.body_compact = Handy.Deck()
+        self.body_compact.set_transition_type(Handy.DeckTransitionType.SLIDE)
+        self.body_compact.set_homogeneous(Gtk.Orientation.VERTICAL, False)
+        self.body_compact.set_can_swipe_back(True)
+        self.body_compact.set_can_swipe_forward(True)
+        self.body_layout = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
+        self.body_layout.add(self.body_wide)
+        self.body_layout.add(self.body_compact)
+        self.body = self.body_wide
+        pack(root, self.body_layout, True)
         self.sidebar = style(vbox(12), "sidebar")
         self.sidebar.set_size_request(190, -1)
-        pack(body, self.sidebar)
-        brand = label("Library", "subtitle")
+        self.sidebar_panel = Gtk.ScrolledWindow()
+        self.sidebar_panel.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.sidebar_panel.add(self.sidebar)
+        self.sidebar_pane = vbox()
+        self.sidebar_header = style(Handy.HeaderBar(title="Library"), "res-header")
+        self.sidebar_header.set_show_close_button(True)
+        self.sidebar_header.set_no_show_all(True)
+        pack(self.sidebar_pane, self.sidebar_header)
+        pack(self.sidebar_pane, self.sidebar_panel, True)
+        self.body.add(self.sidebar_pane)
+        brand = self.sidebar_brand = label("Library", "subtitle")
+        brand.set_no_show_all(True)
+        brand.show()
         brand.set_margin_start(12)
         pack(self.sidebar, brand)
         self.nav = Gtk.ListBox()
@@ -401,9 +471,13 @@ class PlayerWindow(Handy.ApplicationWindow):
         pack(self.sidebar, folder_button, end=True)
 
         self.stack = Gtk.Stack()
+        self.stack.set_hexpand(True)
         self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self.stack.set_transition_duration(140)
-        pack(body, self.stack, True)
+        self.content_pane = vbox()
+        self.content_pane.set_hexpand(True)
+        pack(self.content_pane, self.stack, True)
+        self.body.add(self.content_pane)
         self.build_library()
         self.build_now()
         self.transport = self.build_transport()
@@ -412,7 +486,7 @@ class PlayerWindow(Handy.ApplicationWindow):
     def build_library(self):
         page = vbox()
         header = style(vbox(10), "library-header")
-        top = hbox(10)
+        top = self.library_top = hbox(10)
         self.group_back = button("go-previous-symbolic", "Back to groups", self.back_group)
         pack(top, self.group_back)
         self.heading = label("Songs", "section-title")
@@ -421,10 +495,21 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.search = Gtk.SearchEntry()
         self.search.set_placeholder_text("Search your library")
         self.search.set_width_chars(18)
-        self.search.connect("search-changed", lambda *_: self.refresh())
-        pack(top, self.search)
+        self.search.connect("search-changed", self.on_search_changed)
+        self.search.show()
         pack(header, top)
-        sub = hbox(9)
+        self.search_button = Gtk.MenuButton(relief=Gtk.ReliefStyle.NONE)
+        self.search_button.set_image(icon("system-search-symbolic"))
+        self.search_button.set_tooltip_text("Search your library")
+        self.search_button.get_accessible().set_name("Search your library")
+        self.search_button.set_no_show_all(True)
+        self.search_popover = Gtk.Popover.new(self.search_button)
+        self.search_popover.set_border_width(8)
+        self.search_popover.add(self.search)
+        self.search_popover.connect("map", self.focus_search)
+        self.search_button.set_popover(self.search_popover)
+        self.header.pack_start(self.search_button)
+        sub = self.library_actions = hbox(9)
         self.count = label("", "subtitle")
         pack(sub, self.count, True)
         self.play_all = Gtk.Button(label="Play all")
@@ -475,11 +560,16 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.empty_title = label("Nothing here yet", "now-title", .5)
         pack(empty, self.empty_title)
         self.empty_text = label("Add a folder to discover your media.", "subtitle", .5)
+        self.empty_text.set_line_wrap(True)
+        self.empty_text.set_justify(Gtk.Justification.CENTER)
         pack(empty, self.empty_text)
         add_folder = Gtk.Button(label="Manage library folders")
         add_folder.connect("clicked", self.manage_folders)
         pack(empty, add_folder)
-        self.list_stack.add_named(empty, "empty")
+        empty_scroll = Gtk.ScrolledWindow()
+        empty_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        empty_scroll.add(empty)
+        self.list_stack.add_named(empty_scroll, "empty")
         pack(page, self.list_stack, True)
         self.stack.add_named(page, "library")
 
@@ -488,8 +578,8 @@ class PlayerWindow(Handy.ApplicationWindow):
         music = vbox(16)
         music.set_margin_top(18)
         music.set_margin_bottom(18)
-        music.set_margin_start(20)
-        music.set_margin_end(20)
+        music.set_margin_start(10)
+        music.set_margin_end(10)
         music.set_valign(Gtk.Align.CENTER)
         music.set_halign(Gtk.Align.CENTER)
         self.art_frame = style(Gtk.EventBox(), "art")
@@ -544,8 +634,9 @@ class PlayerWindow(Handy.ApplicationWindow):
         pack(seek_row, self.total)
         pack(outer, seek_row)
 
-        bar = hbox(12)
-        info = hbox(9)
+        bar = self.transport_wide = hbox(12)
+        bar.set_size_request(620, -1)
+        info = self.transport_info = hbox(9)
         cover = style(Gtk.EventBox(), "small-art")
         cover.set_size_request(46, 46)
         self.small_art = icon("audio-x-generic-symbolic")
@@ -566,7 +657,7 @@ class PlayerWindow(Handy.ApplicationWindow):
         pack(info, meta, True)
         pack(bar, info, True)
 
-        controls = hbox(3)
+        controls = self.transport_controls = hbox(3)
         self.shuffle_btn = button("media-playlist-shuffle-symbolic", "Shuffle queue", self.shuffle_changed, True)
         pack(controls, self.shuffle_btn)
         pack(controls, button("media-skip-backward-symbolic", "Previous track", self.previous))
@@ -576,7 +667,7 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.repeat_btn = button("media-playlist-repeat-symbolic", "Repeat: off", self.cycle_repeat)
         pack(controls, self.repeat_btn)
         bar.set_center_widget(controls)
-        right = hbox(5)
+        right = self.transport_actions = style(hbox(5), "secondary")
         self.volume = Gtk.VolumeButton()
         self.volume.set_value(self.player.get_property("volume"))
         self.volume.set_tooltip_text("Volume")
@@ -590,8 +681,108 @@ class PlayerWindow(Handy.ApplicationWindow):
         pack(right, button("view-list-symbolic", "Show play queue", lambda *_: self.navigate("Play queue")))
         pack(right, button("view-fullscreen-symbolic", "Toggle fullscreen", self.toggle_fullscreen))
         pack(bar, right, end=True)
-        pack(outer, bar)
+        self.transport_compact = vbox(5)
+        self.transport_details = pack(self.transport_compact, hbox(6))
+        self.transport_compact_controls = pack(self.transport_compact, hbox())
+        self.transport_layout = Handy.Squeezer()
+        self.transport_layout.set_homogeneous(False)
+        self.transport_layout.add(bar)
+        self.transport_layout.add(self.transport_compact)
+        self.transport_layout.connect("notify::visible-child", self.on_transport_layout)
+        pack(outer, self.transport_layout)
         return outer
+
+    def on_transport_layout(self, *_):
+        # Move the live controls after libhandy finishes allocating the layout.
+        if not self.closing:
+            GLib.idle_add(self.update_layout)
+
+    def update_layout(self):
+        if self.closing:
+            return GLib.SOURCE_REMOVE
+        compact = self.transport_layout.get_visible_child() == self.transport_compact
+        if compact == self.compact:
+            return GLib.SOURCE_REMOVE
+        self.set_compact_layout(compact)
+        return GLib.SOURCE_REMOVE
+
+    def set_compact_layout(self, compact):
+        self.compact = compact
+        context = self.get_style_context()
+        if compact:
+            context.add_class("compact")
+        else:
+            context.remove_class("compact")
+        self.sidebar_header.set_visible(compact)
+        self.sidebar_brand.set_visible(not compact)
+        self.open_button.set_visible(not compact)
+        self.open_menu_item.set_visible(compact)
+        self.header.set_custom_title(self.compact_titlebar if compact else None)
+        self.header.set_property("spacing", 2 if compact else self.header_spacing)
+        nav_label = "Back to library navigation" if compact else "Toggle navigation"
+        self.navigation_button.set_image(icon("go-previous-symbolic" if compact else "open-menu-symbolic"))
+        self.navigation_button.set_tooltip_text(nav_label)
+        self.navigation_button.get_accessible().set_name(nav_label)
+        self.header.get_parent().remove(self.header)
+        header_parent = self.content_pane if compact else self.root
+        pack(header_parent, self.header)
+        header_parent.reorder_child(self.header, 0)
+        self.stack.set_vhomogeneous(not compact)
+        for widget in (self.sidebar_pane, self.content_pane):
+            self.body.remove(widget)
+        self.body = self.body_compact if compact else self.body_wide
+        self.body.add(self.sidebar_pane)
+        self.body.add(self.content_pane)
+        self.body.set_visible_child(self.content_pane)
+        self.body_layout.set_visible_child(self.body)
+        self.sidebar_pane.set_visible(not self.is_fullscreen and (compact or self.sidebar_wanted))
+
+        details = self.transport_details if compact else self.transport_wide
+        playback = self.transport_compact_controls if compact else self.transport_wide
+        self.search_popover.popdown()
+        for widget in (self.transport_info, self.transport_actions, self.transport_controls,
+                       self.group_back):
+            widget.get_parent().remove(widget)
+        pack(details, self.transport_info, True)
+        pack(details, self.transport_actions, end=True)
+        playback.set_center_widget(self.transport_controls)
+        if compact:
+            pack(self.library_actions, self.group_back)
+            self.library_actions.reorder_child(self.group_back, 0)
+        else:
+            pack(self.library_top, self.group_back)
+            self.library_top.reorder_child(self.group_back, 0)
+        self.library_top.set_visible(not compact)
+        self.update_library_title()
+        self.update_library_columns()
+
+    def focus_search(self, *_):
+        def focus_entry():
+            if self.search_popover.get_mapped():
+                self.search.grab_focus()
+            return GLib.SOURCE_REMOVE
+
+        GLib.idle_add(focus_entry)
+
+    def on_search_changed(self, *_):
+        context = self.search_button.get_style_context()
+        if self.search.get_text().strip():
+            context.add_class("suggested-action")
+        else:
+            context.remove_class("suggested-action")
+        self.refresh()
+
+    def update_library_title(self):
+        title = self.group or self.page
+        self.header.set_title(title if self.compact else "Resonance")
+        self.compact_title.set_text(title)
+        self.search_button.set_visible(self.page != "Now playing")
+        self.heading.set_text(title)
+
+    def update_compact_subtitle(self, *_):
+        subtitle = self.header.get_subtitle() or ""
+        self.compact_subtitle.set_text(subtitle)
+        self.compact_subtitle.set_visible(bool(subtitle))
 
     def on_nav(self, _box, row):
         for name, r in self.nav_rows.items():
@@ -602,8 +793,11 @@ class PlayerWindow(Handy.ApplicationWindow):
     def navigate(self, page):
         self.page = page
         self.group = None
+        self.search_popover.popdown()
         self.search.set_text("")
         self.nav.select_row(self.nav_rows[page])
+        self.body.set_visible_child(self.content_pane)
+        self.update_library_title()
         if page == "Now playing":
             self.stack.set_visible_child_name("now")
         else:
@@ -636,7 +830,7 @@ class PlayerWindow(Handy.ApplicationWindow):
             return
         grouped = self.page in ("Albums", "Artists") and not self.group
         self.group_back.set_visible(bool(self.group))
-        self.heading.set_text(self.group or self.page)
+        self.update_library_title()
         self.remove_queue_btn.set_visible(self.page == "Play queue")
         self.add_queue_btn.set_visible(not grouped and self.page != "Play queue")
         tracks = self.visible_tracks()
@@ -654,13 +848,11 @@ class PlayerWindow(Handy.ApplicationWindow):
             self.columns[0].set_title("Album" if field == "album" else "Artist")
             self.columns[1].set_title("Artist")
             self.columns[2].set_title("Tracks")
-            self.columns[1].set_visible(field == "album")
             self.count.set_text(f"{len(groups)} {'albums' if field == 'album' else 'artists'}")
         else:
             self.columns[0].set_title("Title")
             self.columns[1].set_title("Artist")
             self.columns[2].set_title("Album")
-            self.columns[1].set_visible(True)
             queue_positions = list(enumerate(self.queue)) if self.page == "Play queue" else []
             query = self.search.get_text().strip().casefold()
             if queue_positions:
@@ -677,6 +869,7 @@ class PlayerWindow(Handy.ApplicationWindow):
                                    fmt(t["duration"]) if t["duration"] else "—", t["path"], "", i])
             self.count.set_text(f"{len(tracks)} {'videos' if self.page == 'Videos' else 'tracks'}")
         has_rows = len(self.store) > 0
+        self.update_library_columns()
         self.play_all.set_sensitive(bool(tracks))
         self.add_queue_btn.set_sensitive(has_rows)
         self.remove_queue_btn.set_sensitive(has_rows)
@@ -1134,10 +1327,19 @@ class PlayerWindow(Handy.ApplicationWindow):
             except (GLib.Error, TypeError, AttributeError):
                 continue
 
+    def update_library_columns(self):
+        artist_groups = self.page == "Artists" and not self.group
+        self.columns[1].set_visible(not self.compact and not artist_groups)
+        self.columns[2].set_visible(not self.compact)
+
     def toggle_sidebar(self, *_):
-        self.sidebar_wanted = not self.sidebar_wanted
-        if not self.is_fullscreen:
-            self.sidebar.set_visible(self.sidebar_wanted)
+        if self.is_fullscreen:
+            return
+        if self.compact:
+            self.body.set_visible_child(self.sidebar_pane)
+        else:
+            self.sidebar_wanted = not self.sidebar_pane.get_visible()
+            self.sidebar_pane.set_visible(self.sidebar_wanted)
 
     def toggle_fullscreen(self, *_):
         if self.is_fullscreen:
@@ -1147,9 +1349,14 @@ class PlayerWindow(Handy.ApplicationWindow):
             self.fullscreen()
 
     def on_window_state(self, _widget, event):
-        self.is_fullscreen = bool(event.new_window_state & Gdk.WindowState.FULLSCREEN)
+        fullscreen = bool(event.new_window_state & Gdk.WindowState.FULLSCREEN)
+        if fullscreen == self.is_fullscreen:
+            return False
+        self.is_fullscreen = fullscreen
         self.header.set_visible(not self.is_fullscreen)
-        self.sidebar.set_visible(not self.is_fullscreen and self.sidebar_wanted)
+        self.body.set_visible_child(self.content_pane)
+        self.sidebar_pane.set_visible(not self.is_fullscreen and
+                                      (self.compact or self.sidebar_wanted))
         return False
 
     def video_click(self, _widget, event):
@@ -1225,7 +1432,7 @@ class PlayerWindow(Handy.ApplicationWindow):
     def manage_folders(self, *_):
         dialog = Gtk.Dialog(title="Library folders", transient_for=self, modal=True)
         dialog.add_button("_Close", Gtk.ResponseType.CLOSE)
-        dialog.set_default_size(510, 330)
+        dialog.set_default_size(min(510, self.get_allocated_width()), 330)
         content = dialog.get_content_area()
         content.set_border_width(16)
         content.set_spacing(12)
@@ -1236,7 +1443,8 @@ class PlayerWindow(Handy.ApplicationWindow):
         for folder in self.folders:
             model.append([folder])
         tree = Gtk.TreeView(model=model)
-        tree.append_column(Gtk.TreeViewColumn("Folders", Gtk.CellRendererText(), text=0))
+        renderer = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END)
+        tree.append_column(Gtk.TreeViewColumn("Folders", renderer, text=0))
         scroll = Gtk.ScrolledWindow()
         scroll.add(tree)
         pack(content, scroll, True)
