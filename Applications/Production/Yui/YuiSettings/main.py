@@ -360,7 +360,6 @@ class SettingsWindow(Handy.ApplicationWindow):
         self._leaflet.add(content_pane)
         self._leaflet.child_set_property(separator, "navigatable", False)
         self._leaflet.set_visible_child(sidebar_pane)
-        self._leaflet.connect("notify::folded", self._on_folded_changed)
         self._sidebar_pane = sidebar_pane
         self._content_pane = content_pane
 
@@ -368,6 +367,7 @@ class SettingsWindow(Handy.ApplicationWindow):
         header_group.add_header_bar(sidebar_header)
         header_group.add_header_bar(self._content_header)
         self._header_group = header_group
+        self._leaflet.connect("notify::folded", self._on_folded_changed)
         self.add(self._leaflet)
         self._leaflet.show_all()
         self._on_sidebar_row_selected(self._sidebar_list, self._sidebar_list.get_selected_row())
@@ -1065,11 +1065,9 @@ class SettingsWindow(Handy.ApplicationWindow):
         self._leaflet.set_visible_child(self._sidebar_pane)
 
     def _on_folded_changed(self, leaflet: Handy.Leaflet, _pspec) -> None:
-        self._back_button.set_visible(leaflet.get_folded())
-        # The root sidebar retains window controls on phones; the detail header
-        # reserves its space for Back and page actions. HeaderGroup manages the
-        # session's decoration layout on desktop windows.
-        self._content_header.set_show_close_button(not leaflet.get_folded())
+        folded = leaflet.get_folded()
+        self._back_button.set_visible(folded)
+        self._header_group.set_decorate_all(folded)
 
     def _desktop_gtk_theme(self) -> str:
         settings = self._interface_settings
