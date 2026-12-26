@@ -33,7 +33,7 @@ class OobeTests(unittest.TestCase):
             self.assertIn('Before=lightdm.service\n', service)
             self.assertIn('ConditionPathExists=/var/lib/libitina-setup-in-progress\n', service)
             self.assertIn('ConditionPathExists=!/var/lib/libitina/setup-complete\n', service)
-            self.assertIn('provision.py --recover-oobe\n', service)
+            self.assertIn('ExecStart=/usr/bin/python3 /usr/share/libitina/Belle/provision.py --recover-oobe\n', service)
             run.assert_any_call('chroot', root, 'systemctl', 'enable', 'libitina-oobe-recovery.service')
             sudoers = root / 'etc/sudoers.d/libitina-oobe'
             self.assertIn('/usr/bin/systemctl poweroff\n', sudoers.read_text())

@@ -151,8 +151,8 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(binding.get('action'), 'Press')
         self.assertEqual(list(binding), [])
         session = (SETUP_DIR / 'oobe-session.sh').read_text()
-        self.assertIn('--config /usr/share/libitina/Setup/labwc', session)
-        self.assertIn('--session \'/bin/sh /usr/share/libitina/Setup/oobe-client.sh\'', session)
+        self.assertIn('--config /usr/share/libitina/Belle/labwc', session)
+        self.assertIn('--session \'/bin/sh /usr/share/libitina/Belle/oobe-client.sh\'', session)
 
     def test_background_is_reaped_when_wizard_exits_or_fails(self):
         for status in (0, 7):

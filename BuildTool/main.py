@@ -625,7 +625,7 @@ def configure_oobe(root):
           'autologin-session=libitina-oobe\n')
     write(root, '/usr/share/wayland-sessions/libitina-oobe.desktop',
           '[Desktop Entry]\nName=Libitina Setup\nType=Application\n'
-          'Exec=/bin/sh /usr/share/libitina/Setup/oobe-session.sh\n'
+          'Exec=/bin/sh /usr/share/libitina/Belle/oobe-session.sh\n'
           'DesktopNames=labwc;\nX-LightDM-Session-Type=wayland\n')
     write(root, '/etc/sudoers.d/libitina-oobe',
           'defaultuser0 ALL=(root) NOPASSWD: /usr/bin/systemctl start --no-block libitina-setup.service, '
@@ -635,7 +635,7 @@ def configure_oobe(root):
           '[Unit]\nDescription=Apply Libitina first-boot setup\n'
           'ConditionPathExists=!/var/lib/libitina/setup-complete\n'
           '[Service]\nType=oneshot\n'
-          'ExecStart=/usr/bin/python3 /usr/share/libitina/Setup/provision.py\n'
+          'ExecStart=/usr/bin/python3 /usr/share/libitina/Belle/provision.py\n'
           'ExecStopPost=/usr/bin/systemctl --no-block start lightdm.service\n'
           'TimeoutStartSec=180\n')
     write(root, '/etc/systemd/system/libitina-oobe-recovery.service',
@@ -644,7 +644,7 @@ def configure_oobe(root):
           'ConditionPathExists=/var/lib/libitina-setup-in-progress\n'
           'ConditionPathExists=!/var/lib/libitina/setup-complete\n'
           '[Service]\nType=oneshot\n'
-          'ExecStart=/usr/bin/python3 /usr/share/libitina/Setup/provision.py --recover-oobe\n'
+          'ExecStart=/usr/bin/python3 /usr/share/libitina/Belle/provision.py --recover-oobe\n'
           '[Install]\nWantedBy=graphical.target\n')
     run('chroot', root, 'systemctl', 'enable', 'libitina-oobe-recovery.service')
 

@@ -18,7 +18,7 @@ name is not `defaultuser0`, the OOBE account created by BuildTool. Each mismatch
 gets its own warning; failed lookups are shown as `unknown` and also produce warnings.
 OOBE's dedicated Labwc config disables the desktop right-click menu.
 To run the background alone inside a Wayland session, use
-`python3 Setup/wallpaper.py`; stop it with Ctrl+C or SIGTERM.
+`python3 Belle/wallpaper.py`; stop it with Ctrl+C or SIGTERM.
 When the wizard and compositor exit, the session requests the root-owned
 `libitina-setup.service` through a single-command sudo rule. Closing the wizard
 without exporting settings simply returns to login/OOBE.
