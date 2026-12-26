@@ -19,6 +19,7 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gst, GstPbutils, Gtk, Handy
 if not Path(__file__).with_name("cookiezi_cast.py").is_file():
     sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "Cookiezi"))
 from cookiezi_cast import CastSession, cast_icon, pick_device
+from mpris import Mpris
 
 APP_ID = "org.libitina.Resonance"
 CONFIG = Path(GLib.get_user_config_dir()) / "resonance"
@@ -29,6 +30,9 @@ AUDIO = {".mp3", ".flac", ".wav", ".ogg", ".oga", ".opus", ".m4a", ".aac",
 VIDEO = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".wmv", ".m4v", ".mpeg",
          ".mpg", ".ts", ".m2ts", ".ogv", ".3gp", ".flv", ".vob"}
 SUPPORTED = AUDIO | VIDEO
+ARROWS = {
+    "Left": (-1, 0), "Right": (1, 0), "Up": (0, -1), "Down": (0, 1),
+}
 
 CSS = """
 @define-color resonance_accent @theme_selected_bg_color;
@@ -138,6 +142,26 @@ CSS = """
     color: @resonance_accent;
 }
 
+.transport button:focus,
+.transport scale:focus {
+    outline-style: none;
+}
+
+.keyboard-focus .transport button:focus {
+    background-color: alpha(@theme_fg_color, 0.14);
+    box-shadow: inset 0 0 0 1px alpha(@theme_fg_color, 0.55);
+}
+
+.keyboard-focus .transport .play:focus {
+    background-image: none;
+    background-color: mix(@resonance_accent, @resonance_accent_fg, 0.12);
+    box-shadow: inset 0 0 0 1px alpha(@resonance_accent_fg, 0.7);
+}
+
+.keyboard-focus .transport scale:focus slider {
+    box-shadow: 0 0 0 4px alpha(@resonance_accent, 0.35);
+}
+
 scale highlight {
     background-color: @resonance_accent;
 }
@@ -157,9 +181,10 @@ scale highlight {
     background-color: #000000;
 }
 
-.small-art {
+.transport button.small-art {
     background-color: mix(@theme_bg_color, @resonance_accent, 0.12);
     border-radius: 8px;
+    padding: 0;
     color: @resonance_accent;
 }
 """
@@ -315,8 +340,12 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.rescan_pending = False
         self.closing = False
         self.want_play = False
+        self.stopped = True
+        self.pending_seek = False
+        self.mpris = None
         self.dragging = False
         self.updating = False
+        self.tv_mode = os.environ.get("YUI_INTERFACE") == "tv"
         self.is_fullscreen = False
         self.controls_timeout = 0
         self.controls_hovered = False
@@ -355,9 +384,17 @@ class PlayerWindow(Handy.ApplicationWindow):
         if workarea and workarea.width < 650:
             self.set_compact_layout(True)
         self.connect("key-press-event", self.on_key)
+        self.connect("notify::focus-visible", self.update_focus_style)
+        self.update_focus_style()
+        self.pointer_press = Gtk.GestureMultiPress.new(self)
+        self.pointer_press.set_button(0)
+        self.pointer_press.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        self.pointer_press.connect("pressed", lambda *_: self.set_focus_visible(False))
         self.connect("delete-event", self.on_delete)
         self.connect("window-state-event", self.on_window_state)
         self.timer = GLib.timeout_add(250, self.tick)
+        if self.tv_mode:
+            self.fullscreen()
         self.show()
         self.navigate("Songs")
         self.scan()
@@ -378,7 +415,7 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.header = style(Handy.HeaderBar(), "res-header")
         self.header_spacing = self.header.get_property("spacing")
         self.header.set_title("Resonance")
-        self.header.set_show_close_button(True)
+        self.header.set_show_close_button(not self.tv_mode)
         self.compact_titlebar = vbox()
         self.compact_titlebar.set_valign(Gtk.Align.CENTER)
         self.compact_title = label("", "title", .5)
@@ -396,11 +433,12 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.open_button.set_no_show_all(True)
         self.open_button.show()
         self.header.pack_start(self.open_button)
-        menu = Gtk.MenuButton()
+        menu = self.settings_menu = Gtk.MenuButton()
         menu.set_image(icon("emblem-system-symbolic"))
         menu.set_relief(Gtk.ReliefStyle.NONE)
         menu.set_tooltip_text("Settings")
         pop = Gtk.Popover.new(menu)
+        pop.connect("map", lambda widget: widget.child_focus(Gtk.DirectionType.TAB_FORWARD))
         items = vbox(8)
         items.set_border_width(12)
         self.open_menu_item = Gtk.Button(label="Open media files…")
@@ -440,7 +478,7 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.sidebar_panel.add(self.sidebar)
         self.sidebar_pane = vbox()
         self.sidebar_header = style(Handy.HeaderBar(title="Library"), "res-header")
-        self.sidebar_header.set_show_close_button(True)
+        self.sidebar_header.set_show_close_button(not self.tv_mode)
         self.sidebar_header.set_no_show_all(True)
         pack(self.sidebar_pane, self.sidebar_header)
         pack(self.sidebar_pane, self.sidebar_panel, True)
@@ -458,6 +496,7 @@ class PlayerWindow(Handy.ApplicationWindow):
                              ("Now playing", "media-playback-start-symbolic"),
                              ("Play queue", "view-list-symbolic")):
             row = Gtk.ListBoxRow()
+            row.set_can_focus(True)
             contents = hbox(10)
             pack(contents, icon(symbol))
             pack(contents, label(name), True)
@@ -618,7 +657,8 @@ class PlayerWindow(Handy.ApplicationWindow):
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll.add(clamp)
         self.now_stack.add_named(scroll, "music")
-        stage = style(Gtk.EventBox(), "video-stage")
+        stage = self.video_stage = style(Gtk.EventBox(can_focus=True), "video-stage")
+        stage.get_accessible().set_name("Video playback")
         video = self.sink.get_property("widget")
         video.set_hexpand(True)
         video.set_vexpand(True)
@@ -652,12 +692,14 @@ class PlayerWindow(Handy.ApplicationWindow):
         bar = self.transport_wide = hbox(12)
         bar.set_size_request(620, -1)
         info = self.transport_info = hbox(9)
-        cover = style(Gtk.EventBox(), "small-art")
+        cover = style(Gtk.Button(relief=Gtk.ReliefStyle.NONE), "small-art")
         cover.set_size_request(46, 46)
+        cover.set_tooltip_text("Show Now Playing")
+        cover.get_accessible().set_name("Show Now Playing")
         self.small_art = icon("audio-x-generic-symbolic")
         self.small_art.set_pixel_size(27)
         cover.add(self.small_art)
-        cover.connect("button-press-event", lambda *_: self.navigate("Now playing"))
+        cover.connect("clicked", lambda *_: self.navigate("Now playing"))
         pack(info, cover)
         meta = vbox(3)
         meta.set_valign(Gtk.Align.CENTER)
@@ -688,11 +730,13 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.volume.set_tooltip_text("Volume")
         self.volume.connect("value-changed", self.volume_changed)
         pack(right, self.volume)
-        self.cast_btn = Gtk.Button(relief=Gtk.ReliefStyle.NONE)
-        self.cast_btn.add(cast_icon(dark=bool(self.settings.get("dark", True))))
-        self.cast_btn.connect("clicked", self.toggle_cast)
-        self.update_cast_button()
-        pack(right, self.cast_btn)
+        self.cast_btn = None
+        if not self.tv_mode:
+            self.cast_btn = Gtk.Button(relief=Gtk.ReliefStyle.NONE)
+            self.cast_btn.add(cast_icon(dark=bool(self.settings.get("dark", True))))
+            self.cast_btn.connect("clicked", self.toggle_cast)
+            self.update_cast_button()
+            pack(right, self.cast_btn)
         pack(right, button("view-list-symbolic", "Show play queue", lambda *_: self.navigate("Play queue")))
         pack(right, button("view-fullscreen-symbolic", "Toggle fullscreen", self.toggle_fullscreen))
         pack(bar, right, end=True)
@@ -799,25 +843,32 @@ class PlayerWindow(Handy.ApplicationWindow):
     def on_nav(self, _box, row):
         for name, r in self.nav_rows.items():
             if r == row:
-                self.navigate(name)
+                self.navigate(name, from_sidebar=self.get_focus_visible())
                 break
 
-    def navigate(self, page):
+    def navigate(self, page, *, from_sidebar=False):
         self.page = page
         self.group = None
         self.search_popover.popdown()
         self.search.set_text("")
         self.nav.select_row(self.nav_rows[page])
-        if self.compact:
-            self.body_compact.set_visible_child(self.content_pane)
         self.update_library_title()
         if page == "Now playing":
             self.stack.set_visible_child_name("now")
         else:
             if self.is_fullscreen:
-                self.unfullscreen()
+                self.exit_playback_fullscreen()
             self.stack.set_visible_child_name("library")
             self.refresh()
+        has_rows = page != "Now playing" and len(self.store) > 0
+        if self.compact and (not from_sidebar or has_rows):
+            self.body_compact.set_visible_child(self.content_pane)
+        if from_sidebar:
+            if has_rows:
+                self.tree.set_cursor(Gtk.TreePath.new_first(), None, False)
+                self.tree.grab_focus()
+            else:
+                self.nav_rows[page].grab_focus()
         self.update_fullscreen_controls()
         return True
 
@@ -905,12 +956,12 @@ class PlayerWindow(Handy.ApplicationWindow):
         else:
             self.set_queue([r[4] for r in self.store], path.get_indices()[0])
 
-    def play_visible(self, *_):
+    def play_visible(self, *_, user_initiated=True):
         if self.page == "Play queue":
             if len(self.store):
-                self.play_index(self.store[0][6])
+                self.play_index(self.store[0][6], user_initiated=user_initiated)
         else:
-            self.set_queue([t["path"] for t in self.visible_tracks()])
+            self.set_queue([t["path"] for t in self.visible_tracks()], user_initiated=user_initiated)
 
     def add_selected(self, *_):
         model, paths = self.tree.get_selection().get_selected_rows()
@@ -941,17 +992,18 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.shuffle_seen = {self.index} if self.index >= 0 else set()
         self.refresh()
 
-    def set_queue(self, paths, start=0):
+    def set_queue(self, paths, start=0, *, user_initiated=True):
         self.queue = list(paths)
         self.shuffle_history.clear()
         self.shuffle_seen.clear()
         if self.queue:
-            self.play_index(start)
+            self.play_index(start, user_initiated=user_initiated)
 
-    def play_index(self, index, *, reveal_video=True):
+    def play_index(self, index, *, user_initiated=True, playback="Playing"):
         if not 0 <= index < len(self.queue):
             return
         self.generation += 1
+        self.pending_seek = False
         self.player.set_state(Gst.State.NULL)
         self.index = index
         self.shuffle_seen.add(index)
@@ -962,19 +1014,22 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.reset_art()
         self.update_metadata()
         self.now_stack.set_visible_child_name("video" if self.current["video"] and not self.cast_session else "music")
-        if self.current["video"] and reveal_video:
+        if self.current["video"] and user_initiated:
             self.navigate("Now playing")
         self.player.set_property("uri", Path(path).as_uri())
-        self.want_play = True
-        if self.cast_session:
+        self.want_play = playback == "Playing"
+        self.stopped = playback == "Stopped"
+        if self.cast_session and not self.stopped:
             self.cast_track(path)
-        else:
-            self.player.set_state(Gst.State.PLAYING)
-        self.set_play_icon(True)
+        elif not self.cast_session and not self.stopped:
+            self.player.set_state(Gst.State.PLAYING if self.want_play else Gst.State.PAUSED)
+        self.set_play_icon(self.want_play)
+        if user_initiated:
+            self.play_btn.grab_focus()
         self.updating = True
         self.seek.set_range(0, max(1, self.duration))
         self.seek.set_value(0)
-        self.seek.set_sensitive(self.duration > 0 and not self.cast_session)
+        self.seek.set_sensitive(self.duration > 0 and not self.cast_session and not self.stopped)
         self.updating = False
         self.elapsed.set_text("0:00")
         self.total.set_text(fmt(self.duration))
@@ -982,32 +1037,37 @@ class PlayerWindow(Handy.ApplicationWindow):
 
     def stop(self):
         self.want_play = False
+        self.stopped = True
+        self.pending_seek = False
         if self.cast_session:
             self.cast_ready = False
             self.generation += 1
             if self.cast_upload:
                 self.cast_upload.cancel()
+                self.cast_upload = None
             self.send_cast(lambda device: device.stop())
         else:
             self.player.set_state(Gst.State.NULL)
         self.set_play_icon(False)
         self.seek.set_sensitive(False)
+        self.update_position(0)
 
-    def toggle_play(self, *_):
+    def toggle_play(self, *_, user_initiated=True):
         if not self.current:
             if self.queue:
-                self.play_index(0)
+                self.play_index(0, user_initiated=user_initiated)
             else:
-                self.play_visible()
+                self.play_visible(user_initiated=user_initiated)
             return
         if self.cast_session and not self.cast_ready:
             if self.cast_upload:
                 self.want_play = not self.want_play
                 self.set_play_icon(self.want_play)
             else:
-                self.play_index(self.index)
+                self.play_index(self.index, user_initiated=user_initiated)
             return
         self.want_play = not self.want_play
+        self.stopped = False
         if self.cast_session:
             paused = not self.want_play
             self.send_cast(lambda device: device.set_paused(paused))
@@ -1019,11 +1079,11 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.play_btn.set_image(icon("media-playback-pause-symbolic" if playing else "media-playback-start-symbolic"))
         self.reveal_video_controls()
 
-    def next_track(self, *_ , automatic=False):
+    def next_track(self, *_, automatic=False, user_initiated=True, playback="Playing"):
         if not self.queue:
             return
         if automatic and self.repeat == 2:
-            self.play_index(self.index, reveal_video=False)
+            self.play_index(self.index, user_initiated=False)
             return
         if self.shuffle_btn.get_active() and len(self.queue) > 1:
             remaining = [i for i in range(len(self.queue)) if i not in self.shuffle_seen]
@@ -1032,13 +1092,14 @@ class PlayerWindow(Handy.ApplicationWindow):
                 remaining = [i for i in range(len(self.queue)) if i != self.index]
             if remaining:
                 self.shuffle_history.append(self.index)
-                self.play_index(random.choice(remaining), reveal_video=not automatic)
+                self.play_index(random.choice(remaining), user_initiated=user_initiated and not automatic,
+                                playback=playback)
             elif automatic:
                 self.finish_queue()
         elif self.index + 1 < len(self.queue):
-            self.play_index(self.index + 1, reveal_video=not automatic)
+            self.play_index(self.index + 1, user_initiated=user_initiated and not automatic, playback=playback)
         elif self.repeat == 1:
-            self.play_index(0, reveal_video=not automatic)
+            self.play_index(0, user_initiated=user_initiated and not automatic, playback=playback)
         elif automatic:
             self.finish_queue()
 
@@ -1047,20 +1108,30 @@ class PlayerWindow(Handy.ApplicationWindow):
         if not self.cast_session:
             self.player.set_state(Gst.State.PAUSED)
             self.do_seek(0)
+        self.stopped = True
         self.set_play_icon(False)
 
-    def previous(self, *_):
+    def playback_status(self):
+        if self.stopped or not self.current:
+            return "Stopped"
+        return "Playing" if self.want_play else "Paused"
+
+    def position_seconds(self):
+        if self.stopped:
+            return 0.0
         if self.cast_session:
-            position = self.seek.get_value() if self.cast_ready else 0
-        else:
-            ok, pos = self.player.query_position(Gst.Format.TIME)
-            position = pos / Gst.SECOND if ok else 0
+            return self.seek.get_value() if self.cast_ready else 0.0
+        ok, position = self.player.query_position(Gst.Format.TIME)
+        return position / Gst.SECOND if ok and position >= 0 else 0.0
+
+    def previous(self, *_, user_initiated=True, playback="Playing"):
+        position = self.position_seconds()
         if position > 3:
             self.do_seek(0)
         elif self.shuffle_btn.get_active() and self.shuffle_history:
-            self.play_index(self.shuffle_history.pop())
+            self.play_index(self.shuffle_history.pop(), user_initiated=user_initiated, playback=playback)
         elif self.index > 0:
-            self.play_index(self.index - 1)
+            self.play_index(self.index - 1, user_initiated=user_initiated, playback=playback)
         elif self.current:
             self.do_seek(0)
 
@@ -1069,7 +1140,10 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.shuffle_seen = {self.index} if self.index >= 0 else set()
 
     def cycle_repeat(self, *_):
-        self.repeat = (self.repeat + 1) % 3
+        self.set_repeat((self.repeat + 1) % 3)
+
+    def set_repeat(self, repeat):
+        self.repeat = repeat
         self.repeat_btn.set_tooltip_text(("Repeat: off", "Repeat: queue", "Repeat: current track")[self.repeat])
         self.repeat_btn.set_image(icon("media-playlist-repeat-song-symbolic" if self.repeat == 2 else "media-playlist-repeat-symbolic"))
         context = self.repeat_btn.get_style_context()
@@ -1102,15 +1176,27 @@ class PlayerWindow(Handy.ApplicationWindow):
             if not self.dragging:
                 self.do_seek(self.seek.get_value())
 
-    def do_seek(self, seconds):
+    def do_seek(self, seconds, *, accurate=False):
         if self.current and self.duration:
             seconds = max(0, min(seconds, self.duration))
             if self.cast_session:
                 if self.cast_ready:
-                    self.send_cast(lambda device: device.seek(seconds))
+                    generation = self.generation
+
+                    def seek_done(_result, error):
+                        if generation != self.generation:
+                            return
+                        if error:
+                            self.alert("Cookiezi seek failed", str(error))
+                        else:
+                            self.update_position(seconds)
+                            if self.mpris:
+                                self.mpris.seeked(seconds)
+
+                    self.send_cast(lambda device: device.seek(seconds), seek_done)
             else:
-                self.player.seek_simple(Gst.Format.TIME, Gst.SeekFlags.FLUSH | Gst.SeekFlags.KEY_UNIT,
-                                        int(seconds * Gst.SECOND))
+                flags = Gst.SeekFlags.FLUSH | (Gst.SeekFlags.ACCURATE if accurate else Gst.SeekFlags.KEY_UNIT)
+                self.pending_seek = self.player.seek_simple(Gst.Format.TIME, flags, int(seconds * Gst.SECOND))
 
     def tick(self):
         if self.closing:
@@ -1138,6 +1224,8 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.updating = False
 
     def update_cast_button(self):
+        if self.cast_btn is None:
+            return
         description = "Cast to Cookiezi"
         context = self.cast_btn.get_style_context()
         if self.cast_session:
@@ -1197,6 +1285,7 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.update_cast_button()
         if self.current:
             self.player.set_state(Gst.State.PAUSED)
+            self.stopped = False
 
     def send_cast(self, operation, callback=None):
         session = self.cast_session
@@ -1287,6 +1376,10 @@ class PlayerWindow(Handy.ApplicationWindow):
             return
         if message.type == Gst.MessageType.EOS:
             self.next_track(automatic=True)
+        elif message.type == Gst.MessageType.ASYNC_DONE and message.src == self.player and self.pending_seek:
+            self.pending_seek = False
+            if self.mpris:
+                self.mpris.seeked(self.position_seconds())
         elif message.type == Gst.MessageType.ERROR:
             error, _debug = message.parse_error()
             self.stop()
@@ -1360,18 +1453,37 @@ class PlayerWindow(Handy.ApplicationWindow):
         else:
             self.sidebar_wanted = not self.sidebar_pane.get_visible()
             self.sidebar_pane.set_visible(self.sidebar_wanted)
+        if self.sidebar_pane.get_visible() and self.get_focus_visible():
+            self.nav_rows[self.page].grab_focus()
 
     def toggle_fullscreen(self, *_):
         if self.is_fullscreen:
-            self.unfullscreen()
+            self.exit_playback_fullscreen()
         else:
             self.navigate("Now playing")
-            self.fullscreen()
+            if self.tv_mode:
+                self.set_playback_fullscreen(True)
+            else:
+                self.fullscreen()
+
+    def exit_playback_fullscreen(self):
+        if self.tv_mode:
+            self.set_playback_fullscreen(False)
+        else:
+            self.unfullscreen()
 
     def on_window_state(self, _widget, event):
         fullscreen = bool(event.new_window_state & Gdk.WindowState.FULLSCREEN)
+        if self.tv_mode:
+            if not fullscreen and event.changed_mask & Gdk.WindowState.FULLSCREEN:
+                self.fullscreen()
+        else:
+            self.set_playback_fullscreen(fullscreen)
+        return False
+
+    def set_playback_fullscreen(self, fullscreen):
         if fullscreen == self.is_fullscreen:
-            return False
+            return
         self.is_fullscreen = fullscreen
         self.header.set_visible(not self.is_fullscreen)
         if self.compact:
@@ -1379,7 +1491,6 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.sidebar_pane.set_visible(not self.is_fullscreen and
                                       (self.compact or self.sidebar_wanted))
         self.update_fullscreen_controls()
-        return False
 
     def update_fullscreen_controls(self, *_):
         overlay = (self.is_fullscreen and self.page == "Now playing"
@@ -1419,6 +1530,9 @@ class PlayerWindow(Handy.ApplicationWindow):
 
     def hide_video_controls(self):
         self.controls_timeout = 0
+        focus = self.get_focus()
+        if self.get_focus_visible() and focus and focus.is_ancestor(self.transport):
+            return GLib.SOURCE_REMOVE
         self.controls_revealer.set_reveal_child(False)
         self.main_overlay.set_overlay_pass_through(self.controls_overlay, True)
         return GLib.SOURCE_REMOVE
@@ -1440,29 +1554,167 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.reveal_video_controls()
         return False
 
+    def focus_content(self):
+        if self.page == "Now playing":
+            self.play_btn.grab_focus()
+        elif self.tree.get_mapped():
+            path, _column = self.tree.get_cursor()
+            if path is None and len(self.store):
+                self.tree.set_cursor(Gtk.TreePath.new_first(), None, False)
+            self.tree.grab_focus()
+        else:
+            self.search_button.grab_focus()
+
+    def update_focus_style(self, *_):
+        context = self.get_style_context()
+        if self.get_focus_visible():
+            context.add_class("keyboard-focus")
+        else:
+            context.remove_class("keyboard-focus")
+
+    def focus_targets(self, widget):
+        if not widget.get_mapped() or not widget.is_sensitive():
+            return
+        if widget.get_can_focus() and (
+                widget is self.video_stage
+                or isinstance(widget, (Gtk.Button, Gtk.Scale, Gtk.TreeView, Gtk.ListBoxRow))):
+            yield widget
+        elif isinstance(widget, Gtk.Container):
+            for child in widget.get_children():
+                yield from self.focus_targets(child)
+
+    def focus_bounds(self, widget):
+        position = widget.translate_coordinates(self, 0, 0)
+        if position is None:
+            return None
+        x, y = position
+        return x, y, widget.get_allocated_width(), widget.get_allocated_height()
+
+    def move_focus(self, focus, key):
+        horizontal, vertical = ARROWS[key]
+        if horizontal > 0 and isinstance(focus, Gtk.ListBoxRow) and focus.get_parent() is self.nav:
+            if focus != self.nav_rows[self.page]:
+                self.on_nav(self.nav, focus)
+                if self.page != "Now playing" and len(self.store):
+                    return
+            if self.compact:
+                self.body_compact.set_visible_child(self.content_pane)
+            self.focus_content()
+            return
+        if focus is self.tree and horizontal < 0 and self.sidebar_pane.get_mapped():
+            self.nav_rows[self.page].grab_focus()
+            return
+        if focus is self.tree and vertical and len(self.store):
+            path, column = self.tree.get_cursor()
+            row = path.get_indices()[0] if path else (-1 if vertical > 0 else len(self.store))
+            target = row + vertical
+            if 0 <= target < len(self.store):
+                self.tree.set_cursor(Gtk.TreePath.new_from_indices([target]), column, False)
+                return
+        if focus is self.seek and vertical > 0:
+            self.play_btn.grab_focus()
+            return
+        if focus is self.play_btn and vertical < 0 and self.seek.is_sensitive():
+            self.seek.grab_focus()
+            return
+        if focus is self.tree and vertical > 0:
+            (self.seek if self.seek.is_sensitive() else self.play_btn).grab_focus()
+            return
+
+        bounds = self.focus_bounds(focus) if focus else None
+        if bounds is None:
+            self.focus_content()
+            return
+        x, y, width, height = bounds
+        candidates = []
+        for target in self.focus_targets(self.main_overlay):
+            if target is focus:
+                continue
+            other = self.focus_bounds(target)
+            if other is None:
+                continue
+            tx, ty, tw, th = other
+            dx = tx + tw / 2 - x - width / 2
+            dy = ty + th / 2 - y - height / 2
+            forward = dx * horizontal + dy * vertical
+            if forward <= 0:
+                continue
+            cross = abs(dy if horizontal else dx)
+            gap = max(0, cross - ((height + th) if horizontal else (width + tw)) / 2)
+            candidates.append(((gap > 0, forward + gap * 2, cross), target))
+        if candidates:
+            min(candidates, key=lambda candidate: candidate[0])[1].grab_focus()
+
     def on_key(self, _window, event):
         self.reveal_video_controls()
-        key = Gdk.keyval_name(event.keyval)
+        key = (Gdk.keyval_name(event.keyval) or "").removeprefix("KP_")
         ctrl = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
+        modified = bool(event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK
+                                      | Gdk.ModifierType.MOD1_MASK | Gdk.ModifierType.SUPER_MASK))
         focus = self.get_focus()
+        if self.search_button.get_active() or self.settings_menu.get_active():
+            if key in ("Escape", "Back"):
+                menu = self.search_button if self.search_button.get_active() else self.settings_menu
+                menu.set_active(False)
+                menu.grab_focus()
+                return True
+            if self.settings_menu.get_active() and key in ("Up", "Down"):
+                items = self.settings_menu.get_popover().get_child().get_children()
+                choices = [item for item in items if item.get_visible() and item.is_sensitive()]
+                if choices:
+                    step = -1 if key == "Up" else 1
+                    index = choices.index(focus) + step if focus in choices else (0 if step > 0 else -1)
+                    choices[index % len(choices)].grab_focus()
+                return True
+            if self.settings_menu.get_active() and key in ("Return", "Enter") and isinstance(focus, Gtk.Button):
+                focus.clicked()
+                return True
+            return False
         if key == "F11" or (key == "f" and ctrl):
             self.toggle_fullscreen()
-        elif key == "Escape" and self.is_fullscreen:
-            self.unfullscreen()
+        elif key in ("Escape", "Back", "BackSpace") and self.is_fullscreen:
+            self.exit_playback_fullscreen()
         elif ctrl and key == "o":
             self.open_dialog()
         elif isinstance(focus, Gtk.Entry):
             return False
+        elif key in ("Escape", "Back", "BackSpace"):
+            if self.group:
+                self.back_group()
+                self.focus_content()
+            elif self.compact and self.body.get_visible_child() is self.sidebar_pane:
+                self.body.set_visible_child(self.content_pane)
+                self.focus_content()
+            else:
+                if self.compact or not self.sidebar_pane.get_visible():
+                    self.toggle_sidebar()
+                self.nav_rows[self.page].grab_focus()
+        elif key in ("Menu", "asterisk", "Multiply"):
+            self.settings_menu.set_active(True)
+        elif (key == "slash" or (ctrl and key == "k")) and self.search_button.get_visible():
+            self.search_button.set_active(True)
         elif key in ("space", "AudioPlay", "AudioPause"):
-            if key == "space" and isinstance(focus, Gtk.Button):
+            if key == "space" and (modified or isinstance(focus, (Gtk.Button, Gtk.ListBoxRow))):
                 return False
             self.toggle_play()
         elif key == "AudioNext":
             self.next_track()
         elif key == "AudioPrev":
             self.previous()
-        elif key in ("Left", "Right") and self.page == "Now playing":
-            self.do_seek(self.seek.get_value() + (5 if key == "Right" else -5))
+        elif key in ("Return", "Enter") and isinstance(focus, Gtk.ListBoxRow):
+            self.set_focus_visible(True)
+            self.on_nav(self.nav, focus)
+        elif key in ("Return", "Enter") and focus is self.tree and len(self.store):
+            path, column = self.tree.get_cursor()
+            self.row_activated(self.tree, path or Gtk.TreePath.new_first(), column)
+        elif key in ("Return", "Enter") and isinstance(focus, Gtk.Button):
+            focus.clicked()
+        elif key in ARROWS and not modified:
+            self.set_focus_visible(True)
+            if key in ("Left", "Right") and focus is self.seek:
+                self.do_seek(self.seek.get_value() + (5 if key == "Right" else -5))
+            else:
+                self.move_focus(focus, key)
         else:
             return False
         return True
@@ -1490,7 +1742,7 @@ class PlayerWindow(Handy.ApplicationWindow):
         if paths:
             self.open_paths(paths)
 
-    def open_paths(self, paths):
+    def open_paths(self, paths, *, user_initiated=True):
         valid = []
         for path in paths:
             p = Path(path).expanduser().resolve()
@@ -1501,8 +1753,9 @@ class PlayerWindow(Handy.ApplicationWindow):
                 valid.append(name)
         if valid:
             self.save_settings()
-            self.set_queue(valid)
-            self.navigate("Now playing")
+            self.set_queue(valid, user_initiated=user_initiated)
+            if user_initiated:
+                self.navigate("Now playing")
             self.scan()
 
     def manage_folders(self, *_):
@@ -1628,10 +1881,11 @@ class PlayerWindow(Handy.ApplicationWindow):
         dark = not bool(self.settings.get("dark", True))
         self.settings["dark"] = dark
         Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", dark)
-        self.cast_btn.get_child().destroy()
-        cookie = cast_icon(dark=dark)
-        self.cast_btn.add(cookie)
-        cookie.show()
+        if self.cast_btn is not None:
+            self.cast_btn.get_child().destroy()
+            cookie = cast_icon(dark=dark)
+            self.cast_btn.add(cookie)
+            cookie.show()
         self.save_settings()
 
     def alert(self, primary, secondary):
@@ -1692,9 +1946,18 @@ class Resonance(Gtk.Application):
                 self.quit()
                 return
             self.window.connect("destroy", self.on_window_destroy)
+            connection = self.get_dbus_connection()
+            if connection is not None:
+                try:
+                    self.window.mpris = Mpris(self.window, connection)
+                except (OSError, GLib.Error) as error:
+                    print(f"Resonance could not register MPRIS: {error}", file=sys.stderr)
         self.window.present()
 
-    def on_window_destroy(self, *_):
+    def on_window_destroy(self, window):
+        if window.mpris:
+            window.mpris.close()
+            window.mpris = None
         self.window = None
 
     def do_open(self, files, _n_files, _hint):

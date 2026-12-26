@@ -256,7 +256,9 @@ def pick_device(parent):
             status.set_text("Choose a device.")
             for device in devices:
                 store.append((device.name, f"{device.address}:{device.port}", device))
-            selection.select_path(Gtk.TreePath.new_first())
+            view.set_cursor(Gtk.TreePath.new_first())
+            if dialog.get_focus() is None or dialog.get_focus() == dialog.get_widget_for_response(Gtk.ResponseType.CANCEL):
+                view.grab_focus()
         else:
             status.set_text("No Cookiezi devices found on the local network.")
 
