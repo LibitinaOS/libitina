@@ -184,6 +184,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--session", action="store_true", help="start the Labwc login session")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    # workaround a stupid fking lightdm bug
+    parser.add_argument(
+        "--nested",
+        action="store_true",
+        help="start Labwc inside an existing display server",
+    )
     args = parser.parse_args()
     connect_journal()
     # Shared by all workers, retained across their restarts for this session.
@@ -208,7 +214,8 @@ def main():
     # Hold the lock in the supervisor so a restarted worker cannot race autostart.
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/yui-{os.getuid()}")
     runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with (runtime / "yui-launcher.lock").open("a") as lock:
+    display = Path(os.environ.get("WAYLAND_DISPLAY") or "default").name
+    with (runtime / f"yui-launcher-{display}.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

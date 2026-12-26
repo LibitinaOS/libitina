@@ -115,9 +115,18 @@ def main():
     # A login compositor must acquire the seat, rather than accidentally nesting
     # inside LightDM's X11 greeter via an inherited DISPLAY.
 
-    # todo: this current breaks nesting the launcher's labwc session 
-    environment.pop('DISPLAY', None)
-    environment.pop('WAYLAND_DISPLAY', None)
+    if "--nested" in sys.argv:
+        if environment.get("WAYLAND_DISPLAY"):
+            environment["WLR_BACKENDS"] = "wayland"
+            environment["WLR_WL_OUTPUTS"] = "1"
+        elif environment.get("DISPLAY"):
+            environment["WLR_BACKENDS"] = "x11"
+        else:
+            print("No parent display available", file=sys.stderr)
+            return 1
+    else:
+        environment.pop("DISPLAY", None)
+        environment.pop("WAYLAND_DISPLAY", None)
     environment['XDG_SESSION_TYPE'] = 'wayland'
     environment['XDG_CURRENT_DESKTOP'] = 'labwc'
     environment['GDK_BACKEND'] = 'wayland'
