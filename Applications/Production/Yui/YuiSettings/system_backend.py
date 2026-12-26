@@ -307,7 +307,7 @@ def power_snapshot() -> dict:
             device = dbus_call("org.freedesktop.UPower", path, "org.freedesktop.DBus.Properties",
                                "GetAll", "(s)", ("org.freedesktop.UPower.Device",))[0]
             if device.get("Type") == 2 and device.get("IsPresent"):
-                batteries.append(device)
+                batteries.append({**device, "path": path})
     except ServiceError as exc:
         battery_error = str(exc)
     # power-profiles-daemon is optional and independent of UPower.
@@ -322,6 +322,11 @@ def power_snapshot() -> dict:
         error = str(exc)
     return {"batteries": batteries, "battery_error": battery_error,
             "profiles": profiles, "active": active, "profile_error": error}
+
+
+def set_battery_charge_limit(path: str, enabled: bool):
+    dbus_call("org.freedesktop.UPower", path, "org.freedesktop.UPower.Device",
+              "EnableChargeThreshold", "(b)", (enabled,))
 
 
 def set_power_profile(profile: str):

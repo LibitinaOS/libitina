@@ -159,6 +159,28 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(data["profiles"], ["balanced"])
         self.assertEqual(data["battery_error"], "UPower absent")
 
+    @patch.object(backend, "dbus_call")
+    def test_charge_limiter_targets_the_selected_battery(self, call):
+        first = "/org/freedesktop/UPower/devices/battery_BAT0"
+        second = "/org/freedesktop/UPower/devices/battery_BAT1"
+        call.side_effect = [
+            ([first, second],),
+            ({"Type": 2, "IsPresent": True},),
+            ({"Type": 2, "IsPresent": True, "ChargeThresholdSupported": True,
+              "ChargeThresholdEnabled": False, "ChargeEndThreshold": 80},),
+            ({},),
+            (),
+            (),
+        ]
+        batteries = backend.power_snapshot()["batteries"]
+        self.assertFalse(batteries[0].get("ChargeThresholdSupported"))
+        self.assertTrue(batteries[1]["ChargeThresholdSupported"])
+        self.assertEqual(batteries[1]["ChargeEndThreshold"], 80)
+        for enabled in (True, False):
+            backend.set_battery_charge_limit(batteries[1]["path"], enabled)
+            call.assert_called_with("org.freedesktop.UPower", second, "org.freedesktop.UPower.Device",
+                                    "EnableChargeThreshold", "(b)", (enabled,))
+
     @patch.object(backend, "run")
     def test_audio_handles_unplug_and_missing_microphone(self, run):
         run.side_effect = [json.dumps([

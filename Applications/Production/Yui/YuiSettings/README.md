@@ -62,7 +62,8 @@ Available controls:
 * **Bluetooth:** adapter selection, power, bounded discovery, pairing with PIN
   and passkey confirmation, connecting, disconnecting, trust, and forgetting.
 * **Audio:** PipeWire input/output levels, mute, and default device selection.
-* **Power & Battery:** UPower battery status/health, power profiles, and suspend.
+* **Power & Battery:** Battery status and health, a charge limiter on batteries
+  that support it through UPower, power profiles, and suspend.
 * **Date & Time:** network time, time zone completion, and manual local time.
 * **Text & Input:** GTK font, text scale, cursor blink/size, and animations.
 * Existing wallpaper, appearance, display, advanced Yui, and system information

@@ -127,6 +127,13 @@ class PowerPage(ServicePage):
             action_row(batteries, battery.get("Model") or tr("Battery"),
                        f"{percent:.0f}% · {BATTERY_STATES.get(battery.get('State'), BATTERY_STATES[0])}",
                        "battery-symbolic", lambda battery=battery: self._details(battery), level)
+            if battery.get("ChargeThresholdSupported"):
+                end = battery.get("ChargeEndThreshold", 0)
+                subtitle = tr("Stops charging at {percent}%").format(percent=end) if 0 < end < 100 else ""
+                switch_row(batteries, tr("Charge limiter"), battery.get("ChargeThresholdEnabled", False),
+                           lambda enabled, path=battery["path"]: self.perform(
+                               lambda: backend.set_battery_charge_limit(path, enabled)),
+                           subtitle=subtitle)
         if not data["batteries"]:
             action_row(batteries, tr("Battery information unavailable") if data["battery_error"] else tr("No battery"),
                        data["battery_error"], "battery-missing-symbolic")
