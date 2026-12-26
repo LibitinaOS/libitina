@@ -217,7 +217,7 @@ def cast_icon(dark=False):
 
 def pick_device(parent):
     """Show the shared device picker and return a Device, or None on cancel."""
-    dialog = Gtk.Dialog(title="Cast to a Cookiezi device", transient_for=parent,
+    dialog = Gtk.Dialog(title="Cast to Cookiezi", transient_for=parent,
                         modal=True, destroy_with_parent=True)
     dialog.set_default_size(380, 240)
     dialog.add_button("_Cancel", Gtk.ResponseType.CANCEL)
