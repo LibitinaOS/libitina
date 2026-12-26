@@ -47,19 +47,24 @@ class SessionTests(unittest.TestCase):
                 overlay = Path(env["XDG_CONFIG_DIRS"].split(":")[0])
                 paths.append(overlay)
                 config = overlay / "labwc" / "rc.xml"
-                if shell == "mobile":
+                if shell in ("desktop", "mobile"):
                     config = Path(command[command.index("--config") + 1])
                     paths.append(config)
-                    root = ET.parse(config).getroot()
+                root = ET.parse(config).getroot()
+                shortcut = root.find("keyboard/keybind[@key='W-c']/action")
+                self.assertEqual(shortcut.get("name"), "Execute")
+                self.assertTrue(shortcut.get("command").endswith(" --control-center"))
+                if shell == "mobile":
                     self.assertEqual(root.findtext("theme/name"), "My theme")
                     self.assertEqual(root.findtext("core/gap"), "4")
-                    self.assertEqual(len(root.findall("keyboard/keybind")), 2)
                     rules = root.findall("windowRules/windowRule")
                     self.assertEqual(rules[0].get("identifier"), "special")
                     self.assertEqual(rules[-2].attrib, {"identifier": "*", "serverDecoration": "no"})
                     self.assertIsNone(rules[-2].find("action"))
                     self.assertEqual(rules[-1].attrib, {"type": "normal"})
                     self.assertEqual(rules[-1].find("action").get("name"), "Maximize")
+                elif shell == "desktop":
+                    self.assertIsNotNone(root.find("desktops"))
                 else:
                     self.assertNotIn("--config", command)
                 fonts = ET.parse(config).getroot().findall("theme/font")
@@ -100,6 +105,9 @@ class SessionTests(unittest.TestCase):
 
     def test_existing_session_bus_is_preserved(self):
         self.check_session('desktop', bus='unix:path=/run/user/1000/bus', font_installed=False)
+
+    def test_tv_uses_control_center_shortcut_from_overlay(self):
+        self.check_session("tv")
 
     def test_mobile_without_existing_config(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -57,7 +57,7 @@ class ControlCenterGtkTests(unittest.TestCase):
                          LockStateMonitor=lambda changed: (changed(False), Mock())[1],
                          launch_settings=Mock(return_value=False),
                          create_power_menu=Mock(side_effect=lambda *args: Gtk.Menu()),
-                         _prepare_launcher_dialog=lambda *args: None)
+                         _prepare_launcher_dialog=lambda *args, **kwargs: None)
         exec(compile(ast.Module(body=[control], type_ignores=[]), 'control_center.py', 'exec'), namespace)
         cls.Controls = namespace['StatusControls']
         cls.backend = namespace['backend']

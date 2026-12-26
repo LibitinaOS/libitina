@@ -25,11 +25,13 @@ INTERFACE = "org.libitina.Yui.Launcher"
 
 
 class LauncherControl:
-    def __init__(self, launcher):
+    def __init__(self, launcher, control_center=None):
         self._launcher = launcher
+        self._control_center = control_center
         self._connection = None
         self._interface = Gio.DBusNodeInfo.new_for_xml(
-            f'<node><interface name="{INTERFACE}"><method name="Open"/></interface></node>'
+            f'<node><interface name="{INTERFACE}"><method name="Open"/>'
+            '<method name="ToggleControlCenter"/></interface></node>'
         ).interfaces[0]
         self._owner = Gio.bus_own_name(Gio.BusType.SESSION, NAME,
                                        Gio.BusNameOwnerFlags.NONE, self._acquired, None, None)
@@ -40,6 +42,14 @@ class LauncherControl:
             PATH, self._interface, self._call, None, None)
 
     def _call(self, _connection, _sender, _path, _interface, _method, _parameters, invocation):
+        if _method == "ToggleControlCenter":
+            if self._control_center is None:
+                invocation.return_dbus_error("org.freedesktop.DBus.Error.NotSupported",
+                                             "This shell has no Control Center shortcut.")
+            else:
+                self._control_center()
+                invocation.return_value(None)
+            return
         opener = getattr(self._launcher, "open", None)
         if opener is not None:
             opener()
@@ -54,13 +64,21 @@ class LauncherControl:
         Gio.bus_unown_name(self._owner)
 
 
-def open_launcher():
+def _call_shell(method, target):
     try:
         connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-        connection.call_sync(NAME, PATH, INTERFACE, "Open", None, None,
+        connection.call_sync(NAME, PATH, INTERFACE, method, None, None,
                              Gio.DBusCallFlags.NO_AUTO_START, 2000, None)
     except GLib.Error as exc:
         import sys
-        print(f"Could not open Yui launcher: {exc.message}", file=sys.stderr)
+        print(f"Could not open Yui {target}: {exc.message}", file=sys.stderr)
         return 1
     return 0
+
+
+def open_launcher():
+    return _call_shell("Open", "launcher")
+
+
+def toggle_control_center():
+    return _call_shell("ToggleControlCenter", "Control Center")

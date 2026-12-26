@@ -84,6 +84,8 @@ class PowerMenuTests(unittest.TestCase):
         panel.parent = Mock()
         panel.parent.get_window.return_value = None
         panel.bottom_right = False
+        panel.top_right = False
+        panel.locked = False
         panel.data = {}
         panel._create_dialog()
         menu_factory.assert_called_once_with(panel.dialog, panel._dismiss_dialog)

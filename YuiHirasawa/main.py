@@ -27,6 +27,9 @@ def main() -> int:
     if sys.argv[1:] == ["--show-launcher"]:
         from launcher_control import open_launcher
         return open_launcher()
+    if sys.argv[1:] == ["--control-center"]:
+        from launcher_control import toggle_control_center
+        return toggle_control_center()
     shell = import_module(load_config()["shell"])
     return shell.main()
 

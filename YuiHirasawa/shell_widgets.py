@@ -57,6 +57,36 @@ def application_icon(app, icon_size):
     return Gtk.Image.new_from_icon_name("application-x-executable", icon_size)
 
 
+def running_window_icon(kind, value, size):
+    theme = Gtk.IconTheme.get_default()
+    try:
+        if kind == "path":
+            return _fixed_icon_image(GdkPixbuf.Pixbuf.new_from_file_at_scale(value, size, size, True), size)
+        if kind == "theme":
+            return _fixed_icon_image(theme.load_icon(value, size, Gtk.IconLookupFlags.FORCE_SIZE), size)
+    except GLib.Error:
+        pass
+    image = Gtk.Image.new_from_icon_name("application-x-executable", Gtk.IconSize.DIALOG)
+    image.set_pixel_size(size)
+    return image
+
+
+def running_window_menu(window, action_requested):
+    menu = Gtk.Menu()
+    title = Gtk.MenuItem(label=window.title)
+    title.set_sensitive(False)
+    menu.append(title)
+    menu.append(Gtk.SeparatorMenuItem())
+    for label, action in (("Activate", "activate"), ("Minimize", "minimize"),
+                          ("Restore", "restore"), ("Maximize", "maximize"),
+                          ("Unmaximize", "unmaximize"), ("Close", "close")):
+        item = Gtk.MenuItem(label=label)
+        item.connect("activate", lambda _item, selected=action: action_requested(window.window_id, selected))
+        menu.append(item)
+    menu.show_all()
+    return menu
+
+
 def launch_from_launcher(parent, app, on_started=None):
     def context():
         launch_context = parent.get_display().get_app_launch_context()
@@ -176,9 +206,9 @@ def attach_application_menu(button: Gtk.Button, parent: Gtk.Window, app, on_open
     button.connect("popup-menu", popup_menu)
 
 
-def _prepare_launcher_dialog(dialog: Gtk.Dialog, parent: Gtk.Window, namespace: str) -> None:
+def _prepare_launcher_dialog(dialog: Gtk.Window, parent: Gtk.Window, namespace: str, *, force_layer=False) -> None:
     """Keep dialogs visible and focused above the launcher's layer surface."""
-    if not GtkLayerShell.is_layer_window(parent):
+    if not GtkLayerShell.is_layer_window(parent) and not (force_layer and GtkLayerShell.is_supported()):
         return
     GtkLayerShell.init_for_window(dialog)
     GtkLayerShell.set_layer(dialog, GtkLayerShell.Layer.OVERLAY)

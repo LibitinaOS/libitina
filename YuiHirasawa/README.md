@@ -95,11 +95,16 @@ fullscreen over your Yui wallpaper and uses your preferred clock format.
 Press Right from the Home menu to enter the app grid. Use the arrow keys to
 choose an app, Enter or Space to open it, and `*` to open its Options menu.
 Press Left from the first column or Back to return to the Home menu. Use Up and
-Down in that menu to reach Control Center and Power. Selecting Control Center
+Down in that menu to reach Running, Control Center, and Power. In **Running**,
+press Right to enter the list of open windows. Press Enter or Select to focus a
+window, or hold the button and release to open its options. Selecting Control Center
 replaces the grid in the same pane. Press Right to focus its controls or Back to
 return to Home, where the grid reappears. Back on Home minimizes the
 launcher, and Super brings it back in the YuiHirasawa Labwc session. Press F11 to
 toggle fullscreen or run `python3 YuiHirasawa/tv.py --windowed` to preview the layout.
+
+**Super+C** toggles a floating Control Center in the top-right corner, above the
+active TV app. On desktop and mobile, it toggles the shell's usual Control Center.
 
 Launch [Forum](../Applications/Production/Yui/Forum/Readme.md) from Nana for a
 fullscreen browser with directional navigation and an on-screen keyboard. On

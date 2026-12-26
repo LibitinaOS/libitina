@@ -27,9 +27,8 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("GtkLayerShell", "0.1")
-from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, GtkLayerShell, Pango
+from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell, Pango
 
 from backend import (
     ApplicationCatalog,
@@ -42,8 +41,8 @@ from mobile_control_center import MobileStatusControls
 from launcher_control import LauncherControl
 from lock_state import LockStateMonitor
 from shell_widgets import (
-    ClockLabel, SystemTray, _fixed_icon_image, application_icon, attach_application_menu,
-    launch_from_launcher,
+    ClockLabel, SystemTray, application_icon, attach_application_menu,
+    launch_from_launcher, running_window_icon, running_window_menu,
 )
 from wallpaper import Wallpaper
 
@@ -622,6 +621,9 @@ class StatusBar(Gtk.Window):
         self.set_size_request(-1, self.HEIGHT)
         self.resize(1, 1)
 
+    def toggle_control_center(self):
+        self._status_controls.toggle()
+
 
 class RunningWindow(Gtk.Window, ApplicationCatalog):
     ICON_SIZE = 32
@@ -967,22 +969,7 @@ class RunningWindow(Gtk.Window, ApplicationCatalog):
     def _show_window_menu(
             self, window: WindowInfo, button: Gtk.Button,
             event=None) -> None:
-        menu = Gtk.Menu()
-        title = Gtk.MenuItem(label=window.title)
-        title.set_sensitive(False)
-        menu.append(title)
-        menu.append(Gtk.SeparatorMenuItem())
-        for label, action in (("Activate", "activate"), ("Minimize", "minimize"),
-                              ("Restore", "restore"), ("Maximize", "maximize"),
-                              ("Unmaximize", "unmaximize"), ("Close", "close")):
-            item = Gtk.MenuItem(label=label)
-            item.connect(
-                "activate",
-                lambda _item, window_id=window.window_id, selected_action=action:
-                    self._wayland.manage_window(window_id, selected_action),
-            )
-            menu.append(item)
-        menu.show_all()
+        menu = running_window_menu(window, self._wayland.manage_window)
         self._active_window_menu = menu
         menu.connect("deactivate", self._on_window_menu_closed)
         if event is not None:
@@ -1000,36 +987,14 @@ class RunningWindow(Gtk.Window, ApplicationCatalog):
 
     def _window_icon_image(self, window: WindowInfo):
         kind, value = self._desktop_icon_spec(window.app_id, window.title)
-        if kind == "path":
-            try:
-                pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(value, self.ICON_SIZE, self.ICON_SIZE, True)
-                return _fixed_icon_image(pixbuf, self.ICON_SIZE)
-            except Exception:
-                pass
-        elif kind == "theme":
-            try:
-                pixbuf = Gtk.IconTheme.get_default().load_icon(value, self.ICON_SIZE, Gtk.IconLookupFlags.FORCE_SIZE)
-                return _fixed_icon_image(pixbuf, self.ICON_SIZE)
-            except Exception:
-                pass
-        try:
-            pixbuf = Gtk.IconTheme.get_default().load_icon(
-                "application-x-executable",
-                self.ICON_SIZE,
-                Gtk.IconLookupFlags.FORCE_SIZE,
-            )
-            return _fixed_icon_image(pixbuf, self.ICON_SIZE)
-        except Exception:
-            image = Gtk.Image()
-            image.set_size_request(self.ICON_SIZE, self.ICON_SIZE)
-            return image
+        return running_window_icon(kind, value, self.ICON_SIZE)
 
 
 class Taskbar(Gtk.Window):
     HEIGHT = 28
     OSK_HEIGHT = 25
 
-    def __init__(self):
+    def __init__(self, control_center=None):
         super().__init__(title="Taskbar")
         self._screen_locked = True
         self.set_no_show_all(True)
@@ -1039,7 +1004,7 @@ class Taskbar(Gtk.Window):
         self._no_running_programs = True
         self._osk_visible = False
         self._launcher = ApplicationLauncher()
-        self._launcher_control = LauncherControl(self._launcher)
+        self._launcher_control = LauncherControl(self._launcher, control_center)
         self.connect("destroy", lambda *_: self._launcher_control.close())
         self._running = RunningWindow(self._on_running_changed)
 
@@ -1139,8 +1104,8 @@ def main() -> int:
 
     os.environ["YUI_INTERFACE"] = "mobile"
     protection = LilleProtection()
-    taskbar = Taskbar()
     statusbar = StatusBar()
+    taskbar = Taskbar(statusbar.toggle_control_center)
     taskbar.show_all()
     statusbar.show_all()
     try:

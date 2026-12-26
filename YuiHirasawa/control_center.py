@@ -34,9 +34,10 @@ tr = translator('yuihirasawa')
 
 
 class StatusControls:
-    def __init__(self, parent, size, *, bottom_right=False):
+    def __init__(self, parent, size, *, bottom_right=False, top_right=False):
         self.parent, self.size = parent, size
         self.bottom_right = bottom_right
+        self.top_right = top_right
         self.buttons = {}
         self.dialog = None
         self.body = None
@@ -93,6 +94,8 @@ class StatusControls:
     def refresh(self):
         if not self.alive:
             return False
+        if self.top_right and self.dialog is None:
+            return True
         if self.busy:
             return True
         self.busy = True
@@ -160,6 +163,12 @@ class StatusControls:
         self.refresh()
         self.dialog.present()
 
+    def toggle(self):
+        if self.dialog and self.dialog.get_visible():
+            self._dismiss_dialog()
+        else:
+            self.show()
+
     def _create_dialog(self):
         # Match the launcher's plain window: Gtk.Dialog adds theme-owned content
         # and action backgrounds that can cover the rounded window corners.
@@ -169,7 +178,8 @@ class StatusControls:
         self.dialog.connect('destroy', self._dialog_closed)
         self.dialog.connect('key-press-event', self._key)
         self.dialog.connect('delete-event', self._dismiss_dialog)
-        _prepare_launcher_dialog(self.dialog, self.parent, 'yui-control-center')
+        _prepare_launcher_dialog(self.dialog, self.parent, 'yui-control-center',
+                                 force_layer=self.top_right)
         if self.bottom_right:
             round_window_corners(self.dialog)
             GtkLayerShell.set_anchor(self.dialog, GtkLayerShell.Edge.RIGHT, True)
@@ -177,10 +187,20 @@ class StatusControls:
             # The taskbar's exclusive zone already reserves the space below us.
             GtkLayerShell.set_margin(self.dialog, GtkLayerShell.Edge.RIGHT, 8)
             GtkLayerShell.set_margin(self.dialog, GtkLayerShell.Edge.BOTTOM, 8)
+        if self.top_right:
+            round_window_corners(self.dialog)
+            if GtkLayerShell.is_layer_window(self.dialog):
+                for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.RIGHT):
+                    GtkLayerShell.set_anchor(self.dialog, edge, True)
+                    GtkLayerShell.set_margin(self.dialog, edge, 16)
+            else:
+                self.dialog.set_keep_above(True)
         width, height = 400, 480
         if self.parent.get_window():
             geometry = self.parent.get_display().get_monitor_at_window(self.parent.get_window()).get_geometry()
             width, height = min(width, geometry.width), min(height, geometry.height)
+            if self.top_right and not GtkLayerShell.is_layer_window(self.dialog):
+                self.dialog.move(geometry.x + max(0, geometry.width - width - 16), geometry.y + 16)
         self.dialog.set_default_size(width, height)
         self.dialog.set_size_request(width, height)
         self._style_panel()
@@ -227,7 +247,7 @@ class StatusControls:
         return True
 
     def _key(self, _widget, event):
-        if event.keyval == Gdk.KEY_Escape:
+        if event.keyval == Gdk.KEY_Escape or (self.top_right and event.keyval in (Gdk.KEY_Back, Gdk.KEY_BackSpace)):
             self._dismiss_dialog()
             return True
         return False

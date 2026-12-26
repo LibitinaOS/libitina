@@ -103,6 +103,10 @@ def overlay_xml(config_dirs):
     for key in ("Super_L", "Super_R"):
         binding = ET.SubElement(keyboard, "keybind", key=key, onRelease="yes")
         ET.SubElement(binding, "action", name="Execute", command=command)
+    binding = ET.SubElement(keyboard, "keybind", key="W-c")
+    command = shlex.join([sys.executable, str(Path(__file__).resolve().with_name("main.py")),
+                          "--control-center"])
+    ET.SubElement(binding, "action", name="Execute", command=command)
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 

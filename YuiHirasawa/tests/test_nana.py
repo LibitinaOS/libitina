@@ -20,6 +20,7 @@
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -29,6 +30,25 @@ from gi.repository import GdkPixbuf, Gio
 
 
 class NanaTests(unittest.TestCase):
+    def test_running_select_activates_or_opens_options_on_release(self):
+        launcher = Mock()
+        button = Mock()
+        launcher._running_buttons = {"player": button}
+        launcher.get_focus.return_value = button
+        event = SimpleNamespace(keyval=tv.Gdk.KEY_Return)
+        for elapsed in (100_000, tv.SELECT_HOLD_USEC):
+            launcher.reset_mock()
+            launcher._held_window = (event.keyval, "player", 1_000_000)
+            with patch.object(tv.GLib, "get_monotonic_time", return_value=1_000_000 + elapsed):
+                self.assertTrue(tv.TVLauncher._on_key_release(launcher, None, event))
+            self.assertIsNone(launcher._held_window)
+            if elapsed < tv.SELECT_HOLD_USEC:
+                launcher._manage_running.assert_called_once_with("player", "activate")
+                launcher._show_running_options.assert_not_called()
+            else:
+                launcher._show_running_options.assert_called_once_with("player", event)
+                launcher._manage_running.assert_not_called()
+
     def test_wordmarks(self):
         for mode, expected in (
             ("nana", ("Nana", False)),

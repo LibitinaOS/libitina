@@ -34,7 +34,10 @@ from launcher_control import LauncherControl
 from lock_state import LockStateMonitor
 from power_menu import create_power_menu
 from settings import load_config
-from shell_widgets import ClockLabel, application_icon, attach_application_menu, launch_from_launcher
+from shell_widgets import (
+    ClockLabel, application_icon, attach_application_menu, launch_from_launcher,
+    running_window_icon, running_window_menu,
+)
 from wallpaper import Wallpaper
 from tv_screensaver import ScreenSaver
 
@@ -64,6 +67,8 @@ CSS = b"""
     box-shadow: none;
 }
 .yui-tv-content button.yui-tv-tile { padding: 0; }
+.yui-tv-content button.yui-tv-running { padding: 9px 12px; }
+.yui-tv-running .dim-label { font-size: 14px; }
 .yui-tv-tile label {
     font-size: 16px;
     padding: 7px 12px;
@@ -82,6 +87,8 @@ ARROWS = {
 }
 BACK_KEYS = (Gdk.KEY_Escape, Gdk.KEY_BackSpace, Gdk.KEY_Back)
 OPTIONS_KEYS = (Gdk.KEY_asterisk, Gdk.KEY_KP_Multiply, Gdk.KEY_Menu)
+SELECT_KEYS = (Gdk.KEY_Return, Gdk.KEY_KP_Enter)
+SELECT_HOLD_USEC = 500_000
 
 
 NANA_OVERRIDES = Path(__file__).resolve().parent / "assets/icons/nana_overrides"
@@ -140,6 +147,12 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
         self._spacer = Gtk.Box()
         self._last_tile = None
         self._windows = WaylandWindowCollector() if GtkLayerShell.is_supported() else None
+        self._desktop_icon_cache = {}
+        self._running_windows = {}
+        self._running_buttons = {}
+        self._last_running = None
+        self._held_window = None
+        self._running_menu = None
 
         provider = Gtk.CssProvider()
         provider.load_from_data(CSS)
@@ -181,7 +194,28 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
 
         self._home = Gtk.Button()
         self._home.connect("clicked", lambda *_: self._focus_apps())
+        self._running = Gtk.Button()
+        self._running.connect("clicked", lambda *_: self._focus_running())
+        running_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        title = Gtk.Label(label="Running", xalign=0)
+        title.get_style_context().add_class("yui-tv-heading")
+        running_page.pack_start(title, False, False, 0)
+        self._running_empty = Gtk.Label(label="No running apps", xalign=0)
+        self._running_empty.set_no_show_all(True)
+        self._running_empty.show()
+        running_page.pack_start(self._running_empty, False, False, 0)
+        running_scroll = Gtk.ScrolledWindow()
+        running_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        running_scroll.set_can_focus(False)
+        self._running_rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        self._running_rows.set_focus_vadjustment(running_scroll.get_vadjustment())
+        self._running_rows.set_valign(Gtk.Align.START)
+        running_scroll.add(self._running_rows)
+        running_page.pack_start(running_scroll, True, True, 0)
+        self._pages.add_named(running_page, "running")
+
         self._status_controls = StatusControls(self, 24)
+        self._floating_controls = StatusControls(self, 24, top_right=True)
         self._gear = Gtk.Button(sensitive=False)
         self._gear.connect("clicked", lambda *_: self._focus_controls())
         controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -195,9 +229,10 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
         controls.pack_start(self._controls, True, True, 0)
         self._pages.add_named(controls, "controls")
         self._power = Gtk.MenuButton(sensitive=False)
-        self._rail_buttons = (self._home, self._gear, self._power)
+        self._rail_buttons = (self._home, self._running, self._gear, self._power)
         for button, name, icon in (
             (self._home, "Home", "go-home-symbolic"),
+            (self._running, "Running", "view-list-symbolic"),
             (self._gear, "Control Center", "emblem-system-symbolic"),
             (self._power, "Power", "system-shutdown-symbolic"),
         ):
@@ -243,10 +278,13 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
         self.connect("size-allocate", self._on_resize)
 
         self.connect("key-press-event", self._on_key_press)
+        self.connect("key-release-event", self._on_key_release)
+        self.connect("focus-out-event", self._clear_running_hold)
         self.connect("destroy", self._on_destroy)
         if not windowed:
             self.fullscreen()
-        self._launcher_control = LauncherControl(self)
+        self._launcher_control = LauncherControl(self, self._floating_controls.toggle)
+        self._running_timer = GLib.timeout_add(250, self._refresh_running_if_visible)
         self._screensaver = ScreenSaver()
         self._lock_watch = LockStateMonitor(self._set_locked)
 
@@ -282,8 +320,12 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
     def _update_selection(self, _window, focused):
         if focused == self._home:
             self._select_page("home")
+        elif focused == self._running:
+            self._select_page("running")
         elif focused == self._gear:
             self._select_page("controls")
+        elif focused in self._running_buttons.values():
+            self._last_running = next(key for key, button in self._running_buttons.items() if focused == button)
         total = len(self._tiles)
         if focused in self._tiles:
             self._last_tile = focused
@@ -300,14 +342,107 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
             (self._last_tile or self._tiles[0]).grab_focus()
 
     def _select_page(self, name):
+        if name == "running":
+            self._refresh_running()
         self._pages.set_visible_child_name(name)
-        for page, button in (("home", self._home), ("controls", self._gear)):
+        for page, button in (("home", self._home), ("running", self._running), ("controls", self._gear)):
             style = button.get_style_context()
             if page == name:
                 style.remove_class(Gtk.STYLE_CLASS_FLAT)
             else:
                 style.add_class(Gtk.STYLE_CLASS_FLAT)
-        self._options.set_sensitive(name == "home" and bool(self._tiles))
+        self._options.set_sensitive((name == "home" and bool(self._tiles)) or
+                                    (name == "running" and bool(self._running_buttons)))
+
+    def _refresh_running_if_visible(self):
+        if self.get_visible() and self._pages.get_visible_child_name() == "running":
+            self._refresh_running()
+        return GLib.SOURCE_CONTINUE
+
+    def _refresh_running(self):
+        windows = sorted(
+            (window for window in self._windows.windows() if window.title != self.TITLE)
+            if self._windows is not None else (),
+            key=lambda window: ((window.app_id or window.title).casefold(), window.title.casefold(), window.key),
+        )
+        current = {window.key: window for window in windows}
+        if list(current.items()) == list(self._running_windows.items()):
+            self._running_empty.set_visible(not current)
+            return
+        focused = self.get_focus()
+        restore_focus = focused is not None and focused in self._running_buttons.values()
+        position = list(self._running_buttons).index(self._last_running) if self._last_running in self._running_buttons else 0
+        self._running_windows = current
+        for key in list(self._running_buttons):
+            if key not in current:
+                self._running_buttons.pop(key).destroy()
+        for index, window in enumerate(windows):
+            button = self._running_buttons.get(window.key)
+            if button is None:
+                button = Gtk.Button()
+                button.get_style_context().add_class("yui-tv-button")
+                button.get_style_context().add_class("yui-tv-running")
+                button.connect("clicked", lambda _button, key=window.key: self._manage_running(key, "activate"))
+                self._running_rows.pack_start(button, False, False, 0)
+                self._running_buttons[window.key] = button
+            signature = (window.title, window.app_id)
+            if getattr(button, "_window_signature", None) != signature:
+                if button.get_child():
+                    button.get_child().destroy()
+                row = Gtk.Box(spacing=12)
+                kind, value = self._desktop_icon_spec(window.app_id, window.title)
+                row.pack_start(running_window_icon(kind, value, 32), False, False, 0)
+                text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                text.pack_start(Gtk.Label(label=window.title, xalign=0, ellipsize=Pango.EllipsizeMode.END),
+                                False, False, 0)
+                if window.app_id:
+                    app = Gtk.Label(label=window.app_id, xalign=0, ellipsize=Pango.EllipsizeMode.END)
+                    app.get_style_context().add_class("dim-label")
+                    text.pack_start(app, False, False, 0)
+                row.pack_start(text, True, True, 0)
+                button.add(row)
+                button.get_accessible().set_name(window.title)
+                button._window_signature = signature
+                button.show_all()
+            self._running_rows.reorder_child(button, index)
+        self._running_buttons = {key: self._running_buttons[key] for key in current}
+        keys = list(current)
+        if self._last_running not in current:
+            self._last_running = keys[min(position, len(keys) - 1)] if keys else None
+        if restore_focus:
+            self._running_buttons.get(self._last_running, self._running).grab_focus()
+        self._running_empty.set_visible(not current)
+        if self._pages.get_visible_child_name() == "running":
+            self._options.set_sensitive(bool(current))
+
+    def _focus_running(self):
+        self._select_page("running")
+        if self._last_running in self._running_buttons:
+            self._running_buttons[self._last_running].grab_focus()
+
+    def _manage_running(self, key, action):
+        window = self._running_windows.get(key)
+        if not self._locked and window and self._windows.manage_window(window.window_id, action):
+            if action == "activate":
+                self.iconify()
+
+    def _show_running_options(self, key, event=None):
+        window = self._running_windows.get(key)
+        if not window or self._locked:
+            return False
+        button = self._running_buttons[key]
+        menu = running_window_menu(window, lambda _id, action: self._manage_running(key, action))
+        self._running_menu = menu
+        menu.connect("deactivate", self._close_running_options, button)
+        menu.popup_at_widget(button, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, event)
+        menu.select_first(True)
+        return True
+
+    def _close_running_options(self, menu, button):
+        self._running_menu = None
+        if button.get_mapped():
+            button.grab_focus()
+        GLib.idle_add(menu.destroy)
 
     def _focus_controls(self):
         self._select_page("controls")
@@ -316,6 +451,8 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
     def _show_options(self, *_):
         if self._locked or not self._options.get_sensitive():
             return False
+        if self._pages.get_visible_child_name() == "running":
+            return self._show_running_options(self._last_running)
         tile = self._last_tile or self._tiles[0]
         tile.grab_focus()
         return tile.emit("popup-menu")
@@ -366,6 +503,8 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
 
     def _on_key_press(self, _window, event):
         key = event.keyval
+        if self._running_menu is not None:
+            return False
         if key == Gdk.KEY_F11:
             if self.get_window().get_state() & Gdk.WindowState.FULLSCREEN:
                 self.unfullscreen()
@@ -374,8 +513,11 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
             return True
         focused = self.get_focus()
         if key in BACK_KEYS:
+            self._held_window = None
             if focused == self._home:
                 self.iconify()
+            elif focused in self._running_buttons.values():
+                self._running.grab_focus()
             else:
                 self._home.grab_focus()
             return True
@@ -383,19 +525,29 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
             self._home.grab_focus()
             return True
         if key in OPTIONS_KEYS:
+            if focused in self._running_buttons.values():
+                return self._show_running_options(self._last_running, event)
             return self._show_options()
-        if key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and focused in self._tiles:
-            focused.clicked()
-            return True
+        if key in SELECT_KEYS:
+            if focused in self._running_buttons.values():
+                if self._held_window is None:
+                    self._held_window = (key, self._last_running, GLib.get_monotonic_time())
+                return True
+            if focused in self._tiles or focused in (self._home, self._running, self._gear):
+                focused.clicked()
+                return True
         if key not in ARROWS:
             return False
 
+        self._held_window = None
         dy, dx = ARROWS[key]
         if focused in self._rail_buttons:
             if dx > 0:
-                if self._pages.get_visible_child_name() == "controls":
+                if focused == self._running:
+                    self._focus_running()
+                elif focused == self._gear:
                     self._focus_controls()
-                else:
+                elif focused == self._home:
                     self._focus_apps()
             elif dy:
                 index = self._rail_buttons.index(focused) + dy
@@ -412,16 +564,44 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
                 self._tiles[index + dx].grab_focus()
             elif dy and 0 <= row + dy <= (len(self._tiles) - 1) // self._columns:
                 self._tiles[min(index + dy * self._columns, len(self._tiles) - 1)].grab_focus()
+        elif focused in self._running_buttons.values():
+            buttons = list(self._running_buttons.values())
+            index = buttons.index(focused)
+            if dx < 0:
+                self._running.grab_focus()
+            elif dy < 0 and index == 0:
+                self._options.grab_focus()
+            elif dy and 0 <= index + dy < len(buttons):
+                buttons[index + dy].grab_focus()
         elif focused == self._options:
             if dy > 0:
-                self._focus_apps()
+                if self._pages.get_visible_child_name() == "running":
+                    self._focus_running()
+                else:
+                    self._focus_apps()
             elif dx < 0:
-                self._home.grab_focus()
+                (self._running if self._pages.get_visible_child_name() == "running" else self._home).grab_focus()
         elif focused is not None and focused.is_ancestor(self._controls):
             return False
         else:
             self._home.grab_focus()
         return True
+
+    def _on_key_release(self, _window, event):
+        if self._held_window is None or event.keyval != self._held_window[0]:
+            return False
+        _, key, started = self._held_window
+        self._held_window = None
+        if self._running_buttons.get(key) is self.get_focus() and key in self._running_buttons:
+            if GLib.get_monotonic_time() - started >= SELECT_HOLD_USEC:
+                self._show_running_options(key, event)
+            else:
+                self._manage_running(key, "activate")
+        return True
+
+    def _clear_running_hold(self, *_):
+        self._held_window = None
+        return False
 
     def _launch_app(self, _button, app):
         if not self._locked:
@@ -433,6 +613,9 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
         self._gear.set_sensitive(not locked)
         self._power.set_sensitive(not locked)
         if locked:
+            self._clear_running_hold()
+            if self._running_menu:
+                self._running_menu.popdown()
             self.hide()
         else:
             self.open()
@@ -452,6 +635,7 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
                     break
 
     def _on_destroy(self, *_args):
+        GLib.source_remove(self._running_timer)
         if self._resize_source is not None:
             GLib.source_remove(self._resize_source)
         self._launcher_control.close()

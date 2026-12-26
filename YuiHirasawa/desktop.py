@@ -163,8 +163,6 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         self._buttons: dict[str, Gtk.Button] = {}
         self._desktop_icon_cache: dict[tuple[str, str], tuple[str, str]] = {}
         self._launcher = ApplicationLauncher()
-        self._launcher_control = LauncherControl(self._launcher)
-        self.connect("destroy", lambda *_: self._launcher_control.close())
 
         self.set_decorated(False)
         self.connect("destroy", lambda *_: Gtk.main_quit())
@@ -198,6 +196,8 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         tray_area.pack_start(self._tray, False, False, 0)
         status_buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self._status_controls = StatusControls(self, self.STATUS_ICON_SIZE, bottom_right=True)
+        self._launcher_control = LauncherControl(self._launcher, self._status_controls.toggle)
+        self.connect("destroy", lambda *_: self._launcher_control.close())
         for kind in ("network", "bt", "audio", "pwr"):
             status_buttons.pack_start(self._status_controls.button(kind), False, False, 0)
         tray_area.pack_start(status_buttons, False, False, 0)
