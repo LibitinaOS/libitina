@@ -86,6 +86,10 @@ CSS = """
     padding: 11px 17px;
 }
 
+.transport.fullscreen-overlay {
+    background-color: alpha(shade(@theme_bg_color, 0.95), 0.93);
+}
+
 .compact .res-header {
     padding: 4px;
 }
@@ -277,6 +281,11 @@ def hbox(spacing=0):
     return Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=spacing)
 
 
+def fit_art(width, height, limit):
+    scale = min(1, limit / max(width, height))
+    return max(1, round(width * scale)), max(1, round(height * scale))
+
+
 class PlayerWindow(Handy.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app)
@@ -309,6 +318,8 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.dragging = False
         self.updating = False
         self.is_fullscreen = False
+        self.controls_timeout = 0
+        self.controls_hovered = False
         self.sidebar_wanted = True
         self.compact = False
         self.repeat = 0
@@ -340,7 +351,7 @@ class PlayerWindow(Handy.ApplicationWindow):
         Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme",
                                               bool(self.settings.get("dark", True)))
         self.build()
-        self.root.show_all()
+        self.main_overlay.show_all()
         if workarea and workarea.width < 650:
             self.set_compact_layout(True)
         self.connect("key-press-event", self.on_key)
@@ -361,7 +372,9 @@ class PlayerWindow(Handy.ApplicationWindow):
 
     def build(self):
         root = self.root = vbox()
-        self.add(root)
+        self.main_overlay = Gtk.Overlay()
+        self.add(self.main_overlay)
+        self.main_overlay.add(root)
         self.header = style(Handy.HeaderBar(), "res-header")
         self.header_spacing = self.header.get_property("spacing")
         self.header.set_title("Resonance")
@@ -475,6 +488,18 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.build_now()
         self.transport = self.build_transport()
         pack(root, self.transport)
+        self.controls_revealer = Gtk.Revealer(
+            transition_type=Gtk.RevealerTransitionType.CROSSFADE,
+            transition_duration=200,
+        )
+        self.controls_overlay = Gtk.EventBox(visible_window=False, valign=Gtk.Align.END)
+        self.controls_overlay.add(self.controls_revealer)
+        self.controls_overlay.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+        self.controls_overlay.connect("enter-notify-event", self.on_controls_crossing, True)
+        self.controls_overlay.connect("leave-notify-event", self.on_controls_crossing, False)
+        self.main_overlay.add_overlay(self.controls_overlay)
+        self.main_overlay.set_overlay_pass_through(self.controls_overlay, True)
+        self.now_stack.connect("notify::visible-child-name", self.update_fullscreen_controls)
 
     def build_library(self):
         page = vbox()
@@ -577,10 +602,13 @@ class PlayerWindow(Handy.ApplicationWindow):
         pack(music, self.art_frame)
         self.now_title = label("Nothing playing", "now-title", .5)
         self.now_title.set_line_wrap(True)
-        self.now_title.set_max_width_chars(40)
+        self.now_title.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self.now_title.set_justify(Gtk.Justification.CENTER)
+        self.now_title.set_max_width_chars(52)
         pack(music, self.now_title)
         self.now_artist = label("Choose a song or video to begin", "subtitle", .5)
         self.now_artist.set_line_wrap(True)
+        self.now_artist.set_justify(Gtk.Justification.CENTER)
         self.now_artist.set_max_width_chars(45)
         pack(music, self.now_artist)
         clamp = Handy.Clamp()
@@ -596,8 +624,9 @@ class PlayerWindow(Handy.ApplicationWindow):
         video.set_vexpand(True)
         stage.add(video)
         stage.set_above_child(True)
-        stage.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        stage.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.POINTER_MOTION_MASK)
         stage.connect("button-press-event", self.video_click)
+        stage.connect("motion-notify-event", self.video_motion)
         self.now_stack.add_named(stage, "video")
         self.stack.add_named(self.now_stack, "now")
 
@@ -789,6 +818,7 @@ class PlayerWindow(Handy.ApplicationWindow):
                 self.unfullscreen()
             self.stack.set_visible_child_name("library")
             self.refresh()
+        self.update_fullscreen_controls()
         return True
 
     def back_group(self, *_):
@@ -987,6 +1017,7 @@ class PlayerWindow(Handy.ApplicationWindow):
 
     def set_play_icon(self, playing):
         self.play_btn.set_image(icon("media-playback-pause-symbolic" if playing else "media-playback-start-symbolic"))
+        self.reveal_video_controls()
 
     def next_track(self, *_ , automatic=False):
         if not self.queue:
@@ -1062,6 +1093,7 @@ class PlayerWindow(Handy.ApplicationWindow):
     def seek_release(self, *_):
         self.dragging = False
         self.do_seek(self.seek.get_value())
+        self.reveal_video_controls()
         return False
 
     def seek_changed(self, *_):
@@ -1284,6 +1316,7 @@ class PlayerWindow(Handy.ApplicationWindow):
 
     def reset_art(self):
         symbol = "video-x-generic-symbolic" if self.current and self.current["video"] else "audio-x-generic-symbolic"
+        self.art_frame.set_size_request(250, 250)
         self.big_art.set_from_icon_name(symbol, Gtk.IconSize.DIALOG)
         self.big_art.set_pixel_size(110)
         self.small_art.set_from_icon_name(symbol, Gtk.IconSize.DIALOG)
@@ -1299,13 +1332,16 @@ class PlayerWindow(Handy.ApplicationWindow):
                 if buf.get_size() > 15 * 1024 * 1024:
                     continue
                 loader = GdkPixbuf.PixbufLoader()
-                loader.set_size(250, 250)
+                loader.connect("size-prepared", lambda loader, width, height:
+                               loader.set_size(*fit_art(width, height, 250)))
                 loader.write(buf.extract_dup(0, buf.get_size()))
                 loader.close()
                 pix = loader.get_pixbuf()
                 if pix:
                     self.big_art.set_from_pixbuf(pix)
-                    self.small_art.set_from_pixbuf(pix.scale_simple(46, 46, GdkPixbuf.InterpType.BILINEAR))
+                    self.art_frame.set_size_request(-1, -1)
+                    width, height = fit_art(pix.get_width(), pix.get_height(), 46)
+                    self.small_art.set_from_pixbuf(pix.scale_simple(width, height, GdkPixbuf.InterpType.BILINEAR))
                     self.art_found = True
                     return
             except (GLib.Error, TypeError, AttributeError):
@@ -1342,15 +1378,70 @@ class PlayerWindow(Handy.ApplicationWindow):
             self.body_compact.set_visible_child(self.content_pane)
         self.sidebar_pane.set_visible(not self.is_fullscreen and
                                       (self.compact or self.sidebar_wanted))
+        self.update_fullscreen_controls()
+        return False
+
+    def update_fullscreen_controls(self, *_):
+        overlay = (self.is_fullscreen and self.page == "Now playing"
+                   and self.now_stack.get_visible_child_name() == "video")
+        parent = self.controls_revealer if overlay else self.root
+        if self.transport.get_parent() is parent:
+            return
+        self.transport.get_parent().remove(self.transport)
+        context = self.transport.get_style_context()
+        if overlay:
+            context.add_class("fullscreen-overlay")
+            self.controls_revealer.add(self.transport)
+            self.reveal_video_controls()
+        else:
+            self.cancel_controls_timeout()
+            self.controls_hovered = False
+            self.controls_revealer.set_reveal_child(False)
+            self.main_overlay.set_overlay_pass_through(self.controls_overlay, True)
+            context.remove_class("fullscreen-overlay")
+            pack(self.root, self.transport)
+
+    def cancel_controls_timeout(self):
+        if self.controls_timeout:
+            GLib.source_remove(self.controls_timeout)
+            self.controls_timeout = 0
+
+    def reveal_video_controls(self):
+        if self.transport.get_parent() is not self.controls_revealer:
+            return
+        self.cancel_controls_timeout()
+        was_hidden = not self.controls_revealer.get_reveal_child()
+        self.controls_revealer.set_reveal_child(True)
+        if was_hidden:
+            self.main_overlay.set_overlay_pass_through(self.controls_overlay, False)
+        if self.want_play and not (self.controls_hovered or self.dragging):
+            self.controls_timeout = GLib.timeout_add(2500, self.hide_video_controls)
+
+    def hide_video_controls(self):
+        self.controls_timeout = 0
+        self.controls_revealer.set_reveal_child(False)
+        self.main_overlay.set_overlay_pass_through(self.controls_overlay, True)
+        return GLib.SOURCE_REMOVE
+
+    def on_controls_crossing(self, _widget, event, hovered):
+        if event.detail != Gdk.NotifyType.INFERIOR:
+            self.controls_hovered = hovered
+            self.reveal_video_controls()
+        return False
+
+    def video_motion(self, *_):
+        self.reveal_video_controls()
         return False
 
     def video_click(self, _widget, event):
         if event.type == Gdk.EventType.DOUBLE_BUTTON_PRESS:
             self.toggle_fullscreen()
             return True
+        self.reveal_video_controls()
         return False
 
     def on_key(self, _window, event):
+        self.reveal_video_controls()
         key = Gdk.keyval_name(event.keyval)
         ctrl = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
         focus = self.get_focus()
@@ -1564,6 +1655,7 @@ class PlayerWindow(Handy.ApplicationWindow):
 
     def on_delete(self, *_):
         self.closing = True
+        self.cancel_controls_timeout()
         if self.cast_session:
             self.cast_session.close()
         self.save_settings()
