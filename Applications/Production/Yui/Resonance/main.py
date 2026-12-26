@@ -386,10 +386,11 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.connect("key-press-event", self.on_key)
         self.connect("notify::focus-visible", self.update_focus_style)
         self.update_focus_style()
-        self.pointer_press = Gtk.GestureMultiPress.new(self)
-        self.pointer_press.set_button(0)
-        self.pointer_press.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        self.pointer_press.connect("pressed", lambda *_: self.set_focus_visible(False))
+        if not self.tv_mode:
+            self.pointer_press = Gtk.GestureMultiPress.new(self)
+            self.pointer_press.set_button(0)
+            self.pointer_press.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            self.pointer_press.connect("pressed", lambda *_: self.set_focus_visible(False))
         self.connect("delete-event", self.on_delete)
         self.connect("window-state-event", self.on_window_state)
         self.timer = GLib.timeout_add(250, self.tick)
@@ -1567,7 +1568,11 @@ class PlayerWindow(Handy.ApplicationWindow):
 
     def update_focus_style(self, *_):
         context = self.get_style_context()
-        if self.get_focus_visible():
+        if self.tv_mode:
+            context.add_class("keyboard-focus")
+            if not self.get_focus_visible():
+                self.set_focus_visible(True)
+        elif self.get_focus_visible():
             context.add_class("keyboard-focus")
         else:
             context.remove_class("keyboard-focus")
