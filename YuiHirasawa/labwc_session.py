@@ -16,7 +16,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-"""Run Labwc with temporary Yui launcher bindings; preserve user settings."""
+"""Run Labwc with temporary Yui keybindings; preserve user settings."""
 
 import os
 from pathlib import Path
@@ -106,6 +106,9 @@ def overlay_xml(config_dirs):
     binding = ET.SubElement(keyboard, "keybind", key="W-c")
     command = shlex.join([sys.executable, str(Path(__file__).resolve().with_name("main.py")),
                           "--control-center"])
+    ET.SubElement(binding, "action", name="Execute", command=command)
+    binding = ET.SubElement(keyboard, "keybind", key="W-l")
+    command = shlex.join([sys.executable, str(Path(__file__).resolve().with_name("locker.py"))])
     ET.SubElement(binding, "action", name="Execute", command=command)
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
