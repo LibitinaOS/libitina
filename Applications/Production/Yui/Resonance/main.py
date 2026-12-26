@@ -340,13 +340,14 @@ class PlayerWindow(Handy.ApplicationWindow):
         Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme",
                                               bool(self.settings.get("dark", True)))
         self.build()
+        self.root.show_all()
         if workarea and workarea.width < 650:
             self.set_compact_layout(True)
         self.connect("key-press-event", self.on_key)
         self.connect("delete-event", self.on_delete)
         self.connect("window-state-event", self.on_window_state)
         self.timer = GLib.timeout_add(250, self.tick)
-        self.show_all()
+        self.show()
         self.navigate("Songs")
         self.scan()
 
@@ -408,7 +409,7 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.header.pack_end(menu)
         pack(root, self.header)
 
-        self.body_wide = Handy.Leaflet()
+        self.body_wide = hbox()
         self.body_compact = Handy.Deck()
         self.body_compact.set_transition_type(Handy.DeckTransitionType.SLIDE)
         self.body_compact.set_homogeneous(Gtk.Orientation.VERTICAL, False)
@@ -430,7 +431,7 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.sidebar_header.set_no_show_all(True)
         pack(self.sidebar_pane, self.sidebar_header)
         pack(self.sidebar_pane, self.sidebar_panel, True)
-        self.body.add(self.sidebar_pane)
+        pack(self.body_wide, self.sidebar_pane)
         self.nav = Gtk.ListBox()
         self.nav.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.nav.set_activate_on_single_click(True)
@@ -469,7 +470,7 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.content_pane = vbox()
         self.content_pane.set_hexpand(True)
         pack(self.content_pane, self.stack, True)
-        self.body.add(self.content_pane)
+        pack(self.body_wide, self.content_pane, True)
         self.build_library()
         self.build_now()
         self.transport = self.build_transport()
@@ -716,10 +717,15 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.stack.set_vhomogeneous(not compact)
         for widget in (self.sidebar_pane, self.content_pane):
             self.body.remove(widget)
-        self.body = self.body_compact if compact else self.body_wide
-        self.body.add(self.sidebar_pane)
-        self.body.add(self.content_pane)
-        self.body.set_visible_child(self.content_pane)
+        if compact:
+            self.body = self.body_compact
+            self.body.add(self.sidebar_pane)
+            self.body.add(self.content_pane)
+            self.body.set_visible_child(self.content_pane)
+        else:
+            self.body = self.body_wide
+            pack(self.body, self.sidebar_pane)
+            pack(self.body, self.content_pane, True)
         self.body_layout.set_visible_child(self.body)
         self.sidebar_pane.set_visible(not self.is_fullscreen and (compact or self.sidebar_wanted))
 
@@ -773,7 +779,8 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.search_popover.popdown()
         self.search.set_text("")
         self.nav.select_row(self.nav_rows[page])
-        self.body.set_visible_child(self.content_pane)
+        if self.compact:
+            self.body_compact.set_visible_child(self.content_pane)
         self.update_library_title()
         if page == "Now playing":
             self.stack.set_visible_child_name("now")
@@ -911,7 +918,7 @@ class PlayerWindow(Handy.ApplicationWindow):
         if self.queue:
             self.play_index(start)
 
-    def play_index(self, index):
+    def play_index(self, index, *, reveal_video=True):
         if not 0 <= index < len(self.queue):
             return
         self.generation += 1
@@ -925,7 +932,7 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.reset_art()
         self.update_metadata()
         self.now_stack.set_visible_child_name("video" if self.current["video"] and not self.cast_session else "music")
-        if self.current["video"]:
+        if self.current["video"] and reveal_video:
             self.navigate("Now playing")
         self.player.set_property("uri", Path(path).as_uri())
         self.want_play = True
@@ -985,7 +992,7 @@ class PlayerWindow(Handy.ApplicationWindow):
         if not self.queue:
             return
         if automatic and self.repeat == 2:
-            self.play_index(self.index)
+            self.play_index(self.index, reveal_video=False)
             return
         if self.shuffle_btn.get_active() and len(self.queue) > 1:
             remaining = [i for i in range(len(self.queue)) if i not in self.shuffle_seen]
@@ -994,13 +1001,13 @@ class PlayerWindow(Handy.ApplicationWindow):
                 remaining = [i for i in range(len(self.queue)) if i != self.index]
             if remaining:
                 self.shuffle_history.append(self.index)
-                self.play_index(random.choice(remaining))
+                self.play_index(random.choice(remaining), reveal_video=not automatic)
             elif automatic:
                 self.finish_queue()
         elif self.index + 1 < len(self.queue):
-            self.play_index(self.index + 1)
+            self.play_index(self.index + 1, reveal_video=not automatic)
         elif self.repeat == 1:
-            self.play_index(0)
+            self.play_index(0, reveal_video=not automatic)
         elif automatic:
             self.finish_queue()
 
@@ -1331,7 +1338,8 @@ class PlayerWindow(Handy.ApplicationWindow):
             return False
         self.is_fullscreen = fullscreen
         self.header.set_visible(not self.is_fullscreen)
-        self.body.set_visible_child(self.content_pane)
+        if self.compact:
+            self.body_compact.set_visible_child(self.content_pane)
         self.sidebar_pane.set_visible(not self.is_fullscreen and
                                       (self.compact or self.sidebar_wanted))
         return False
