@@ -72,17 +72,12 @@ CSS = """
     background: alpha(@resonance_accent, 0.30);
 }
 
-.section-title {
-    font-size: 28px;
-    font-weight: 700;
-}
-
 .subtitle {
     color: mix(@theme_fg_color, @theme_bg_color, 0.28);
 }
 
 .library-header {
-    padding: 22px 25px 14px;
+    padding: 16px 16px 12px;
 }
 
 .transport {
@@ -436,11 +431,6 @@ class PlayerWindow(Handy.ApplicationWindow):
         pack(self.sidebar_pane, self.sidebar_header)
         pack(self.sidebar_pane, self.sidebar_panel, True)
         self.body.add(self.sidebar_pane)
-        brand = self.sidebar_brand = label("Library", "subtitle")
-        brand.set_no_show_all(True)
-        brand.show()
-        brand.set_margin_start(12)
-        pack(self.sidebar, brand)
         self.nav = Gtk.ListBox()
         self.nav.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.nav.set_activate_on_single_click(True)
@@ -462,13 +452,15 @@ class PlayerWindow(Handy.ApplicationWindow):
             self.nav_rows[name] = row
         self.nav.connect("row-activated", self.on_nav)
         self.scan_label = label("Scanning library…", "subtitle")
+        self.scan_label.set_no_show_all(True)
         self.scan_label.set_line_wrap(True)
         self.scan_label.set_margin_start(10)
         pack(self.sidebar, self.scan_label, end=True)
-        folder_button = Gtk.Button(label="Library folders…")
-        folder_button.set_relief(Gtk.ReliefStyle.NONE)
-        folder_button.connect("clicked", self.manage_folders)
-        pack(self.sidebar, folder_button, end=True)
+        self.sidebar_folders = Gtk.Button(label="Library folders…")
+        self.sidebar_folders.set_no_show_all(True)
+        self.sidebar_folders.set_relief(Gtk.ReliefStyle.NONE)
+        self.sidebar_folders.connect("clicked", self.manage_folders)
+        pack(self.sidebar, self.sidebar_folders, end=True)
 
         self.stack = Gtk.Stack()
         self.stack.set_hexpand(True)
@@ -485,19 +477,14 @@ class PlayerWindow(Handy.ApplicationWindow):
 
     def build_library(self):
         page = vbox()
-        header = style(vbox(10), "library-header")
-        top = self.library_top = hbox(10)
+        header = style(hbox(9), "library-header")
         self.group_back = button("go-previous-symbolic", "Back to groups", self.back_group)
-        pack(top, self.group_back)
-        self.heading = label("Songs", "section-title")
-        self.heading.set_ellipsize(Pango.EllipsizeMode.END)
-        pack(top, self.heading, True)
+        pack(header, self.group_back)
         self.search = Gtk.SearchEntry()
         self.search.set_placeholder_text("Search your library")
         self.search.set_width_chars(18)
         self.search.connect("search-changed", self.on_search_changed)
         self.search.show()
-        pack(header, top)
         self.search_button = Gtk.MenuButton(relief=Gtk.ReliefStyle.NONE)
         self.search_button.set_image(icon("system-search-symbolic"))
         self.search_button.set_tooltip_text("Search your library")
@@ -509,20 +496,18 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.search_popover.connect("map", self.focus_search)
         self.search_button.set_popover(self.search_popover)
         self.header.pack_start(self.search_button)
-        sub = self.library_actions = hbox(9)
         self.count = label("", "subtitle")
-        pack(sub, self.count, True)
+        pack(header, self.count, True)
         self.play_all = Gtk.Button(label="Play all")
         self.play_all.set_image(icon("media-playback-start-symbolic"))
         self.play_all.set_always_show_image(True)
         style(self.play_all, "suggested-action")
         self.play_all.connect("clicked", self.play_visible)
-        pack(sub, self.play_all)
+        pack(header, self.play_all)
         self.add_queue_btn = button("list-add-symbolic", "Add selected tracks to queue", self.add_selected)
-        pack(sub, self.add_queue_btn)
+        pack(header, self.add_queue_btn)
         self.remove_queue_btn = button("list-remove-symbolic", "Remove selected entries from queue", self.remove_selected)
-        pack(sub, self.remove_queue_btn)
-        pack(header, sub)
+        pack(header, self.remove_queue_btn)
         pack(page, header)
         self.store = Gtk.ListStore(str, str, str, str, str, str, int)
         self.tree = Gtk.TreeView(model=self.store)
@@ -535,7 +520,7 @@ class PlayerWindow(Handy.ApplicationWindow):
         for i, name in enumerate(("Title", "Artist", "Album", "Length")):
             renderer = Gtk.CellRendererText()
             renderer.set_property("ellipsize", Pango.EllipsizeMode.END)
-            renderer.set_property("ypad", 10)
+            renderer.set_padding(12, 8)
             if i == 3:
                 renderer.set_property("xalign", 1.0)
             column = Gtk.TreeViewColumn(name, renderer, text=i)
@@ -714,7 +699,8 @@ class PlayerWindow(Handy.ApplicationWindow):
         else:
             context.remove_class("compact")
         self.sidebar_header.set_visible(compact)
-        self.sidebar_brand.set_visible(not compact)
+        self.scan_label.set_visible(compact)
+        self.sidebar_folders.set_visible(compact)
         self.open_button.set_visible(not compact)
         self.open_menu_item.set_visible(compact)
         self.header.set_custom_title(self.compact_titlebar if compact else None)
@@ -740,19 +726,11 @@ class PlayerWindow(Handy.ApplicationWindow):
         details = self.transport_details if compact else self.transport_wide
         playback = self.transport_compact_controls if compact else self.transport_wide
         self.search_popover.popdown()
-        for widget in (self.transport_info, self.transport_actions, self.transport_controls,
-                       self.group_back):
+        for widget in (self.transport_info, self.transport_actions, self.transport_controls):
             widget.get_parent().remove(widget)
         pack(details, self.transport_info, True)
         pack(details, self.transport_actions, end=True)
         playback.set_center_widget(self.transport_controls)
-        if compact:
-            pack(self.library_actions, self.group_back)
-            self.library_actions.reorder_child(self.group_back, 0)
-        else:
-            pack(self.library_top, self.group_back)
-            self.library_top.reorder_child(self.group_back, 0)
-        self.library_top.set_visible(not compact)
         self.update_library_title()
         self.update_library_columns()
 
@@ -774,10 +752,9 @@ class PlayerWindow(Handy.ApplicationWindow):
 
     def update_library_title(self):
         title = self.group or self.page
-        self.header.set_title(title if self.compact else "Resonance")
+        self.header.set_title(title if self.compact or self.group else "Resonance")
         self.compact_title.set_text(title)
         self.search_button.set_visible(self.page != "Now playing")
-        self.heading.set_text(title)
 
     def update_compact_subtitle(self, *_):
         subtitle = self.header.get_subtitle() or ""
