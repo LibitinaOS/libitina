@@ -15,6 +15,11 @@ for namespace, version in (
     gi.require_version(namespace, version)
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gst, GstPbutils, Gtk, Handy, Pango
 
+# The installer places the shared module alongside this file.
+if not Path(__file__).with_name("cookiezi_cast.py").is_file():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "Cookiezi"))
+from cookiezi_cast import CastSession, cast_icon, pick_device
+
 APP_ID = "org.libitina.Resonance"
 CONFIG = Path(GLib.get_user_config_dir()) / "resonance"
 CACHE = Path(GLib.get_user_cache_dir()) / "resonance"
@@ -291,6 +296,13 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.art_found = False
         self.generation = 0
         self.error_dialog = None
+        self.cast_session = None
+        self.cast_stopping = False
+        self.cast_ready = False
+        self.cast_upload = None
+        self.cast_volume = None
+        self.cast_polling = False
+        self.cast_poll_at = 0
 
         self.player = Gst.ElementFactory.make("playbin", "player")
         self.sink = Gst.ElementFactory.make("gtksink", "embedded-video")
@@ -563,17 +575,21 @@ class PlayerWindow(Handy.ApplicationWindow):
         pack(controls, button("media-skip-forward-symbolic", "Next track", self.next_track))
         self.repeat_btn = button("media-playlist-repeat-symbolic", "Repeat: off", self.cycle_repeat)
         pack(controls, self.repeat_btn)
-        pack(bar, controls)
+        bar.set_center_widget(controls)
         right = hbox(5)
         self.volume = Gtk.VolumeButton()
         self.volume.set_value(self.player.get_property("volume"))
         self.volume.set_tooltip_text("Volume")
         self.volume.connect("value-changed", self.volume_changed)
         pack(right, self.volume)
+        self.cast_btn = Gtk.Button(relief=Gtk.ReliefStyle.NONE)
+        self.cast_btn.add(cast_icon(dark=bool(self.settings.get("dark", True))))
+        self.cast_btn.connect("clicked", self.toggle_cast)
+        self.update_cast_button()
+        pack(right, self.cast_btn)
         pack(right, button("view-list-symbolic", "Show play queue", lambda *_: self.navigate("Play queue")))
         pack(right, button("view-fullscreen-symbolic", "Toggle fullscreen", self.toggle_fullscreen))
-        right.set_halign(Gtk.Align.END)
-        pack(bar, right, True)
+        pack(bar, right, end=True)
         pack(outer, bar)
         return outer
 
@@ -738,17 +754,20 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.art_found = False
         self.reset_art()
         self.update_metadata()
-        self.now_stack.set_visible_child_name("video" if self.current["video"] else "music")
+        self.now_stack.set_visible_child_name("video" if self.current["video"] and not self.cast_session else "music")
         if self.current["video"]:
             self.navigate("Now playing")
         self.player.set_property("uri", Path(path).as_uri())
         self.want_play = True
-        self.player.set_state(Gst.State.PLAYING)
+        if self.cast_session:
+            self.cast_track(path)
+        else:
+            self.player.set_state(Gst.State.PLAYING)
         self.set_play_icon(True)
         self.updating = True
         self.seek.set_range(0, max(1, self.duration))
         self.seek.set_value(0)
-        self.seek.set_sensitive(self.duration > 0)
+        self.seek.set_sensitive(self.duration > 0 and not self.cast_session)
         self.updating = False
         self.elapsed.set_text("0:00")
         self.total.set_text(fmt(self.duration))
@@ -756,7 +775,14 @@ class PlayerWindow(Handy.ApplicationWindow):
 
     def stop(self):
         self.want_play = False
-        self.player.set_state(Gst.State.NULL)
+        if self.cast_session:
+            self.cast_ready = False
+            self.generation += 1
+            if self.cast_upload:
+                self.cast_upload.cancel()
+            self.send_cast(lambda device: device.stop())
+        else:
+            self.player.set_state(Gst.State.NULL)
         self.set_play_icon(False)
         self.seek.set_sensitive(False)
 
@@ -767,8 +793,19 @@ class PlayerWindow(Handy.ApplicationWindow):
             else:
                 self.play_visible()
             return
+        if self.cast_session and not self.cast_ready:
+            if self.cast_upload:
+                self.want_play = not self.want_play
+                self.set_play_icon(self.want_play)
+            else:
+                self.play_index(self.index)
+            return
         self.want_play = not self.want_play
-        self.player.set_state(Gst.State.PLAYING if self.want_play else Gst.State.PAUSED)
+        if self.cast_session:
+            paused = not self.want_play
+            self.send_cast(lambda device: device.set_paused(paused))
+        else:
+            self.player.set_state(Gst.State.PLAYING if self.want_play else Gst.State.PAUSED)
         self.set_play_icon(self.want_play)
 
     def set_play_icon(self, playing):
@@ -789,23 +826,28 @@ class PlayerWindow(Handy.ApplicationWindow):
                 self.shuffle_history.append(self.index)
                 self.play_index(random.choice(remaining))
             elif automatic:
-                self.want_play = False
-                self.player.set_state(Gst.State.PAUSED)
-                self.do_seek(0)
-                self.set_play_icon(False)
+                self.finish_queue()
         elif self.index + 1 < len(self.queue):
             self.play_index(self.index + 1)
         elif self.repeat == 1:
             self.play_index(0)
         elif automatic:
-            self.want_play = False
+            self.finish_queue()
+
+    def finish_queue(self):
+        self.want_play = False
+        if not self.cast_session:
             self.player.set_state(Gst.State.PAUSED)
             self.do_seek(0)
-            self.set_play_icon(False)
+        self.set_play_icon(False)
 
     def previous(self, *_):
-        ok, pos = self.player.query_position(Gst.Format.TIME)
-        if ok and pos > 3 * Gst.SECOND:
+        if self.cast_session:
+            position = self.seek.get_value() if self.cast_ready else 0
+        else:
+            ok, pos = self.player.query_position(Gst.Format.TIME)
+            position = pos / Gst.SECOND if ok else 0
+        if position > 3:
             self.do_seek(0)
         elif self.shuffle_btn.get_active() and self.shuffle_history:
             self.play_index(self.shuffle_history.pop())
@@ -830,6 +872,11 @@ class PlayerWindow(Handy.ApplicationWindow):
 
     def volume_changed(self, _button, value):
         self.player.set_property("volume", value)
+        if self.cast_session:
+            if self.cast_volume:
+                self.cast_volume.cancel()
+            if self.cast_ready:
+                self.cast_volume = self.send_cast(lambda device: device.set_volume(value))
 
     def seek_press(self, *_):
         self.dragging = True
@@ -848,12 +895,21 @@ class PlayerWindow(Handy.ApplicationWindow):
 
     def do_seek(self, seconds):
         if self.current and self.duration:
-            self.player.seek_simple(Gst.Format.TIME, Gst.SeekFlags.FLUSH | Gst.SeekFlags.KEY_UNIT,
-                                    int(max(0, min(seconds, self.duration)) * Gst.SECOND))
+            seconds = max(0, min(seconds, self.duration))
+            if self.cast_session:
+                if self.cast_ready:
+                    self.send_cast(lambda device: device.seek(seconds))
+            else:
+                self.player.seek_simple(Gst.Format.TIME, Gst.SeekFlags.FLUSH | Gst.SeekFlags.KEY_UNIT,
+                                        int(seconds * Gst.SECOND))
 
     def tick(self):
         if self.closing:
             return False
+        if self.cast_session:
+            if self.cast_ready:
+                self.poll_cast()
+            return True
         if self.current:
             ok, duration = self.player.query_duration(Gst.Format.TIME)
             if ok and duration > 0:
@@ -862,18 +918,155 @@ class PlayerWindow(Handy.ApplicationWindow):
                 self.seek.set_sensitive(True)
             ok, position = self.player.query_position(Gst.Format.TIME)
             if ok and not self.dragging:
-                self.updating = True
-                self.seek.set_range(0, max(1, self.duration))
-                self.seek.set_value(position / Gst.SECOND)
-                self.elapsed.set_text(fmt(position / Gst.SECOND))
-                self.updating = False
+                self.update_position(position / Gst.SECOND)
         return True
+
+    def update_position(self, position):
+        self.updating = True
+        self.seek.set_range(0, max(1, self.duration))
+        self.seek.set_value(position)
+        self.elapsed.set_text(fmt(position))
+        self.updating = False
+
+    def update_cast_button(self):
+        description = "Cast to Cookiezi"
+        context = self.cast_btn.get_style_context()
+        if self.cast_session:
+            description = f"Stop casting to {self.cast_session.device.name}"
+            context.add_class("suggested-action")
+        else:
+            context.remove_class("suggested-action")
+        if self.cast_stopping:
+            description = "Stopping Cookiezi playback…"
+        self.cast_btn.set_tooltip_text(description)
+        self.cast_btn.get_accessible().set_name(description)
+
+    def toggle_cast(self, *_):
+        if self.cast_stopping:
+            return
+        if self.cast_session:
+            session = self.cast_session
+            self.cast_stopping = bool(self.cast_upload or self.cast_ready)
+            self.leave_cast()
+            if not self.cast_stopping:
+                session.close(cancel_pending=False)
+                return
+
+            def stopped(_result, error):
+                session.close()
+                if not self.closing:
+                    self.cast_stopping = False
+                    self.update_cast_button()
+                    if error:
+                        self.alert("Could not stop casting", str(error))
+
+            session.submit(lambda device: device.stop(), stopped)
+            return
+
+        device = pick_device(self)
+        if device and not self.closing:
+            self.cast_session = CastSession(device)
+            self.cast_polling = False
+            self.header.set_subtitle(f"Connected to {device.name}")
+            self.update_cast_button()
+            if self.current:
+                self.play_index(self.index)
+
+    def leave_cast(self):
+        self.cast_session = None
+        self.cast_ready = False
+        self.cast_polling = False
+        for pending in (self.cast_upload, self.cast_volume):
+            if pending:
+                pending.cancel()
+        self.cast_upload = self.cast_volume = None
+        self.want_play = False
+        self.set_play_icon(False)
+        self.seek.set_sensitive(False)
+        self.update_position(0)
+        self.header.set_subtitle(None)
+        self.update_cast_button()
+        if self.current:
+            self.player.set_state(Gst.State.PAUSED)
+
+    def send_cast(self, operation, callback=None):
+        session = self.cast_session
+        generation = self.generation
+
+        def completed(result, error):
+            if self.closing or session is not self.cast_session:
+                return
+            if callback:
+                callback(result, error)
+            elif error and generation == self.generation:
+                self.alert("Cookiezi control failed", str(error))
+
+        return session.submit(operation, completed)
+
+    def cast_track(self, path):
+        if self.cast_upload:
+            self.cast_upload.cancel()
+        self.cast_ready = False
+        self.header.set_subtitle(f"Casting to {self.cast_session.device.name}")
+        generation = self.generation
+
+        def uploaded(_result, error):
+            if generation != self.generation:
+                return
+            self.cast_upload = None
+            if error:
+                self.cast_session.close()
+                self.leave_cast()
+                self.alert("Could not cast media", str(error))
+                return
+            self.cast_ready = True
+            self.cast_poll_at = 0
+            if not self.want_play:
+                self.send_cast(lambda device: device.set_paused(True))
+            value = self.volume.get_value()
+            self.cast_volume = self.send_cast(lambda device: device.set_volume(value))
+
+        self.cast_upload = self.send_cast(lambda device: device.cast_file(path), uploaded)
+
+    def poll_cast(self):
+        now = GLib.get_monotonic_time()
+        if self.cast_polling or now < self.cast_poll_at:
+            return
+        self.cast_poll_at = now + GLib.USEC_PER_SEC
+        self.cast_polling = True
+        generation = self.generation
+
+        def update(status, error):
+            self.cast_polling = False
+            if generation != self.generation:
+                return
+            if error:
+                self.cast_session.close()
+                self.leave_cast()
+                self.alert("Connection to Cookiezi lost", str(error))
+                return
+            if not status.active:
+                self.cast_ready = False
+                self.seek.set_sensitive(False)
+                self.update_position(0)
+                self.next_track(automatic=True)
+                return
+            self.want_play = not status.paused
+            self.set_play_icon(self.want_play)
+            if status.duration is not None and status.duration > 0:
+                self.duration = status.duration
+                self.total.set_text(fmt(self.duration))
+            self.seek.set_sensitive(self.duration > 0)
+            if status.position is not None and not self.dragging:
+                self.update_position(status.position)
+
+        self.send_cast(lambda device: device.status(), update)
 
     def video_changed(self, *_):
         GLib.idle_add(self.apply_video_state, self.generation)
 
     def apply_video_state(self, generation):
-        if self.current and generation == self.generation and not self.closing:
+        if self.current and generation == self.generation and not self.closing and not self.cast_session:
             if self.player.get_property("n-video") > 0:
                 self.now_stack.set_visible_child_name("video")
             else:
@@ -881,7 +1074,7 @@ class PlayerWindow(Handy.ApplicationWindow):
         return False
 
     def on_message(self, _bus, message):
-        if self.closing:
+        if self.closing or self.cast_session:
             return
         if message.type == Gst.MessageType.EOS:
             self.next_track(automatic=True)
@@ -910,6 +1103,7 @@ class PlayerWindow(Handy.ApplicationWindow):
         self.now_artist.set_text(artist + ("  ·  " + t["album"] if t and t["album"] != "Unknown album" else ""))
         self.mini_title.set_text(title)
         self.mini_artist.set_text(artist if t else "Select media")
+        self.update_cast_button()
 
     def reset_art(self):
         symbol = "video-x-generic-symbolic" if self.current and self.current["video"] else "audio-x-generic-symbolic"
@@ -1150,6 +1344,10 @@ class PlayerWindow(Handy.ApplicationWindow):
         dark = not bool(self.settings.get("dark", True))
         self.settings["dark"] = dark
         Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", dark)
+        self.cast_btn.get_child().destroy()
+        cookie = cast_icon(dark=dark)
+        self.cast_btn.add(cookie)
+        cookie.show()
         self.save_settings()
 
     def alert(self, primary, secondary):
@@ -1173,6 +1371,8 @@ class PlayerWindow(Handy.ApplicationWindow):
 
     def on_delete(self, *_):
         self.closing = True
+        if self.cast_session:
+            self.cast_session.close()
         self.save_settings()
         self.player.set_state(Gst.State.NULL)
         self.bus.remove_signal_watch()
