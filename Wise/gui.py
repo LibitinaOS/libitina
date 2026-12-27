@@ -4,6 +4,7 @@
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 from queue import Queue
@@ -11,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from threading import Thread
 
 import install as wise
@@ -24,7 +26,7 @@ try:
     gi.require_version('Gtk', '3.0')
     gi.require_version('Gdk', '3.0')
     gi.require_version('Handy', '1')
-    from gi.repository import Gdk, GLib, Gtk, Handy
+    from gi.repository import Gdk, Gio, GLib, Gtk, Handy
 except (ImportError, ValueError) as error:
     raise SystemExit(f'Wise requires GTK 3 and PyGObject. Install python3-gi, gir1.2-gtk-3.0 and gir1.2-handy-1.\n{error}')
 
@@ -40,7 +42,8 @@ class InstallWizard(Gtk.Window):
         self.running = False
         self.decision = None
         self.confirmation = ''
-        self.progress_timer = None
+        self.progress_started = None
+        self.restarting = False
 
         header = Gtk.HeaderBar(title='Install LibitinaOS', subtitle='Wise')
         header.set_show_close_button(True)
@@ -193,18 +196,33 @@ class InstallWizard(Gtk.Window):
         self.review_title.set_markup(
             f'<span size="xx-large">{GLib.markup_escape_text(title)}</span>')
 
-    def pulse_progress(self):
-        self.progress.pulse()
-        return GLib.SOURCE_CONTINUE
-
     def set_busy(self, busy):
-        if self.progress_timer is not None:
-            GLib.source_remove(self.progress_timer)
-            self.progress_timer = None
         self.progress.set_visible(busy)
         if busy:
-            self.progress.pulse()
-            self.progress_timer = GLib.timeout_add(100, self.pulse_progress)
+            self.progress_started = time.monotonic()
+            self.progress.set_fraction(0)
+        else:
+            self.progress_started = None
+
+    def show_progress(self, stage, fraction, *, elapsed=None):
+        if self.progress_started is None:
+            return
+        fraction = max(self.progress.get_fraction(), min(fraction, .99))
+        self.progress.set_fraction(fraction)
+        if elapsed is None:
+            elapsed = time.monotonic() - self.progress_started
+        if fraction < .25 or elapsed < 3:
+            estimate = 'Estimating time remaining…'
+        else:
+            seconds = elapsed * (1 - fraction) / fraction
+            minutes = math.ceil(seconds / 60)
+            if seconds < 60:
+                estimate = 'Less than a minute remaining'
+            elif minutes == 1:
+                estimate = 'About 1 minute remaining'
+            else:
+                estimate = f'About {minutes} minutes remaining'
+        self.status.set_text(f'{stage}\n{estimate}')
 
     def using_windows(self):
         return self.source_type.get_active_id() == 'windows'
@@ -334,7 +352,7 @@ class InstallWizard(Gtk.Window):
             if self.confirm_entry.get_text().strip() == self.confirmation:
                 self.set_review_title('Updating LibitinaOS…' if self.confirmation.startswith('UPDATE ')
                                       else 'Installing LibitinaOS…')
-                self.status.set_text('Keep this device powered on.')
+                self.status.set_text('Preparing…\nEstimating time remaining…')
                 self.details_button.set_active(False)
                 self.set_busy(True)
                 self.show_page('install')
@@ -379,6 +397,8 @@ class InstallWizard(Gtk.Window):
                             event = json.loads(line)
                             if event['event'] == 'output':
                                 self.queue_output(event['message'])
+                            elif event['event'] == 'progress':
+                                GLib.idle_add(self.show_progress, event['stage'], event['fraction'])
                             elif event['event'] == 'review':
                                 decision = Queue(maxsize=1)
                                 GLib.idle_add(self.show_confirmation, event['disk'],
@@ -435,8 +455,10 @@ class InstallWizard(Gtk.Window):
         self.update_navigation()
         decision.put(approved)
 
-    def finish(self, result):
+    def finish(self, result, *, preview=False):
         self.running = False
+        if result == 'done':
+            self.progress.set_fraction(1)
         self.set_busy(False)
         if result == 'cancelled':
             self.show_page('destination')
@@ -446,47 +468,99 @@ class InstallWizard(Gtk.Window):
         elif result == 'done':
             action = 'Update' if self.confirmation.startswith('UPDATE ') else 'Installation'
             self.set_review_title(f'{action} complete')
-            self.status.set_text('Press Esc to exit Wise, then restart and select LibitinaOS.')
             self.details_button.set_active(False)
+            self.schedule_restart(preview=preview)
         else:
-            self.set_review_title('Wise stopped')
-            self.status.set_text('Review the error below. Press Esc to exit Wise.')
+            action = 'Update' if self.confirmation.startswith('UPDATE ') else 'Installation'
+            self.set_review_title(f'{action} failed!')
+            self.status.set_text('Force restart your system, then try again. See the error below.')
             self.details_button.set_active(True)
         self.update_navigation()
 
+    def schedule_restart(self, *, preview=False):
+        self.restarting = not preview
+        deadline = time.monotonic() + 10
+        self.status.set_text('Restarting in 10 seconds…')
+
+        def tick():
+            seconds = math.ceil(deadline - time.monotonic())
+            if seconds > 0:
+                unit = 'second' if seconds == 1 else 'seconds'
+                self.status.set_text(f'Restarting in {seconds} {unit}…')
+                return GLib.SOURCE_CONTINUE
+            self.status.set_text('Restarting…')
+            if preview:
+                return GLib.SOURCE_REMOVE
+            try:
+                reboot = Gio.Subprocess.new(
+                    ['systemctl', 'reboot'], Gio.SubprocessFlags.STDERR_PIPE)
+                reboot.communicate_utf8_async(None, None, self.restart_finished)
+            except GLib.Error as error:
+                self.restart_failed(str(error))
+            return GLib.SOURCE_REMOVE
+
+        GLib.timeout_add(1000, tick)
+
+    def restart_finished(self, process, result):
+        try:
+            _, _, stderr = process.communicate_utf8_finish(result)
+            if not process.get_successful():
+                self.restart_failed((stderr or '').strip() or 'The reboot request failed.')
+        except GLib.Error as error:
+            self.restart_failed(str(error))
+
+    def restart_failed(self, detail):
+        self.restarting = False
+        self.status.set_text('Automatic restart failed. Press Esc to exit Wise and restart manually.')
+        self.append_output(detail)
+        self.details_button.set_active(True)
+
     def preview_install(self):
-        stages = iter((action, stage) for action in ('Install', 'Update')
-                      for stage in ('progress', 'details', 'failed', 'done'))
+        install_stages = (
+            wise.INSTALL_PREPARE, wise.INSTALL_PARTITION, ('Installing fat', .20),
+            ('Installing system', .245), ('Installing recovery', .29), ('Installing home', .335),
+            wise.INSTALL_EXTRACT, wise.INSTALL_BOOT, wise.INSTALL_VERIFY,
+        )
+        update_stages = (
+            wise.UPDATE_PREPARE, wise.UPDATE_HOME, wise.UPDATE_SAVE, wise.UPDATE_SYSTEM,
+            wise.UPDATE_CONFIGURE, wise.UPDATE_RECOVERY, wise.UPDATE_FINISH,
+        )
+
+        def frames():
+            for update, stages in ((False, install_stages), (True, update_stages)):
+                self.confirmation = 'UPDATE preview' if update else 'INSTALL preview'
+                title = 'Updating LibitinaOS…' if update else 'Installing LibitinaOS…'
+                for result in ('failed', 'done'):
+                    self.set_review_title(title)
+                    self.log_buffer.set_text('')
+                    self.details_button.set_active(False)
+                    self.toggle_details()
+                    self.set_busy(True)
+                    for index, (label, start, *end) in enumerate(stages):
+                        self.append_output(f'{label}…')
+                        if index == 2:
+                            self.details_button.set_active(True)
+                        self.show_progress(label, start, elapsed=20 + start * 140)
+                        yield 2
+                        if end:
+                            for portion in (.3, .6, .9):
+                                fraction = start + (end[0] - start) * portion
+                                self.show_progress(label, fraction, elapsed=20 + fraction * 140)
+                                yield 1
+                            if result == 'failed':
+                                self.append_output('Installer command exited with status 1.')
+                                break
+                    self.finish(result, preview=True)
+                    yield 11 if result == 'done' else 4
+
+        playback = frames()
         timer = None
 
         def advance():
             nonlocal timer
-            current = next(stages, None)
-            if current is None:
-                timer = None
-                return GLib.SOURCE_REMOVE
-            action, stage = current
-            self.confirmation = 'UPDATE preview' if action == 'Update' else ''
-            if stage == 'progress':
-                title = 'Updating LibitinaOS…' if action == 'Update' else 'Installing LibitinaOS…'
-                self.set_review_title(title)
-                self.status.set_text('Graphics test. Simulated progress. Press Esc to exit.')
-                self.log_buffer.set_text('')
-                self.append_output('Checking the partition plan… (simulated)')
-                self.details_button.set_active(False)
-                self.toggle_details()
-                self.set_busy(True)
-            elif stage == 'details':
-                self.append_output('Writing the system files… (simulated)')
-                self.details_button.set_active(True)
-            elif stage == 'failed':
-                self.append_output('Example write error (simulated)')
-                self.finish('failed')
-                self.status.set_text('Graphics test. Simulated failure. Press Esc to exit.')
-            else:
-                self.finish('done')
-                self.status.set_text('Graphics test. Simulated completion. Press Esc to exit.')
-            return GLib.SOURCE_CONTINUE
+            delay = next(playback, None)
+            timer = GLib.timeout_add(delay * 1000, advance) if delay is not None else None
+            return GLib.SOURCE_REMOVE
 
         def stop(*_):
             if timer is not None:
@@ -495,20 +569,32 @@ class InstallWizard(Gtk.Window):
 
         self.show_page('install')
         advance()
-        timer = GLib.timeout_add_seconds(4, advance)
         self.connect('destroy', stop)
 
     def on_key_press(self, _window, event):
+        modifiers = event.state & Gtk.accelerator_get_default_mod_mask()
+        if event.keyval == Gdk.KEY_F10 and modifiers == Gdk.ModifierType.SHIFT_MASK:
+            try:
+                subprocess.Popen(['foot'], start_new_session=True)
+            except OSError as error:
+                dialog = Gtk.MessageDialog(transient_for=self, modal=True,
+                                           message_type=Gtk.MessageType.ERROR,
+                                           buttons=Gtk.ButtonsType.CLOSE,
+                                           text='Could not open Foot')
+                dialog.format_secondary_text(str(error))
+                dialog.connect('response', lambda widget, *_: widget.destroy())
+                dialog.show()
+            return True
         if event.keyval != Gdk.KEY_Escape or self.stack.get_visible_child_name() != 'install':
             return False
-        if not self.running:
+        if not self.running and not self.restarting:
             self.close()
         return True
 
     def close_requested(self, *_):
         if self.decision is not None:
             self.go_back()
-        return self.running
+        return self.running or self.restarting
 
 
 def main():

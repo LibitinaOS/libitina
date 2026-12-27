@@ -21,6 +21,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
 
@@ -35,6 +36,36 @@ GRUB_TARGETS = {'amd64': ('x86_64-efi', 'grubx64.efi'),
 NETWORK_UNIT = 'etc/systemd/system/libitina-recovery-network.service'
 RECOVERY_ENV = 'EFI/Libitina/recovery.env'
 INSTALL_OUTPUT = ContextVar('install_output', default=None)
+
+
+INSTALL_PROGRESS = ContextVar('install_progress', default=None)
+CURRENT_STAGE = ContextVar('install_stage', default=('', 0.0, 0.0))
+
+
+INSTALL_PREPARE = ('Preparing installation', 0)
+INSTALL_PARTITION = ('Partitioning the disk', 0.12)
+INSTALL_EXTRACT = ('Extracting the system archive', 0.38, 0.88)
+INSTALL_BOOT = ('Configuring the system and bootloader', 0.88)
+INSTALL_VERIFY = ('Flushing and verifying disk writes', 0.97)
+UPDATE_PREPARE = ('Preparing the update', 0)
+UPDATE_HOME = ('Expanding the home partition', 0.12)
+UPDATE_SAVE = ('Saving system settings', 0.18)
+UPDATE_SYSTEM = ('Writing the updated system', 0.25, 0.77)
+UPDATE_CONFIGURE = ('Configuring the updated system', 0.77)
+UPDATE_RECOVERY = ('Writing RecoveryOS', 0.86, 0.95)
+UPDATE_FINISH = ('Finalizing the update', 0.97)
+
+def stage(name, start, end=None):
+    CURRENT_STAGE.set((name, start, start if end is None else end))
+    work_progress(0)
+
+
+def work_progress(fraction):
+    callback = INSTALL_PROGRESS.get()
+    if callback is not None:
+        name, start, end = CURRENT_STAGE.get()
+        callback(name, start + (end - start) * min(1, fraction))
+
 
 
 def report(message, *, error=False, flush=False):
@@ -112,16 +143,19 @@ class ExistingBoot:
     path: str = ''
 
 
-def command(*args, capture=False, check=True, input_text=None, quiet=False):
+def command(*args, capture=False, check=True, input_text=None, quiet=False, observe=None):
     output = INSTALL_OUTPUT.get()
     argv = tuple(map(str, args))
     env = {**os.environ, 'LC_ALL': 'C'}
-    if output is not None and not (capture or quiet) and input_text is None:
+    if (output is not None or observe is not None) and not (capture or quiet) and input_text is None:
         with subprocess.Popen(argv, text=True, errors='replace', stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env) as process:
             for line in process.stdout:
                 if line.strip():
-                    output(line.rstrip())
+                    if output is not None:
+                        output(line.rstrip())
+                    if observe is not None:
+                        observe(line)
             result = subprocess.CompletedProcess(argv, process.wait())
     else:
         result = subprocess.run(argv, text=True, input=input_text, check=False, env=env,
@@ -366,8 +400,34 @@ def read_bundle(path, work, *, verify, source_root=None):
 
 def extract_system(archive, root):
     report('Extracting the LibitinaOS system archive…', flush=True)
-    command('tar', '--extract', '--gzip', '--file', archive, '--directory', root,
-            '--numeric-owner', '--same-permissions', '--acls', '--xattrs', '--xattrs-include=*')
+    options = ('--extract', '--gzip', '--directory', root, '--numeric-owner',
+               '--same-permissions', '--acls', '--xattrs', '--xattrs-include=*')
+    if INSTALL_PROGRESS.get() is None:
+        command('tar', *options, '--file', archive)
+        return
+    total = archive.stat().st_size
+    with archive.open('rb') as stream, tempfile.TemporaryFile() as errors:
+        with subprocess.Popen(['tar', *map(str, options), '--file', '-'],
+                              stdin=subprocess.PIPE, stderr=errors) as tar:
+            last_update = time.monotonic()
+            try:
+                while chunk := stream.read(MIB):
+                    tar.stdin.write(chunk)
+                    now = time.monotonic()
+                    if now - last_update >= .5:
+                        work_progress(stream.tell() / total)
+                        last_update = now
+            except BrokenPipeError:
+                pass
+            finally:
+                try:
+                    tar.stdin.close()
+                except BrokenPipeError:
+                    pass
+            if tar.wait():
+                errors.seek(0)
+                raise InstallError(f'Could not extract the system archive. {errors.read().decode(errors="replace").strip()}')
+    work_progress(1)
 
 
 @dataclass(frozen=True)
@@ -710,17 +770,31 @@ def verify_partition(node, partuuid, size):
 
 
 def copy_volume(source, node):
+    observe = None
+    if INSTALL_PROGRESS.get() is not None:
+        path = Path(source)
+        total = (path.stat().st_size if path.is_file() else
+                 int(command('blockdev', '--getsize64', source, capture=True).stdout))
+
+        def observe(line):
+            match = re.match(r'\s*(\d+) bytes\b', line)
+            if match:
+                work_progress(int(match[1]) / total)
+
     command('dd', f'if={source}', f'of={node}', 'bs=8M', 'iflag=fullblock',
-            'conv=fsync', 'status=progress')
+            'conv=fsync', 'status=progress', observe=observe)
+    work_progress(1)
 
 
 def write_volumes(plan, entries, image, ids, recovery):
     devices = {}
     fsids = {}
-    for part in plan.parts:
-        if part.role not in image.volumes:
-            continue
+    parts = [part for part in plan.parts if part.role in image.volumes]
+    span = (.38 if image.system_archive else .88) - .20
+    for index, part in enumerate(parts):
         role = part.role
+        stage(f'Installing {role}', .20 + span * index / len(parts),
+              .20 + span * (index + 1) / len(parts))
         node = partition_node(plan.disk, part.number)
         verify_partition(node, ids[role], entries[node]['size'] * plan.sector)
         report(f'Installing {role} on {node}', flush=True)
@@ -898,13 +972,14 @@ def image_source(image_path, windows_partition=''):
 
 
 def run_install(source, disk, mode, *, work_dir, backup_dir, confirm, output=None,
-                expected_identity=None):
+                expected_identity=None, progress=None):
     """Prepare and review a plan under the disk lock before applying it."""
     disk = str(Path(disk).resolve(strict=True))
     identity = disk_snapshot(disk)
     if expected_identity is not None and identity != expected_identity:
         raise InstallError('The target disk changed after it was selected. Refresh the disk list.')
     token = INSTALL_OUTPUT.set(output)
+    progress_token = INSTALL_PROGRESS.set(progress)
     try:
         with lock_disk(identity), tempfile.TemporaryDirectory(
                 prefix='libitina-install-', dir=work_dir) as directory:
@@ -914,6 +989,7 @@ def run_install(source, disk, mode, *, work_dir, backup_dir, confirm, output=Non
                 install_to_disk(source, disk, identity, mode, Path(directory), backup_dir, confirm)
     finally:
         INSTALL_OUTPUT.reset(token)
+        INSTALL_PROGRESS.reset(progress_token)
 
 
 def check_windows_source(source, original, replace):
@@ -966,6 +1042,7 @@ def install_to_disk(source, disk, identity, action, work, backup_dir, confirm):
         return
     if not confirm(plan):
         raise InstallCancelled('Installation cancelled')
+    stage(*INSTALL_PREPARE)
     ids = {part.role: planned_id(plan, original, part) for part in plan.parts
            if part.role in image.volumes}
     recovery = None
@@ -975,6 +1052,7 @@ def install_to_disk(source, disk, identity, action, work, backup_dir, confirm):
             recovery = prepare_recovery(current_image, ids, work, length)
     if disk_snapshot(disk) != identity or table(disk) != original:
         raise InstallError('The target disk or its partition table changed after confirmation')
+    stage(*INSTALL_PARTITION)
     backup = backup_table(disk, original, backup_dir)
     can_remove = False
     try:
@@ -990,13 +1068,16 @@ def install_to_disk(source, disk, identity, action, work, backup_dir, confirm):
             if not image.rootless:
                 stack.enter_context(mount(devices['home'], root / 'home'))
             if current_image.system_archive is not None:
+                stage(*INSTALL_EXTRACT)
                 extract_system(current_image.system_archive, root)
             if 'fat' in devices:
                 stack.enter_context(mount(devices['fat'], root / 'boot/efi'))
+            stage(*INSTALL_BOOT)
             configure_main(root, plan, image, ids, fsids, loader)
             build_boot_config(root, image)
             can_remove = False
             install_boot(plan, root, target, filename)
+            stage(*INSTALL_VERIFY)
             command('sync')
         confirmed_layout(plan, original)
     except (InstallError, OSError, ValueError, KeyError, KeyboardInterrupt):
@@ -1374,6 +1455,7 @@ def update_disk(source, disk, identity, work, confirm, *, backup_dir=Path('/var/
         return
     if not confirm(plan):
         raise InstallCancelled('Update cancelled')
+    stage(*UPDATE_PREPARE)
     if disk_snapshot(disk) != identity or table(disk) != original:
         raise InstallError('The target disk or its partition table changed after confirmation')
     if detect_update_target(original, work) != (target, arch):
@@ -1391,13 +1473,16 @@ def update_disk(source, disk, identity, work, confirm, *, backup_dir=Path('/var/
     try:
         if growth or target.home.size - filesystem_size >= MIB:
             changed = True
+            stage(*UPDATE_HOME)
             home = grow_update_home(disk, original, identity, target.home, growth, backup_dir)
             target = replace(target, home=home)
+        stage(*UPDATE_SAVE)
         with stage_upgrade_overlay(target, work) as overlay:
             with source.open(work, fingerprint) as (current, _):
                 node = target.system.node
                 verify_partition(node, target.system.partuuid, target.system.size)
                 changed = True
+                stage(*UPDATE_SYSTEM)
                 report(f'Updating the system on {node}', flush=True)
                 if current.system_archive is None:
                     copy_volume(current.volumes['system'].node, node)
@@ -1411,6 +1496,7 @@ def update_disk(source, disk, identity, work, confirm, *, backup_dir=Path('/var/
                     with mount(node, work / 'updated-system') as root:
                         extract_system(current.system_archive, root)
             with mount(node, work / 'updated-system') as root:
+                stage(*UPDATE_CONFIGURE)
                 configure_main(root, plan, image, ids, fsids, ExistingBoot(), write_recovery_env=False)
                 if (saved / 'boot/grub').is_dir():
                     command('cp', '-a', f'{saved / "boot/grub"}/.', root / 'boot/grub')
@@ -1422,8 +1508,10 @@ def update_disk(source, disk, identity, work, confirm, *, backup_dir=Path('/var/
             if target.recovery:
                 with source.open(work, fingerprint) as (current, _):
                     verify_partition(target.recovery.node, target.recovery.partuuid, target.recovery.size)
+                    stage(*UPDATE_RECOVERY)
                     report(f'Updating RecoveryOS on {target.recovery.node}', flush=True)
                     copy_volume(recovery or current.volumes['recovery'].node, target.recovery.node)
+            stage(*UPDATE_FINISH)
             if overlay is not None:
                 activate_upgrade_overlay(*overlay)
         command('sync')

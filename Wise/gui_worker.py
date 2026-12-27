@@ -32,6 +32,7 @@ def main():
         wise.run_install(source, request['disk'], request['mode'],
                          work_dir=Path(request['work_dir']), backup_dir=Path(request['backup_dir']),
                          confirm=confirm, output=lambda message: send('output', message=message),
+                         progress=lambda stage, fraction: send('progress', stage=stage, fraction=fraction),
                          expected_identity=tuple(request['identity']))
     except wise.InstallCancelled:
         send('result', status='cancelled')
