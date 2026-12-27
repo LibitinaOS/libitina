@@ -81,17 +81,31 @@ class JournalTests(unittest.TestCase):
                         patch.object(launcher, "connect_journal"), \
                         patch.object(launcher, "prepare_clients"), \
                         patch.object(launcher, "load_config", return_value=dict(DEFAULT_CONFIG, shell=shell)), \
-                        patch.object(launcher, "get_choice", return_value=choice) as get_choice, \
+                        patch.object(launcher, "get_choice",
+                                     side_effect=lambda flag: choice if flag == "nana_launch_cookiezi" else "disabled") as get_choice, \
                         patch.object(launcher, "supervise", return_value=0) as supervise:
                     self.assertEqual(launcher.main(), 0)
                     commands = supervise.call_args.args[0]
                     if shell == "tv":
-                        get_choice.assert_called_once_with("nana_launch_cookiezi")
+                        get_choice.assert_any_call("nana_launch_cookiezi")
+                    self.assertNotIn("OpenWidgets", commands)
                     if shell == "tv" and choice == "enabled":
                         self.assertEqual(commands["Cookiezi"],
                                          [sys.executable, str(launcher.ROOT.parent / "Cookiezi" / "main.py")])
                     else:
                         self.assertNotIn("Cookiezi", commands)
+
+    def test_worker_starts_openwidgets_server_when_enabled(self):
+        with patch.object(sys, "argv", ["launcher.py", "--worker"]), \
+                patch.object(launcher, "connect_journal"), \
+                patch.object(launcher, "prepare_clients"), \
+                patch.object(launcher, "load_config", return_value=DEFAULT_CONFIG), \
+                patch.object(launcher, "get_choice",
+                             side_effect=lambda flag: "enabled" if flag == "yui_integrate_openwidgets" else "disabled"), \
+                patch.object(launcher, "supervise", return_value=0) as supervise:
+            self.assertEqual(launcher.main(), 0)
+            self.assertEqual(supervise.call_args.args[0]["OpenWidgets"],
+                             [sys.executable, str(launcher.ROOT.parent / "OpenWidgets" / "server_only.py")])
 
     def test_drnaomi_stops_after_fifteen_attempts(self):
         for failure in (None, FileNotFoundError()):

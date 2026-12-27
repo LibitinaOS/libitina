@@ -972,7 +972,7 @@ def _describe_fetch_error(source: dict, exc: Exception) -> str:
     if isinstance(r, socket.timeout):
       return f"{name} ({sid}): timed out"
     if isinstance(r, ssl.SSLError):
-      return f"{name} ({sid}): SSL errora"
+      return f"{name} ({sid}): SSL error"
     if isinstance(r, OSError) and getattr(r, "winerror", None):
       return f"{name} ({sid}): network error (WinError {int(r.winerror)})"
     if r:

@@ -70,12 +70,23 @@
     {
       "id": "use_icons_desktop_yui",
       "name": "Use icons on the YuiHirasawa desktop taskbar",
-      "description": "Replaces the Launch and WS labels with icons",
+      "description": "Replaces the Launch, WS and OpenWidgets taskbar labels with icons.",
       "default": "disabled",
       "choices": [
         {"id": "default", "name": "Default"},
         {"id": "enabled", "name": "Use icons"},
         {"id": "disabled", "name": "Use text"}
+      ]
+    },
+    {
+      "id": "yui_integrate_openwidgets",
+      "name": "Integrate OpenWidgets with Yui",
+      "description": "Starts the OpenWidgets server and adds a desktop taskbar button for the widgets pane.",
+      "default": "disabled",
+      "choices": [
+        {"id": "default", "name": "Default"},
+        {"id": "enabled", "name": "Enabled"},
+        {"id": "disabled", "name": "Disabled"}
       ]
     },
     {

@@ -159,6 +159,12 @@ when it cannot be read from the checkout, such as in built images without `.git`
 It defaults to enabled. Run `sudo velocity set show_internal_watermark disabled`
 to hide it. Changes take effect within a second.
 
+Run `sudo velocity set yui_integrate_openwidgets enabled` and restart the Yui
+session to start the OpenWidgets server and add the **OpWidg** taskbar button.
+The integration defaults to disabled. The pane uses WebKitGTK 4.1 when opened
+and releases it when closed. On Debian, the optional pane runtime is provided
+by `gir1.2-webkit2-4.1`. The server uses OpenWidgets' server requirements.
+
 When `shell` is set to `mobile` in `~/.config/yui/config.json`, the YuiHirasawa
 Labwc login session uses a temporary copy of the merged `rc.xml` settings with
 a rule that opens all windows maximized and without server-side decorations.

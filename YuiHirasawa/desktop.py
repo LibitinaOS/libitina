@@ -20,6 +20,7 @@
 import getpass
 import os
 from pathlib import Path
+import sys
 
 import gi
 
@@ -187,6 +188,17 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         bar.pack_start(launch_button, False, False, 0)
         workspace = self._workspace_button()
         bar.pack_start(workspace, False, False, 0)
+        self._openwidgets_pane = None
+        if get_choice("yui_integrate_openwidgets") == "enabled":
+            widgets = Gtk.Button(label="OpWidg")
+            widgets.set_tooltip_text(tr("OpenWidgets"))
+            widgets.get_style_context().add_class("launch-button")
+            if self._use_icons:
+                icon = Path(__file__).resolve().parent.parent / "OpenWidgets" / "AppIcons" / "icon.svg"
+                self._set_button_icon(widgets, icon, tr("OpenWidgets"))
+            widgets.connect("clicked", self._toggle_openwidgets)
+            self.connect("destroy", self._close_openwidgets)
+            bar.pack_start(widgets, False, False, 0)
         self._task_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         self._task_box.set_hexpand(True)
         bar.pack_start(self._task_box, True, True, 0)
@@ -277,6 +289,7 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         self.set_no_show_all(locked)
         GtkLayerShell.set_exclusive_zone(self, 0 if locked else self.HEIGHT)
         if locked:
+            self._close_openwidgets()
             if self._taskbar_menu is not None:
                 self._taskbar_menu.popdown()
             self._workspace_picker.popdown()
@@ -284,6 +297,29 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
             self._launcher.hide()
         else:
             self.show_all()
+
+    def _toggle_openwidgets(self, _button):
+        if self._openwidgets_pane is not None:
+            self._close_openwidgets()
+            return
+        script = Path(__file__).with_name("openwidgets_pane.py")
+        try:
+            pane = Gio.Subprocess.new(
+                [sys.executable, str(script)], Gio.SubprocessFlags.STDIN_PIPE,
+            )
+        except GLib.Error as exc:
+            print(f"Yui: could not start the OpenWidgets pane: {exc}", file=sys.stderr)
+            return
+        self._openwidgets_pane = pane
+        pane.wait_async(None, self._openwidgets_exited)
+
+    def _openwidgets_exited(self, pane, result, *_args):
+        pane.wait_finish(result)
+        self._openwidgets_pane = None
+
+    def _close_openwidgets(self, *_args):
+        if self._openwidgets_pane is not None:
+            self._openwidgets_pane.get_stdin_pipe().close(None)
 
     def _set_button_icon(self, button, asset, name, *, invert_in_light=False):
         path = Path(__file__).resolve().parent / "assets" / "icons" / asset
