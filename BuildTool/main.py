@@ -1207,10 +1207,10 @@ def build_wise_media(work, args):
         export_wise_bundle(work / 'payload', media, args)
     live = work / 'live-build'
     live.mkdir()
-    # The installer environment is independent of options for the installed system.
+    # The installer shares debug settings but has its own hostname and layout.
     live_args = argparse.Namespace(**vars(args))
     live_args.hostname = 'wise'
-    live_args.rootless = live_args.recovery = live_args.debug = False
+    live_args.rootless = live_args.recovery = False
     artifacts = build_recovery(live, live_args, wise_media=True)
     root = live / 'recovery-root'
     (media / 'live').mkdir(parents=True)
@@ -1320,9 +1320,9 @@ def main():
         parser.error('Wise media requires iso, img or qcow2')
     if args.variant == 'wise':
         args.rootless = args.recovery = args.holo = args.holo_autologin = False
-        args.debug = False
         args.splash_hold = 0
-        args.root_password = None
+        if not args.debug:
+            args.root_password = None
     if args.holo_autologin and not args.holo:
         parser.error('--holo-autologin requires --holo')
     if args.rootless and is_archive:

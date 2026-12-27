@@ -65,8 +65,6 @@ jobs:
           - format: tar.gz
             variant: wise_full
           - variant: wise
-            debug: true
-          - variant: wise
             rootless: true
 
     env:

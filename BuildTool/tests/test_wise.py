@@ -41,9 +41,41 @@ class WiseTests(unittest.TestCase):
                     builder.main()
                     _, args = build.call_args.args
                     self.assertEqual(args.variant, variant)
-                    for flag in ('rootless', 'recovery', 'holo', 'holo_autologin', 'debug'):
+                    self.assertTrue(args.debug)
+                    for flag in ('rootless', 'recovery', 'holo', 'holo_autologin'):
                         self.assertEqual(getattr(args, flag), variant == 'wise_full')
                     self.assertEqual(args.splash_hold, 5 if variant == 'wise_full' else 0)
+
+    def test_wise_live_environment_inherits_debug_settings(self):
+        for variant in ('wise', 'wise_full'):
+            with self.subTest(variant=variant), tempfile.TemporaryDirectory() as temp:
+                work = Path(temp)
+                args = builder.argparse.Namespace(
+                    variant=variant, format='img', output=work / 'wise.img', arch='amd64',
+                    hostname='system', rootless=True, recovery=True,
+                    debug=True, root_password='custom')
+
+                def build_recovery(live, live_args, *, wise_media):
+                    self.assertTrue(wise_media)
+                    self.assertTrue(live_args.debug)
+                    self.assertEqual(live_args.root_password, 'custom')
+                    self.assertEqual(live_args.hostname, 'wise')
+                    self.assertFalse(live_args.rootless)
+                    self.assertFalse(live_args.recovery)
+                    artifacts = live / 'recovery'
+                    artifacts.mkdir()
+                    for name in ('vmlinuz', 'initrd.img', 'recovery.squashfs'):
+                        (artifacts / name).touch()
+                    return artifacts
+
+                with patch.object(builder, 'build_recovery', side_effect=build_recovery), \
+                        patch.object(builder, 'build_wise_raw'), \
+                        patch.object(builder, 'export_wise_bundle') as export:
+                    builder.build_wise_media(work, args)
+                if variant == 'wise_full':
+                    export.assert_called_once_with(work / 'payload', work / 'media', args)
+                else:
+                    export.assert_not_called()
 
     def test_iso_catalog_requires_hybrid_boot_entries(self):
         efi = 'El Torito boot img :   2  UEFI  y none  0x0000  0x00  5760  100\n'

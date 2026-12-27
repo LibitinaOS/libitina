@@ -202,6 +202,11 @@ system, such as `--rootless`, `--holo`, `--recovery`, and `--root-size`, are
 ignored for this variant. Architecture, Debian release, mirror, and build
 storage settings still apply.
 
+`--debug` enables SSH password login in the Wise live environment for either
+variant. The default root password is `debug` and can be overridden with
+`--root-password`. On `wise_full`, debug settings also apply to the bundled
+installation.
+
 Use `--variant wise_full` to include an offline LibitinaOS payload. The same
 options as a regular disk build configure the installed system. For example,
 `--recovery` includes RecoveryOS in the installed system, and `--size` and
