@@ -41,8 +41,8 @@ jobs:
             runner: ubuntu-26.04
           - arch: arm64
             runner: ubuntu-26.04-arm
-        format: [img, qcow2, tar.gz]
-        variant: [main, main-recovery, recovery]
+        format: [img, qcow2, tar.gz, iso]
+        variant: [main, main-recovery, recovery, wise, wise_full]
         debug: [false, true]
         rootless: [false, true]
         exclude:
@@ -53,6 +53,20 @@ jobs:
           - format: tar.gz
             variant: main-recovery
           - format: tar.gz
+            rootless: true
+          - format: iso
+            variant: main
+          - format: iso
+            variant: main-recovery
+          - format: iso
+            variant: recovery
+          - format: tar.gz
+            variant: wise
+          - format: tar.gz
+            variant: wise_full
+          - variant: wise
+            debug: true
+          - variant: wise
             rootless: true
 
     env:
@@ -83,7 +97,10 @@ jobs:
           if [[ "$VARIANT" == holo* ]]; then
             flags+=(--holo)
           fi
-          if [[ "$VARIANT" == *recovery ]]; then
+          if [[ "$VARIANT" == wise || "$VARIANT" == wise_full ]]; then
+            flags+=(--variant "$VARIANT")
+          fi
+          if [[ "$VARIANT" == *recovery || "$VARIANT" == wise_full ]]; then
             flags+=(--recovery)
           fi
           if [[ "$ROOTLESS" == true ]]; then
