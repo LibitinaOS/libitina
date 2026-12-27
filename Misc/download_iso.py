@@ -11,13 +11,21 @@ import shutil
 import subprocess
 import sys
 from urllib.parse import urlencode, urlsplit
+from zipfile import BadZipFile, ZipFile, is_zipfile
 
 
 REPO = 'LibitinaOS/libitina'
 ISO_NAME = 'libitina-trixie-amd64-wise_full-rootless-debug.iso'
+# Older downloads used this name regardless of the artifact's actual format.
+ARCHIVE_NAME = f'{ISO_NAME}.zip'
+
+
+def log(message):
+    print(f'[INFO] {message}', flush=True)
 
 
 def latest_artifact():
+    log('Searching for the latest LibitinaOS ISO artifact...')
     query = urlencode({'name': ISO_NAME, 'per_page': 100})
     result = subprocess.run(
         ['gh', 'api', '--hostname', 'github.com', '--paginate', '--slurp',
@@ -32,7 +40,7 @@ def latest_artifact():
     digest = re.fullmatch(r'sha256:([0-9a-fA-F]{64})', latest.get('digest') or '')
     if digest is None:
         raise RuntimeError('GitHub did not provide a valid SHA-256 digest for the artifact.')
-    return latest['id'], latest['size_in_bytes'], digest[1].lower()
+    return latest, digest[1].lower()
 
 
 def signed_url(artifact_id):
@@ -60,16 +68,62 @@ def matches_artifact(path, size, digest):
         return hashlib.file_digest(stream, 'sha256').hexdigest() == digest
 
 
+def save_iso(artifact, destination):
+    if not is_zipfile(artifact):
+        with artifact.open('rb') as stream:
+            stream.seek(16 * 2048 + 1)
+            if stream.read(5) != b'CD001':
+                raise RuntimeError('The verified artifact is neither an ISO 9660 image nor a ZIP.')
+        artifact.replace(destination)
+    else:
+        temporary = destination.with_name(f'.{destination.name}.extracting')
+        with ZipFile(artifact) as archive:
+            with archive.open(ISO_NAME) as source, temporary.open('wb') as output:
+                shutil.copyfileobj(source, output, length=1024**2)
+        temporary.replace(destination)
+    log(f'ISO ready: {destination}')
+
+
 def download(home):
-    artifact_id, size, digest = latest_artifact()
+    latest, digest = latest_artifact()
+    artifact_id = latest['id']
+    size = latest['size_in_bytes']
     destination = home / ISO_NAME
-    partial = home / f'.{ISO_NAME}.{artifact_id}.part'
+    if destination.is_dir():
+        log(f'{destination} is a directory. Using a separate filename for the ISO.')
+        destination = home / f'{Path(ISO_NAME).stem}-image.iso'
+    legacy = home / ARCHIVE_NAME
+    partial = home / f'.{ARCHIVE_NAME}.{artifact_id}.part'
+    if not partial.exists():
+        partial = home / f'.{ISO_NAME}.{artifact_id}.part'
+
+    log('Found GitHub Actions artifact:')
+    log(f'  Repository:    {REPO}')
+    log(f'  Artifact:      {latest["name"]}')
+    log(f'  Artifact ID:   {artifact_id}')
+    log(f'  Created:       {latest["created_at"]}')
+    log(f'  Size:          {size / 1024**3:.2f} GiB ({size:,} bytes)')
+    log(f'  SHA-256:       {digest}')
+    workflow_run = latest.get('workflow_run') or {}
+    if workflow_run.get('id'):
+        log(f'  Workflow run:  https://github.com/{REPO}/actions/runs/{workflow_run["id"]}')
+    log(f'  Destination:   {destination}')
+
     if matches_artifact(destination, size, digest):
-        print(f'Already downloaded and verified {destination}')
+        log(f'ISO already downloaded and SHA-256 verified: {destination}')
         return
 
-    print(f'Downloading artifact {artifact_id} ({size / 1024**3:.2f} GiB)…', flush=True)
+    for artifact in (legacy, partial):
+        if matches_artifact(artifact, size, digest):
+            log(f'Using SHA-256 verified artifact: {artifact}')
+            save_iso(artifact, destination)
+            return
+
+    if partial.exists():
+        log(f'Partial download found ({partial.stat().st_size / 1024**2:.1f} MiB); attempting resume.')
+    log('Requesting authenticated download URL...')
     url = signed_url(artifact_id)
+    log('Starting artifact download with aria2c (up to 4 connections)...')
     result = subprocess.run(
         ['aria2c', '--no-conf', '--input-file=-', '--continue=true', '--auto-file-renaming=false',
          '--max-connection-per-server=4', '--split=4', '--min-split-size=8M',
@@ -80,11 +134,12 @@ def download(home):
     if result.returncode:
         raise RuntimeError(f'aria2 exited with status {result.returncode}. '
                            'Run this script again to request a fresh URL and resume.')
+    log('Verifying downloaded artifact size and SHA-256...')
     if not matches_artifact(partial, size, digest):
         raise RuntimeError(f'The downloaded file did not match the artifact size and SHA-256. '
                            f'Inspect or remove {partial} before retrying.')
-    partial.replace(destination)
-    print(f'Saved and verified {destination}')
+    log('SHA-256 verification successful.')
+    save_iso(partial, destination)
 
 
 def main():
@@ -104,7 +159,7 @@ def main():
         if error.cmd[0] == 'gh':
             sys.exit(f'GitHub CLI request failed. Check your login with gh auth status.\n{detail}')
         sys.exit(f'Could not request the artifact URL from GitHub.\n{detail}')
-    except (OSError, RuntimeError, ValueError, KeyError) as error:
+    except (OSError, RuntimeError, ValueError, KeyError, BadZipFile) as error:
         sys.exit(str(error))
     except KeyboardInterrupt:
         sys.exit('\nDownload interrupted. Run this script again to resume.')
