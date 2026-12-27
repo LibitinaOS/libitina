@@ -1,0 +1,142 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+import contextlib
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from test_cleanup import builder
+
+spec = importlib.util.spec_from_file_location(
+    'wise_installer', Path(builder.__file__).resolve().parents[1] / 'Wise/install.py')
+wise = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = wise
+spec.loader.exec_module(wise)
+
+
+class WiseTests(unittest.TestCase):
+    def test_iso_requires_wise_and_only_full_keeps_system_options(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / 'wise.iso'
+            base = ['BuildTool/main.py', '--_mount-namespace', 'iso', str(output)]
+            with patch.object(sys, 'argv', base), self.assertRaises(SystemExit) as error:
+                builder.main()
+            self.assertEqual(error.exception.code, 2)
+            for variant in ('wise', 'wise_full'):
+                with self.subTest(variant=variant), \
+                        patch.object(sys, 'argv', base + [
+                            '--variant', variant, '--rootless', '--recovery', '--holo',
+                            '--holo-autologin', '--debug', '--splash-hold', '5']), \
+                        patch.multiple(builder, require=Mock(), require_cross_emulation=Mock(),
+                                       check_build_storage=Mock(), finalize_output=Mock()), \
+                        patch.object(builder.os, 'geteuid', return_value=0), \
+                        patch.object(builder, 'build_wise_media') as build, \
+                        patch.object(builder, 'build_directory',
+                                     return_value=contextlib.nullcontext(Path(temp))):
+                    builder.main()
+                    _, args = build.call_args.args
+                    self.assertEqual(args.variant, variant)
+                    for flag in ('rootless', 'recovery', 'holo', 'holo_autologin', 'debug'):
+                        self.assertEqual(getattr(args, flag), variant == 'wise_full')
+                    self.assertEqual(args.splash_hold, 5 if variant == 'wise_full' else 0)
+
+    def test_iso_catalog_requires_hybrid_boot_entries(self):
+        efi = 'El Torito boot img :   2  UEFI  y none  0x0000  0x00  5760  100\n'
+        bios = 'El Torito boot img :   1  BIOS  y none  0x0000  0x00     4  200\n'
+        gpt = 'System area summary: MBR protective-msdos-label GPT\n'
+        hybrid = 'System area summary: MBR protective-msdos-label grub2-mbr GPT\n'
+        builder.validate_wise_iso(efi + gpt, 'arm64')
+        builder.validate_wise_iso(efi + bios + hybrid, 'amd64')
+        with self.assertRaisesRegex(RuntimeError, 'BIOS'):
+            builder.validate_wise_iso(efi + gpt, 'amd64')
+        with self.assertRaisesRegex(RuntimeError, 'USB partition table'):
+            builder.validate_wise_iso(efi, 'arm64')
+
+    def test_bundle_checksums_and_extracts_system_and_recovery(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            system = root / 'filesystem'
+            system.mkdir()
+            (system / 'sample').write_text('system payload')
+            archive = root / 'system.tar.gz'
+            builder.make_tarball(system, archive)
+            payload = root / 'recovery.squashfs'
+            payload.write_bytes(b'compressed filesystem placeholder')
+            recovery = root / 'recovery.tar.gz'
+            with tarfile.open(recovery, 'w:gz') as stream:
+                stream.add(payload, arcname=payload.name)
+            files = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                     for path in (archive, recovery)}
+            volumes = {
+                role: {'size': wise.MIB, 'uuid': '1234-ABCD',
+                       'partuuid': f'12345678-1234-1234-1234-{index:012d}'}
+                for index, role in enumerate(('fat', 'system', 'recovery', 'home'), 1)
+            }
+            manifest = root / 'libitina-info'
+            manifest.write_text(json.dumps({
+                'target_architecture': 'amd64', 'is_rootless': True, 'has_recovery': True,
+                'wise_bundle': {'version': 1, 'volumes': volumes, 'sha256': files}}))
+            work = root / 'work'
+            work.mkdir()
+            with wise.ImageSource(manifest).open(work) as (image, fingerprint):
+                self.assertEqual(image.system_archive, archive)
+                self.assertEqual(tuple(image.volumes), ('fat', 'system', 'recovery', 'home'))
+                self.assertEqual(Path(image.volumes['recovery'].node).read_bytes(), payload.read_bytes())
+                installed = root / 'installed'
+                installed.mkdir()
+                wise.extract_system(image.system_archive, installed)
+                self.assertEqual((installed / 'sample').read_text(), 'system payload')
+            with wise.ImageSource(archive).open(work, fingerprint):
+                pass
+            archive.write_bytes(b'changed archive')
+            with self.assertRaisesRegex(wise.InstallError, 'changed between reads'):
+                with wise.ImageSource(manifest).open(work, fingerprint):
+                    pass
+
+    def test_rootless_update_preserves_partition_table_home_and_efi(self):
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            system = wise.Volume('', '/dev/mock2', wise.MIB, '2222', '0022')
+            home = wise.Volume('', '/dev/mock4', wise.MIB, '4444', '0044')
+            recovery = wise.Volume('', '/dev/mock3', wise.MIB, '', '0033')
+            fat = wise.Volume('', '/dev/mock1', wise.MIB, '1111', '0011')
+            target = wise.UpdateTarget(system, home, recovery, fat)
+            layout = {'label': 'gpt', 'sectorsize': 512, 'partitions': [
+                {'node': volume.node, 'size': 2048, 'start': index * 2048, 'type': 'mock'}
+                for index, volume in enumerate((fat, system, recovery, home), 1)]}
+            identity = ('1:1', 128 * wise.MIB, '1')
+            image = wise.Image({
+                'system': system, 'home': home, 'recovery': recovery}, 'amd64', True,
+                work / 'system.tar.gz')
+            source = Mock()
+            source.open.side_effect = lambda *args: contextlib.nullcontext((image, 'fingerprint'))
+            stubs = dict(table=Mock(return_value=layout), disk_snapshot=Mock(return_value=identity),
+                         check_windows_source=Mock(), detect_update_target=Mock(return_value=(target, 'amd64')),
+                         check_architecture=Mock(), require=Mock(), show_recovery_space=Mock(),
+                         save_existing_boot=Mock(return_value=work / 'previous'),
+                         prepare_recovery=Mock(return_value=work / 'new-recovery'),
+                         verify_partition=Mock(), command=Mock(), extract_system=Mock(),
+                         mount=Mock(side_effect=lambda *args: contextlib.nullcontext(work)),
+                         configure_main=Mock(), build_boot_config=Mock(), copy_volume=Mock(),
+                         partition_command=Mock(), install_boot=Mock())
+            with patch.multiple(wise, **stubs):
+                with self.assertRaises(wise.InstallCancelled):
+                    wise.update_disk(source, '/dev/mock', identity, work, lambda plan: False)
+                wise.command.assert_not_called()
+                confirm = Mock(return_value=True)
+                wise.update_disk(source, '/dev/mock', identity, work, confirm)
+                plan, = confirm.call_args.args
+                self.assertEqual(wise.confirmation_action(plan), 'UPDATE')
+                self.assertEqual([part.role for part in plan.parts], ['system', 'recovery'])
+                wise.partition_command.assert_not_called()
+                wise.install_boot.assert_not_called()
+                wise.copy_volume.assert_called_once_with(work / 'new-recovery', recovery.node)
+                wise.command.assert_any_call('mkfs.ext4', '-F', '-L', 'DEBROOT', '-U',
+                                             system.uuid, system.node)
+                self.assertTrue(all(call.args[0] == system.node for call in wise.mount.call_args_list))
+                self.assertFalse(wise.configure_main.call_args.kwargs['write_recovery_env'])

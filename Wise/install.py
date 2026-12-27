@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Install a trusted Libitina BuildTool IMG from an Ubuntu live session."""
+"""Install a trusted Libitina BuildTool IMG or Wise archive bundle from a live session."""
 
 import argparse
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -65,6 +66,7 @@ class Image:
     volumes: dict
     arch: str
     rootless: bool
+    system_archive: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -88,6 +90,7 @@ class Plan:
     scheme: str
     replace: bool
     parts: list = field(default_factory=list)
+    update: bool = False
 
     def script(self):
         lines = [] if not self.replace else [f'label: {self.scheme}', 'unit: sectors', '']
@@ -293,6 +296,79 @@ def image_info(loop, work):
     return Image(volumes, arch, rootless)
 
 
+def bundled_image():
+    for medium in ('/run/live/medium', '/lib/live/mount/medium'):
+        manifest = Path(medium) / 'wise/libitina-info'
+        if manifest.is_file():
+            return manifest
+    return None
+
+
+def read_bundle(path, work, *, verify, source_root=None):
+    def member(name):
+        filename = path.with_name(name).resolve(strict=True)
+        if source_root is not None and not filename.is_relative_to(source_root):
+            raise InstallError('Bundle members must stay inside the Windows source partition')
+        if not filename.is_file():
+            raise InstallError(f'Expected a regular bundle file at {filename}')
+        return filename
+
+    manifest = member('libitina-info')
+    metadata = json.loads(manifest.read_text())
+    bundle = metadata.get('wise_bundle', {})
+    if bundle.get('version') != 1:
+        raise InstallError('Expected a BuildTool Wise bundle with its libitina-info manifest')
+    arch = metadata['target_architecture']
+    rootless = metadata['is_rootless']
+    recovery = metadata['has_recovery']
+    if arch not in GRUB_TARGETS or type(rootless) is not bool or type(recovery) is not bool:
+        raise InstallError('Invalid architecture or layout in the Wise bundle manifest')
+    roles = ('fat', 'system', 'recovery', 'home') if recovery else ('fat', 'system', 'home')
+    volumes = {}
+    for role in roles:
+        spec = bundle['volumes'][role]
+        size = spec['size']
+        if type(size) is not int or size < MIB or size % 512:
+            raise InstallError(f'Invalid {role} partition size in the Wise bundle')
+        fsuuid = spec['uuid']
+        if role != 'recovery' and not re.fullmatch(r'[a-fA-F0-9-]+', fsuuid):
+            raise InstallError(f'Invalid {role} filesystem UUID in the Wise bundle')
+        partuuid = str(uuid.UUID(spec['partuuid']))
+        volumes[role] = Volume(role, '', size, fsuuid, partuuid)
+    archive = member('system.tar.gz')
+    files = [archive, member('recovery.tar.gz')] if recovery else [archive]
+    fingerprints = []
+    for filename in files:
+        info = filename.stat()
+        if not stat.S_ISREG(info.st_mode):
+            raise InstallError(f'Expected a regular archive at {filename}')
+        fingerprints.append((info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+        if verify:
+            report(f'Checking {filename.name}…', flush=True)
+            with filename.open('rb') as stream:
+                digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+            if digest != bundle['sha256'][filename.name]:
+                raise InstallError(f'{filename.name} does not match the Wise bundle manifest')
+    if recovery:
+        squashfs = work / 'bundle-recovery.squashfs'
+        if verify:
+            with squashfs.open('xb') as output:
+                result = subprocess.run(
+                    ['tar', '-xOzf', str(files[1]), '--occurrence=1', 'recovery.squashfs'],
+                    stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.PIPE, check=False)
+            if result.returncode or not 0 < squashfs.stat().st_size <= volumes['recovery'].size:
+                raise InstallError('Could not read the RecoveryOS filesystem from recovery.tar.gz')
+        previous = volumes['recovery']
+        volumes['recovery'] = Volume('recovery', str(squashfs), previous.size, '', previous.partuuid)
+    return Image(volumes, arch, rootless, archive), (metadata, tuple(fingerprints))
+
+
+def extract_system(archive, root):
+    report('Extracting the LibitinaOS system archive…', flush=True)
+    command('tar', '--extract', '--gzip', '--file', archive, '--directory', root,
+            '--numeric-owner', '--same-permissions', '--acls', '--xattrs', '--xattrs-include=*')
+
+
 @dataclass(frozen=True)
 class ImageSource:
     path: Path
@@ -302,13 +378,25 @@ class ImageSource:
     def open(self, work, expected=None):
         with ExitStack() as stack:
             path = self.path
+            source_root = None
             if self.windows_partition:
                 root = stack.enter_context(mount(
                     self.windows_partition, work / 'windows-source',
                     'ro,nodev,nosuid,noexec,norecover', filesystem='ntfs-3g'))
                 path = (root / path).resolve(strict=True)
-                if not path.is_relative_to(root.resolve()):
+                source_root = root.resolve()
+                if not path.is_relative_to(source_root):
                     raise InstallError('The image path must stay inside the Windows source partition')
+            if path.name == 'libitina-info' or path.name.endswith('.tar.gz'):
+                if path.name not in ('libitina-info', 'system.tar.gz'):
+                    raise InstallError('Choose the system.tar.gz or libitina-info from a Wise bundle')
+                require({'tar': 'tar', 'gzip': 'gzip'})
+                image, fingerprint = read_bundle(path, work, verify=expected is None,
+                                                 source_root=source_root)
+                if expected is not None and fingerprint != expected:
+                    raise InstallError('The archive bundle changed between reads')
+                yield image, fingerprint
+                return
             info = path.stat()
             if not stat.S_ISREG(info.st_mode):
                 raise InstallError('Select a regular raw BuildTool IMG file')
@@ -463,18 +551,22 @@ def existing_boot(disk, layout, work):
     return ExistingBoot()
 
 
-def boot_target(image, mode):
+def check_architecture(image):
     machine = platform.machine()
     host = {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(machine, machine)
     if image.arch != host:
         raise InstallError(f'The image is {image.arch}, but this live session is {host}')
+
+
+def boot_target(image, mode):
+    check_architecture(image)
     if mode == 'bios':
         if image.arch != 'amd64':
             raise InstallError('BuildTool ARM64 images require UEFI')
         return 'i386-pc', ''
     firmware = Path('/sys/firmware/efi')
     if not firmware.is_dir():
-        raise InstallError('Boot the Ubuntu live USB in UEFI mode to register the UEFI bootloader')
+        raise InstallError('Boot the live media in UEFI mode to register the UEFI bootloader')
     if (firmware / 'fw_platform_size').read_text().strip() != '64':
         raise InstallError('BuildTool UEFI images require 64-bit firmware')
     require({'efibootmgr': 'efibootmgr'})
@@ -549,13 +641,20 @@ def remove_new_partitions(plan, original, identity):
 def planned_id(plan, original, part):
     if plan.scheme == 'gpt':
         return part.guid
-    return f'{original["id"][2:].lower()}-{part.number:02x}'
+    return dos_partuuid(original, part.number)
+
+
+def dos_partuuid(layout, number):
+    return f'{layout["id"][2:].lower()}-{number:02x}'
 
 
 def prepare_recovery(image, ids, work, partition_size):
     volume = image.volumes['recovery']
     squashfs = work / 'recovery.squashfs'
-    with mount(volume.node, work / 'recovery-source', 'ro,nodev,nosuid,noexec') as source:
+    options = 'ro,nodev,nosuid,noexec'
+    if image.system_archive is not None:
+        options += ',loop'
+    with mount(volume.node, work / 'recovery-source', options) as source:
         unit = source / NETWORK_UNIT
         if not unit.is_file():
             return None
@@ -590,6 +689,21 @@ def show_recovery_space(volume, work):
               f'{available} MiB free in {work.parent} for the rebuilt image.')
 
 
+def verify_partition(node, partuuid, size):
+    if not Path(node).is_block_device():
+        raise InstallError(f'The kernel did not expose the expected partition {node}')
+    actual = command('lsblk', '--nodeps', '--noheadings', '--output', 'PARTUUID',
+                     node, capture=True).stdout.strip()
+    if (actual.lower() != partuuid.lower()
+            or int(command('blockdev', '--getsize64', node, capture=True).stdout) != size):
+        raise InstallError(f'The kernel has an unexpected size or identity for {node}')
+
+
+def copy_volume(source, node):
+    command('dd', f'if={source}', f'of={node}', 'bs=8M', 'iflag=fullblock',
+            'conv=fsync', 'status=progress')
+
+
 def write_volumes(plan, entries, image, ids, recovery):
     devices = {}
     fsids = {}
@@ -598,22 +712,16 @@ def write_volumes(plan, entries, image, ids, recovery):
             continue
         role = part.role
         node = partition_node(plan.disk, part.number)
-        if not Path(node).is_block_device():
-            raise InstallError(f'The kernel did not expose the new partition {node}')
-        partuuid = command('lsblk', '--nodeps', '--noheadings', '--output', 'PARTUUID',
-                           node, capture=True).stdout.strip()
-        if (partuuid.lower() != ids[role].lower()
-                or int(command('blockdev', '--getsize64', node, capture=True).stdout)
-                != entries[node]['size'] * plan.sector):
-            raise InstallError(f'The kernel has an unexpected size or identity for {node}')
+        verify_partition(node, ids[role], entries[node]['size'] * plan.sector)
         report(f'Installing {role} on {node}', flush=True)
         command('wipefs', '--all', '--lock=yes', node)
         if role == 'fat':
             command('mkfs.vfat', '-F', '32', '-n', 'LIBITINA', node)
+        elif image.system_archive is not None and role in ('system', 'home'):
+            command('mkfs.ext4', '-F', '-L', 'DEBROOT' if role == 'system' else 'DEBHOME', node)
         else:
             source = recovery if role == 'recovery' and recovery else image.volumes[role].node
-            command('dd', f'if={source}', f'of={node}', 'bs=8M', 'iflag=fullblock',
-                    'conv=fsync', 'status=progress')
+            copy_volume(source, node)
             if role in ('system', 'home'):
                 fsck = command('e2fsck', '-f', '-p', node, check=False)
                 if fsck.returncode not in (0, 1):
@@ -647,7 +755,7 @@ def replace_refs(path, pairs):
     path.write_text(config)
 
 
-def configure_main(root, plan, image, ids, fsids, loader):
+def configure_main(root, plan, image, ids, fsids, loader, *, write_recovery_env=True):
     set_fstab(root, image, fsids)
     expand = root / 'etc/systemd/system/multi-user.target.wants/expand-home.service'
     expand.unlink(missing_ok=True)
@@ -664,9 +772,10 @@ def configure_main(root, plan, image, ids, fsids, loader):
         replace_refs(file, [(image.volumes['fat'].uuid, fsids['fat']),
                             (image.volumes['system'].uuid, fsids['system']),
                             (image.volumes['recovery'].partuuid, ids['recovery'])])
-        env = root / 'boot/efi' / RECOVERY_ENV
-        env.parent.mkdir(parents=True, exist_ok=True)
-        command('grub-editenv', env, 'create')
+        if write_recovery_env:
+            env = root / 'boot/efi' / RECOVERY_ENV
+            env.parent.mkdir(parents=True, exist_ok=True)
+            command('grub-editenv', env, 'create')
     overrides = root / 'etc/default/grub.d/99-bare-metal.cfg'
     overrides.write_text('GRUB_TIMEOUT_STYLE=menu\nGRUB_TIMEOUT=5\n'
                          'GRUB_DISABLE_OS_PROBER=true\n')
@@ -789,7 +898,10 @@ def run_install(source, disk, mode, *, work_dir, backup_dir, confirm, output=Non
     try:
         with lock_disk(identity), tempfile.TemporaryDirectory(
                 prefix='libitina-install-', dir=work_dir) as directory:
-            install_to_disk(source, disk, identity, mode, Path(directory), backup_dir, confirm)
+            if mode == 'update':
+                update_disk(source, disk, identity, Path(directory), confirm)
+            else:
+                install_to_disk(source, disk, identity, mode, Path(directory), backup_dir, confirm)
     finally:
         INSTALL_OUTPUT.reset(token)
 
@@ -862,14 +974,15 @@ def install_to_disk(source, disk, identity, action, work, backup_dir, confirm):
         if disk_snapshot(disk) != identity:
             raise InstallError('The target disk changed after partitioning')
         can_remove = not replace
-        with source.open(work, fingerprint) as (current_image, _):
+        with source.open(work, fingerprint) as (current_image, _), ExitStack() as stack:
             devices, fsids = write_volumes(plan, entries, current_image, ids, recovery)
-        with ExitStack() as stack:
             root = stack.enter_context(mount(devices['system'], work / 'installed'))
-            if 'fat' in devices:
-                stack.enter_context(mount(devices['fat'], root / 'boot/efi'))
             if not image.rootless:
                 stack.enter_context(mount(devices['home'], root / 'home'))
+            if current_image.system_archive is not None:
+                extract_system(current_image.system_archive, root)
+            if 'fat' in devices:
+                stack.enter_context(mount(devices['fat'], root / 'boot/efi'))
             configure_main(root, plan, image, ids, fsids, loader)
             build_boot_config(root, image)
             can_remove = False
@@ -891,8 +1004,191 @@ def install_to_disk(source, disk, identity, action, work, backup_dir, confirm):
     report(f'LibitinaOS installed on {disk}. Reboot and select it in the boot menu.')
 
 
+@dataclass(frozen=True)
+class UpdateTarget:
+    system: Volume
+    home: Volume
+    recovery: Volume | None
+    fat: Volume | None
+
+
+def detect_update_target(original, work):
+    entries = (original or {}).get('partitions', [])
+    sector = (original or {}).get('sectorsize', 512)
+    volumes = {}
+    probes = {}
+    for entry in entries:
+        node = entry['node']
+        probe = properties(node)
+        probes[node] = probe
+        partuuid = probe.get('PART_ENTRY_UUID') or entry.get('uuid')
+        if not partuuid and original['label'] == 'dos':
+            partuuid = dos_partuuid(original, number_of(node))
+        if partuuid:
+            volumes[partuuid.lower()] = Volume('', node, entry['size'] * sector,
+                                                probe.get('UUID', ''), partuuid.lower())
+    matches = []
+    for system in volumes.values():
+        probe = probes[system.node]
+        if probe.get('LABEL') != 'DEBROOT' or probe.get('TYPE') != 'ext4':
+            continue
+        with mount(system.node, work / 'inspect-update', 'ro,noload,nodev,nosuid,noexec') as root:
+            metadata = root / 'etc/libitina-info'
+            hook = root / 'etc/initramfs-tools/scripts/libitina-rootless'
+            if not metadata.is_file() or not hook.is_file():
+                continue
+            info = json.loads(metadata.read_text())
+            if info.get('is_rootless') is not True:
+                continue
+            home_ref = re.search(r"local_device_setup 'PARTUUID=([0-9a-fA-F-]+)'", hook.read_text())
+            home = volumes.get(home_ref[1].lower()) if home_ref else None
+            if home is None or home == system or probes[home.node].get('TYPE') != 'ext4':
+                raise InstallError('The rootless installation does not reference a home partition on this disk')
+            recovery = None
+            menu = root / 'etc/grub.d/41_recovery'
+            if info.get('has_recovery') or menu.is_file():
+                ref = re.search(r'root=PARTUUID=([0-9a-fA-F-]+)', menu.read_text())
+                recovery = volumes.get(ref[1].lower()) if ref else None
+                if recovery is None or probes[recovery.node].get('TYPE') != 'squashfs':
+                    raise InstallError('The installed RecoveryOS partition could not be verified')
+            fat = None
+            for line in (root / 'etc/fstab').read_text().splitlines():
+                fields = line.split()
+                if len(fields) < 2 or fields[1] != '/boot/efi':
+                    continue
+                key, _, value = fields[0].partition('=')
+                candidates = [v for v in volumes.values() if probes[v.node].get('TYPE') == 'vfat'
+                              and {'UUID': v.uuid, 'PARTUUID': v.partuuid,
+                                   'LABEL': probes[v.node].get('LABEL')}.get(key) == value]
+                if len(candidates) != 1:
+                    raise InstallError('The installed boot partition could not be verified')
+                fat = candidates[0]
+                break
+            if recovery and fat is None:
+                raise InstallError('The installed RecoveryOS boot environment could not be verified')
+            matches.append((UpdateTarget(system, home, recovery, fat), info.get('target_architecture')))
+    if len(matches) != 1:
+        raise InstallError('Select a disk containing exactly one detectable rootless LibitinaOS installation')
+    return matches[0]
+
+
+def update_plan(disk, original, target):
+    plan = Plan(disk, original['sectorsize'], original['label'], False, update=True)
+    entries = {entry['node']: entry for entry in original['partitions']}
+    for role, volume in (('system', target.system), ('recovery', target.recovery)):
+        if volume is not None:
+            entry = entries[volume.node]
+            plan.parts.append(Allocation(role, number_of(volume.node), entry['start'],
+                                         entry['size'], entry['type'], volume.partuuid))
+    return plan
+
+
+def save_existing_boot(target, work):
+    saved = work / 'previous-boot'
+    saved.mkdir()
+    with mount(target.system.node, work / 'inspect-update', 'ro,noload,nodev,nosuid,noexec') as root:
+        for relative in ('boot/grub', 'etc/grub.d/42_libitina_windows'):
+            path = root / relative
+            if path.exists():
+                destination = saved / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                command('cp', '-a', path, destination)
+    return saved
+
+
+def update_disk(source, disk, identity, work, confirm):
+    original = table(disk)
+    check_windows_source(source, original, False)
+    target, arch = detect_update_target(original, work)
+    plan = update_plan(disk, original, target)
+    ids = {'system': target.system.partuuid, 'home': target.home.partuuid}
+    fsids = {'system': target.system.uuid}
+    if target.fat:
+        fsids['fat'] = target.fat.uuid
+    if target.recovery:
+        ids['recovery'] = target.recovery.partuuid
+    with source.open(work) as (image, fingerprint):
+        check_architecture(image)
+        if not image.rootless or image.arch != arch:
+            raise InstallError('An update requires a rootless image for the installed architecture')
+        if bool(target.recovery) != ('recovery' in image.volumes):
+            raise InstallError('The update source and target must have the same RecoveryOS layout')
+        if image.volumes['system'].size > target.system.size:
+            raise InstallError('The update system image exceeds the existing system partition')
+        if target.recovery:
+            require({'unsquashfs': 'squashfs-tools', 'mksquashfs': 'squashfs-tools'})
+            show_recovery_space(image.volumes['recovery'], work)
+        if image.system_archive is None:
+            require({'resize2fs': 'e2fsprogs'})
+        report(f'Update the rootless installation on {disk}.')
+        for part in plan.parts:
+            report(f'  {partition_node(disk, part.number)}  {part.role}')
+        report(f'Preserve the existing home partition at {target.home.node} and keep the bootloader.')
+    if disk_snapshot(disk) != identity or table(disk) != original:
+        raise InstallError('The target disk or its partition table changed while preparing the update')
+    if confirm is None:
+        return
+    if not confirm(plan):
+        raise InstallCancelled('Update cancelled')
+    if disk_snapshot(disk) != identity or table(disk) != original:
+        raise InstallError('The target disk or its partition table changed after confirmation')
+    if detect_update_target(original, work) != (target, arch):
+        raise InstallError('The installed rootless layout changed after confirmation')
+    saved = save_existing_boot(target, work)
+    recovery = None
+    if target.recovery:
+        with source.open(work, fingerprint) as (current, _):
+            recovery = prepare_recovery(current, ids, work, target.recovery.size)
+            if recovery is None and current.volumes['recovery'].size > target.recovery.size:
+                raise InstallError('The update RecoveryOS exceeds the existing recovery partition')
+    if disk_snapshot(disk) != identity or table(disk) != original:
+        raise InstallError('The target disk or its partition table changed before the update')
+    changed = False
+    try:
+        with source.open(work, fingerprint) as (current, _):
+            node = target.system.node
+            verify_partition(node, target.system.partuuid, target.system.size)
+            changed = True
+            report(f'Updating the system on {node}', flush=True)
+            if current.system_archive is None:
+                copy_volume(current.volumes['system'].node, node)
+                fsck = command('e2fsck', '-f', '-p', node, check=False)
+                if fsck.returncode not in (0, 1):
+                    raise InstallError(f'e2fsck could not verify {node}')
+                command('tune2fs', '-U', target.system.uuid, node)
+                command('resize2fs', node)
+            else:
+                command('mkfs.ext4', '-F', '-L', 'DEBROOT', '-U', target.system.uuid, node)
+                with mount(node, work / 'updated-system') as root:
+                    extract_system(current.system_archive, root)
+        with mount(node, work / 'updated-system') as root:
+            configure_main(root, plan, image, ids, fsids, ExistingBoot(), write_recovery_env=False)
+            if (saved / 'boot/grub').is_dir():
+                command('cp', '-a', f'{saved / "boot/grub"}/.', root / 'boot/grub')
+            windows_entry = saved / 'etc/grub.d/42_libitina_windows'
+            if windows_entry.is_file():
+                command('cp', '-a', windows_entry, root / 'etc/grub.d')
+            build_boot_config(root, image)
+        if target.recovery:
+            with source.open(work, fingerprint) as (current, _):
+                verify_partition(target.recovery.node, target.recovery.partuuid, target.recovery.size)
+                report(f'Updating RecoveryOS on {target.recovery.node}', flush=True)
+                copy_volume(recovery or current.volumes['recovery'].node, target.recovery.node)
+        command('sync')
+    except (InstallError, OSError, ValueError, KeyError, KeyboardInterrupt):
+        if changed:
+            report('The update stopped after writing began. The system may need repair from Wise media.',
+                   error=True)
+        raise
+    report(f'LibitinaOS updated on {disk}. The existing home partition was preserved.')
+
+
+def confirmation_action(plan):
+    return 'UPDATE' if plan.update else 'REPLACE' if plan.replace else 'INSTALL'
+
+
 def confirm_terminal(plan):
-    confirmation = f'{"REPLACE" if plan.replace else "INSTALL"} {plan.disk}'
+    confirmation = f'{confirmation_action(plan)} {plan.disk}'
     return input(f'Enter {confirmation} to continue: ').strip() == confirmation
 
 
@@ -914,15 +1210,15 @@ def require_install_tools():
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__,
-        epilog=('Run with sudo. Free-space mode uses contiguous unallocated space and keeps '
+        epilog=('Run as root. Free-space mode uses contiguous unallocated space and keeps '
                 'existing partitions. Use a persistent external directory for --backup-dir '
                 'if you need the backups after leaving the live session.'))
-    parser.add_argument('--image', help='path to a BuildTool .img file, relative to the partition '
+    parser.add_argument('--image', help='BuildTool IMG or Wise bundle manifest/system.tar.gz, relative to the partition '
                         'root when using --windows-source')
     parser.add_argument('--windows-source', metavar='PARTITION',
                         help='read the IMG from an existing NTFS partition on the target disk')
     parser.add_argument('--disk', help='whole target disk, such as /dev/sda')
-    parser.add_argument('--mode', choices=('free', 'replace'), help='installation mode')
+    parser.add_argument('--mode', choices=('free', 'replace', 'update'), help='installation or rootless update mode')
     parser.add_argument('--dry-run', action='store_true', help='inspect the image and preview the disk plan')
     parser.add_argument('--work-dir', type=Path, default=Path('/var/tmp'),
                         help='scratch space for the compressed RecoveryOS rebuild, default /var/tmp')
@@ -931,17 +1227,19 @@ def main():
     parser.add_argument('--mount-namespace', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     if os.geteuid() != 0:
-        parser.exit(1, 'Run this installer with sudo from an Ubuntu live session.\n')
+        parser.exit(1, 'Run this installer as root from a live session.\n')
     try:
         require_install_tools()
         if not args.mount_namespace:
             enter_mount_namespace(__file__)
-        prompt = ('Path to the .img relative to the Windows partition root: ' if args.windows_source
-                  else 'Path to the trusted BuildTool .img: ')
-        source = image_source(args.image or input(prompt), args.windows_source)
+        prompt = ('Path to the image or bundle relative to the Windows partition root: '
+                  if args.windows_source else 'Path to the trusted BuildTool IMG or Wise bundle: ')
+        detected = bundled_image() if not args.image and not args.windows_source else None
+        source = image_source(args.image or (str(detected) if detected else input(prompt)),
+                              args.windows_source)
         disk = args.disk or choose_disk()
         mode = args.mode or ('free' if source.windows_partition else
-                             input('Choose free space [f] or replace disk [r]: ').strip().lower())
+                             input('Choose free space [f], replace disk [r], or update: ').strip().lower())
         run_install(source, disk, mode, work_dir=args.work_dir, backup_dir=args.backup_dir,
                     confirm=None if args.dry_run else confirm_terminal)
     except (InstallError, OSError, ValueError, KeyError, EOFError, KeyboardInterrupt) as error:

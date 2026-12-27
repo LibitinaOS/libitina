@@ -193,3 +193,47 @@ included kernel and initramfs with `root=PARTUUID=<partition-uuid> rootfstype=sq
 RecoveryOS uses the configured hostname and opens Foot in a root labwc
 session. Its SquashFS base is read-only. The live root is writable through a
 RAM-backed overlay, so changes made there disappear on reboot.
+
+## Wise installer media
+
+Use `--variant wise` for a RecoveryOS-based live installer. It boots directly
+into Wise and lets you select an installation source. Options for the installed
+system, such as `--rootless`, `--holo`, `--recovery`, and `--root-size`, are
+ignored for this variant. Architecture, Debian release, mirror, and build
+storage settings still apply.
+
+Use `--variant wise_full` to include an offline LibitinaOS payload. The same
+options as a regular disk build configure the installed system. For example,
+`--recovery` includes RecoveryOS in the installed system, and `--size` and
+`--root-size` set the target layout rather than the size of the installer
+media. BuildTool stages a system disk in the work directory, so allow enough
+scratch space for both the staging disk and the compressed media.
+
+```sh
+sudo python3 BuildTool/main.py iso ./wise-amd64.iso --variant wise
+sudo python3 BuildTool/main.py iso ./wise-full-amd64.iso --variant wise_full --rootless --recovery
+sudo python3 BuildTool/main.py img ./wise-full-arm64.img --variant wise_full --arch arm64
+```
+
+Only Wise variants support `iso`. The ISO is a hybrid disk image produced by
+GRUB and xorriso. On amd64 it supports legacy BIOS and 64-bit UEFI. On arm64 it
+supports UEFI. Use a raw image writer such as balenaEtcher, Rufus in DD mode, or
+`dd` to write the ISO to a USB drive. The resulting USB replaces the drive's
+existing contents. The unsigned loader requires Secure Boot to be disabled.
+Wise `img` and `qcow2` outputs use UEFI.
+
+Wise automatically finds `wise/libitina-info` on its live medium. The manifest
+describes the target partition layout and contains checksums for
+`system.tar.gz` and, when included, `recovery.tar.gz`. Keep these files together
+when copying the bundle to another device. You can select either
+`libitina-info` or `system.tar.gz` from the bundle. Wise also accepts the
+existing BuildTool raw installation IMGs.
+
+To update an existing rootless installation, boot Wise, select a rootless
+source for the same architecture and RecoveryOS layout, and choose **Update an
+existing rootless installation**. Wise verifies the existing partitions before
+offering an update. It rewrites the system and any RecoveryOS partition and
+preserves the home partition, including its persistent overlay. Files already
+present in that overlay continue to take precedence over the updated base.
+The target disk must be unmounted. In the CLI, select the same operation with
+`Wise/install.py --mode update`.

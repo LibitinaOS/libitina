@@ -16,7 +16,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-"""Build Debian rootfs tarballs, expandable raw images, or sparse 20-GiB QCOW2 disks.
+"""Build LibitinaOS rootfs archives, disk images, and bootable Wise installer media.
 
 Linux amd64/arm64 host, root privileges, Debian amd64/arm64 guest, UEFI boot.
 Cross builds require QEMU user emulation registered with binfmt_misc (F flag).
@@ -121,7 +121,9 @@ def install_libitina(root, output):
     def ignore(directory, names):
         # Avoid copying build artifacts or recursing into a rootfs inside the repo.
         return [name for name in names
-                if name in {'.git', '__pycache__'}
+                if name in {'.git', '.agents', '.aws', '.codex', '__pycache__'}
+                or (Path(directory) == source / 'BuildTool'
+                    and Path(name).suffix in {'.img', '.iso', '.qcow2', '.fd'})
                 or Path(directory) / name == output
                 or Path(directory) / name == root
                 or Path(directory) / name in root.parents]
@@ -719,7 +721,8 @@ exit "$status"
 ''', 0o755)
 
 
-def build_recovery(work, args, *, system_root=None, system_partuuid=None, home_partuuid=None):
+def build_recovery(work, args, *, system_root=None, system_partuuid=None, home_partuuid=None,
+                   wise_media=False):
     root = work / 'recovery-root'
     root.mkdir()
     artifacts = work / 'recovery'
@@ -730,12 +733,13 @@ def build_recovery(work, args, *, system_root=None, system_partuuid=None, home_p
         run('cp', '-a', f'{root}/.', system_root)
     if system_partuuid is not None:
         install_recovery_network_import(root, system_partuuid, home_partuuid)
-    install_build_metadata(root, args, 'recovery')
+    install_build_metadata(root, args, args.variant if wise_media else 'recovery')
     install_velocity(root)
     debug = getattr(args, 'debug', False)
     write(root, '/etc/fstab', '')
     write(root, '/etc/initramfs-tools/modules', 'squashfs\noverlay\n')
-    write(root, '/etc/initramfs-tools/scripts/local-bottom/recovery-overlay', '''#!/bin/sh
+    if not wise_media:
+        write(root, '/etc/initramfs-tools/scripts/local-bottom/recovery-overlay', '''#!/bin/sh
 case "${1:-}" in
     prereqs) exit 0 ;;
 esac
@@ -756,7 +760,8 @@ if ! setup_overlay; then
     exit 1
 fi
 ''', 0o755)
-    write(root, '/etc/systemd/system/recovery-desktop.service', '''[Unit]
+    desktop = '/usr/local/bin/wise' if wise_media else '/usr/bin/foot'
+    write(root, '/etc/systemd/system/recovery-desktop.service', f'''[Unit]
 Description=RecoveryOS desktop
 After=systemd-user-sessions.service
 Conflicts=getty@tty1.service
@@ -767,7 +772,7 @@ WorkingDirectory=/root
 RuntimeDirectory=recovery-desktop
 RuntimeDirectoryMode=0700
 Environment=HOME=/root XDG_RUNTIME_DIR=/run/recovery-desktop LIBSEAT_BACKEND=seatd
-ExecStart=/usr/bin/seatd-launch -- /usr/bin/dbus-run-session -- /usr/bin/labwc -s /usr/bin/foot
+ExecStart=/usr/bin/seatd-launch -- /usr/bin/dbus-run-session -- /usr/bin/labwc -s {desktop}
 StandardInput=tty
 TTYPath=/dev/tty1
 TTYReset=yes
@@ -778,13 +783,30 @@ RestartSec=2
 [Install]
 WantedBy=graphical.target
 ''')
+    wise_packages = []
+    if wise_media:
+        wise_packages = ['live-boot', 'live-boot-initramfs-tools', 'busybox', 'python3-gi',
+                         'gir1.2-gtk-3.0', 'fdisk', 'mount', 'util-linux', 'dosfstools',
+                         'e2fsprogs', 'parted', 'ntfs-3g', 'squashfs-tools', 'tar', 'gzip',
+                         'efibootmgr', 'grub-common', 'grub2-common', f'grub-efi-{args.arch}-bin']
+        if args.arch == 'amd64':
+            wise_packages.append('grub-pc-bin')
+        if args.format == 'iso':
+            wise_packages += ['xorriso', 'mtools']
+        wise = Path(__file__).resolve().parents[1] / 'Wise'
+        for script in ('gui.py', 'gui_worker.py', 'install.py'):
+            write(root, f'/usr/lib/wise/{script}', (wise / script).read_text(encoding='utf-8'))
+        write(root, '/usr/local/bin/wise',
+              '#!/bin/sh\nexec /usr/bin/python3 /usr/lib/wise/gui.py "$@"\n', 0o755)
     with chroot_mounts(root), inhibit_services(root):
         run('chroot', root, 'apt-get', 'update')
         run('chroot', root, 'apt-get', 'install', '-y', '--no-install-recommends',
             'systemd-sysv', 'udev', 'dbus', 'seatd', 'labwc', 'foot', 'fonts-dejavu',
             'libgl1-mesa-dri', 'initramfs-tools', 'python3', 'network-manager',
             'wpasupplicant', f'linux-image-{args.arch}',
-            *(['openssh-server'] if debug else []))
+            *(['openssh-server'] if debug else []), *wise_packages)
+        if wise_media:
+            run('chroot', root, 'update-initramfs', '-u', '-k', 'all')
         if debug:
             configure_guest_authentication(root, args)
             run('chroot', root, 'systemctl', 'enable', 'ssh')
@@ -796,7 +818,7 @@ WantedBy=graphical.target
         run('chroot', root, 'apt-get', 'clean')
         denura = Path(__file__).resolve().parents[1] / 'DeNura/main.py'
         run('chroot', root, '/usr/bin/python3', '-', input=denura.read_text(encoding='utf-8'))
-    write(root, '/etc/issue', 'Libitina RecoveryOS\n')
+    write(root, '/etc/issue', 'Wise\n' if wise_media else 'Libitina RecoveryOS\n')
     write(root, '/etc/machine-id', '')
     if debug:
         regenerate_ssh_host_keys(root)
@@ -1085,6 +1107,148 @@ def build_disk(root, args, raw, expand):
         run('losetup', '-d', loop)
 
 
+@contextlib.contextmanager
+def disk_partitions(path, count, *, readonly=False):
+    options = ['--read-only'] if readonly else []
+    loop = run('losetup', '--find', '--show', '--partscan', *options, path,
+               capture=True).stdout.strip()
+    try:
+        run('udevadm', 'settle')
+        parts = [Path(f'{loop}p{i}') for i in range(1, count + 1)]
+        if not all(part.is_block_device() for part in parts):
+            raise RuntimeError(f'Loop partitions not found on {loop}')
+        yield parts
+    finally:
+        run('losetup', '-d', loop)
+
+
+def export_wise_bundle(work, media, args):
+    work.mkdir()
+    root = work / 'root'
+    root.mkdir()
+    disk = work / 'system.img'
+    build_disk(root, args, disk, expand=False)
+    bundle = media / 'wise'
+    bundle.mkdir()
+    roles = ['fat', 'system', 'recovery', 'home'] if args.recovery else ['fat', 'system', 'home']
+    with disk_partitions(disk, len(roles), readonly=True) as parts:
+        volumes = {}
+        for role, part in zip(roles, parts):
+            volumes[role] = {
+                'size': int(run('blockdev', '--getsize64', part, capture=True).stdout),
+                'uuid': (run('blkid', '-s', 'UUID', '-o', 'value', part, capture=True)
+                         .stdout.strip() if role != 'recovery' else ''),
+                'partuuid': run('blkid', '-s', 'PARTUUID', '-o', 'value', part,
+                                capture=True).stdout.strip().lower(),
+            }
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mounted(parts[1], root, '-o', 'ro,noload'))
+            if not args.rootless:
+                stack.enter_context(mounted(parts[-1], root / 'home', '-o', 'ro,noload'))
+            metadata = json.loads((root / 'etc/libitina-info').read_text())
+            make_tarball(root, bundle / 'system.tar.gz')
+    disk.unlink()
+    if args.recovery:
+        recovery = work / 'recovery'
+        with (bundle / 'recovery.tar.gz').open('xb') as archive:
+            run('tar', '--create', '--gzip', '--file=-', '--directory', recovery,
+                'recovery.squashfs', stdout=archive)
+    files = {}
+    for archive in sorted(bundle.glob('*.tar.gz')):
+        with archive.open('rb') as source:
+            files[archive.name] = hashlib.file_digest(source, 'sha256').hexdigest()
+    metadata['wise_bundle'] = {'version': 1, 'volumes': volumes, 'sha256': files}
+    write(bundle, '/libitina-info', json.dumps(metadata, indent=2) + '\n', 0o644)
+    shutil.rmtree(work)
+
+
+def build_wise_raw(root, media, raw, arch):
+    used = int(run('du', '--apparent-size', '--block-size=1', '--summarize', media,
+                   capture=True).stdout.split()[0])
+    media_mib = (used + MIB - 1) // MIB
+    media_mib += max(256, media_mib // 20)
+    with raw.open('xb') as output:
+        output.truncate((513 + media_mib + 1) * MIB)
+    try:
+        run('parted', '-s', raw, 'mklabel', 'gpt')
+        run('parted', '-s', raw, 'mkpart', 'ESP', 'fat32', '1MiB', '513MiB')
+        run('parted', '-s', raw, 'set', '1', 'esp', 'on')
+        run('parted', '-s', raw, 'mkpart', 'WISE', 'ext4', '513MiB', f'{513 + media_mib}MiB')
+        with disk_partitions(raw, 2) as (esp, partition):
+            run('mkfs.vfat', '-F', '32', '-n', 'WISEEFI', esp)
+            run('mkfs.ext4', '-F', '-L', 'LIBITINA_WISE', partition)
+            with mounted(partition, root / 'mnt/wise-media'), mounted(esp, root / 'mnt/wise-efi'):
+                run('cp', '-a', f'{media}/.', root / 'mnt/wise-media')
+                with chroot_mounts(root):
+                    run('chroot', root, 'grub-install', f'--target={TARGETS[arch]["grub"]}',
+                        '--efi-directory=/mnt/wise-efi', '--boot-directory=/mnt/wise-media/boot',
+                        '--removable', '--no-nvram')
+    except BaseException:
+        raw.unlink()
+        raise
+
+
+def validate_wise_iso(report, arch):
+    def boots(platform):
+        return re.search(rf'^El Torito boot img\s*:\s*\d+\s+{platform}\s+y\b', report,
+                         re.MULTILINE)
+
+    system_area = next((line for line in report.splitlines()
+                        if line.startswith('System area summary:')), '')
+    if not boots('UEFI') or 'GPT' not in system_area:
+        raise RuntimeError('Wise ISO lacks a bootable EFI entry or USB partition table')
+    if arch == 'amd64' and (not boots('BIOS') or 'grub2-mbr' not in system_area):
+        raise RuntimeError('Wise amd64 ISO lacks a bootable BIOS entry or GRUB USB boot code')
+
+
+def build_wise_media(work, args):
+    media = work / 'media'
+    if args.variant == 'wise_full':
+        export_wise_bundle(work / 'payload', media, args)
+    live = work / 'live-build'
+    live.mkdir()
+    # The installer environment is independent of options for the installed system.
+    live_args = argparse.Namespace(**vars(args))
+    live_args.hostname = 'wise'
+    live_args.rootless = live_args.recovery = live_args.debug = False
+    artifacts = build_recovery(live, live_args, wise_media=True)
+    root = live / 'recovery-root'
+    (media / 'live').mkdir(parents=True)
+    for source, name in [('vmlinuz', 'vmlinuz'), ('initrd.img', 'initrd.img'),
+                         ('recovery.squashfs', 'filesystem.squashfs')]:
+        (artifacts / source).rename(media / 'live' / name)
+    write(media, '/boot/grub/grub.cfg', """set default=0
+set timeout=3
+menuentry 'Wise installer' {
+    linux /live/vmlinuz boot=live live-media-path=/live
+    initrd /live/initrd.img
+}
+""")
+    if args.format == 'iso':
+        (work / 'iso-output').mkdir()
+        with mounted(media, root / 'mnt/wise-media', '--bind'), mounted(
+                work / 'iso-output', root / 'mnt/wise-output', '--bind'):
+            with chroot_mounts(root):
+                iso = '/mnt/wise-output/wise.iso'
+                run('chroot', root, 'grub-mkrescue', '-o', iso, '-volid', 'LIBITINA_WISE',
+                    '-iso-level', '3', '/mnt/wise-media')
+                catalog = run('chroot', root, 'xorriso', '-indev', iso, '-report_el_torito',
+                              'plain', '-report_system_area', 'plain', capture=True).stdout
+                validate_wise_iso(catalog, args.arch)
+        with (work / 'iso-output/wise.iso').open('rb') as image, args.output.open('xb') as output:
+            try:
+                shutil.copyfileobj(image, output)
+            except BaseException:
+                args.output.unlink()
+                raise
+    else:
+        raw = args.output if args.format == 'img' else work / 'wise.img'
+        build_wise_raw(root, media, raw, args.arch)
+        if args.format == 'qcow2':
+            run('qemu-img', 'convert', '-f', 'raw', '-O', 'qcow2',
+                '-o', 'compat=1.1', raw, args.output)
+
+
 def finalize_output(output):
     # sudo is needed for the build, but the host artifact belongs to its caller.
     uid = int(os.environ.get('SUDO_UID', os.getuid()))
@@ -1115,8 +1279,10 @@ def build_cmdline():
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('format', choices=['tar.gz', 'img', 'qcow2'])
+    parser.add_argument('format', choices=['tar.gz', 'img', 'qcow2', 'iso'])
     parser.add_argument('output', type=Path)
+    parser.add_argument('--variant', choices=('wise', 'wise_full'),
+                        help='build bootable Wise media, optionally including a LibitinaOS payload')
     parser.add_argument('--arch', choices=TARGETS, default='amd64',
                         help='guest architecture (default amd64); supports cross builds')
     parser.add_argument('--release', default='trixie')
@@ -1127,9 +1293,9 @@ def main():
     parser.add_argument('--root-size', type=int, default=10,
                         help='system partition size in GiB (default 10)')
     parser.add_argument('--recovery', action='store_true',
-                        help='build a RecoveryOS tarball or add a bootable recovery partition to a disk')
+                        help='build a RecoveryOS tarball or include a bootable recovery partition in the installed system')
     parser.add_argument('--rootless', action='store_true',
-                        help='use a read-only system partition with a persistent /home-backed overlay (img and qcow2)')
+                        help='use a read-only system partition with a persistent /home-backed overlay')
     parser.add_argument('--holo', action='store_true',
                         help='preinstall Steam and add Holo gaming sessions for steamos')
     parser.add_argument('--holo-autologin', action='store_true',
@@ -1147,6 +1313,16 @@ def main():
     parser.add_argument('--_mount-namespace', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     is_archive = args.format == 'tar.gz'
+    is_wise = args.variant is not None
+    if args.format == 'iso' and not is_wise:
+        parser.error('iso requires --variant wise or --variant wise_full')
+    if is_wise and is_archive:
+        parser.error('Wise media requires iso, img or qcow2')
+    if args.variant == 'wise':
+        args.rootless = args.recovery = args.holo = args.holo_autologin = False
+        args.debug = False
+        args.splash_hold = 0
+        args.root_password = None
     if args.holo_autologin and not args.holo:
         parser.error('--holo-autologin requires --holo')
     if args.rootless and is_archive:
@@ -1170,21 +1346,25 @@ def main():
     if args.size is None:
         args.size = 20 if args.format == 'qcow2' else 16
     recovery_mib = RECOVERY_MIB if args.recovery else 0
-    if not is_archive and args.size * 1024 <= 513 + args.root_size * 1024 + recovery_mib + 512:
+    if not is_archive and args.variant != 'wise' and args.size * 1024 <= 513 + args.root_size * 1024 + recovery_mib + 512:
         extra = ' + 2 GiB for RecoveryOS' if args.recovery else ''
         parser.error(f'image too small: need ESP + root{extra} + at least 512 MiB for /home')
     commands = ['debootstrap', 'chroot', 'mount', 'umount', 'git', 'findmnt']
-    if is_archive:
+    if is_archive or args.variant == 'wise_full':
         commands += ['tar', 'gzip']
-    else:
+    if not is_archive and (args.format != 'iso' or args.variant == 'wise_full'):
         commands += ['parted', 'losetup', 'udevadm', 'mkfs.vfat', 'mkfs.ext4']
+    if args.variant == 'wise_full':
+        commands += ['blockdev']
+    if is_wise and args.format != 'iso':
+        commands += ['du', 'cp']
     if args.rootless:
         commands.append('sfdisk')
-    if not is_archive and (args.rootless or args.recovery):
+    if args.variant == 'wise_full' or (not is_archive and (args.rootless or args.recovery)):
         commands.append('blkid')
     if args.format == 'qcow2':
         commands.append('qemu-img')
-    if args.recovery:
+    if args.recovery or is_wise:
         commands.append('mksquashfs')
         if not is_archive:
             commands += ['cp', 'dd']
@@ -1202,22 +1382,29 @@ def main():
     check_build_storage(args.output.parent, args.force_tmp)
     print(f'Build storage: {work_dir.resolve()}', flush=True)
     with build_directory(work_dir) as temp:
-        root = Path(temp) / 'root'
-        root.mkdir()
-        if is_archive and args.recovery:
-            make_tarball(build_recovery(temp, args), args.output)
-        elif is_archive:
-            bootstrap(root, args)
-            install_guest(root, args, False)
-            make_tarball(root, args.output)
+        if is_wise:
+            build_wise_media(temp, args)
         else:
-            raw = args.output if args.format == 'img' else Path(temp) / 'disk.img'
-            build_disk(root, args, raw, args.format == 'img')
-            if args.format == 'qcow2':
-                run('qemu-img', 'convert', '-f', 'raw', '-O', 'qcow2',
-                    '-o', 'compat=1.1', raw, args.output)
+            build_standard_output(temp, args, is_archive)
     finalize_output(args.output)
     print(f'Created: {args.output}')
+
+
+def build_standard_output(temp, args, is_archive):
+    root = Path(temp) / 'root'
+    root.mkdir()
+    if is_archive and args.recovery:
+        make_tarball(build_recovery(temp, args), args.output)
+    elif is_archive:
+        bootstrap(root, args)
+        install_guest(root, args, False)
+        make_tarball(root, args.output)
+    else:
+        raw = args.output if args.format == 'img' else Path(temp) / 'disk.img'
+        build_disk(root, args, raw, args.format == 'img')
+        if args.format == 'qcow2':
+            run('qemu-img', 'convert', '-f', 'raw', '-O', 'qcow2',
+                '-o', 'compat=1.1', raw, args.output)
 
 
 if __name__ == '__main__':

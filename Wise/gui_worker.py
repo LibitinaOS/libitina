@@ -15,7 +15,7 @@ def send(event, **fields):
 
 
 def confirm(plan):
-    send('review', disk=plan.disk, replace=plan.replace)
+    send('review', disk=plan.disk, action=wise.confirmation_action(plan))
     return sys.stdin.readline().strip() == 'approve'
 
 

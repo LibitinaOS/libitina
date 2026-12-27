@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Install LibitinaOS from a trusted BuildTool IMG using GTK 3."""
+"""Install LibitinaOS from a trusted BuildTool IMG or Wise bundle using GTK 3."""
 
 import argparse
 import json
@@ -62,6 +62,9 @@ class InstallWizard(Gtk.Window):
         self.next.connect('clicked', self.go_next)
         nav.pack_start(self.next, False, False, 0)
         self.show_all()
+        bundled = wise.bundled_image()
+        if bundled is not None:
+            self.file.set_filename(str(bundled))
         self.show_page('source')
 
     def page(self, name, title):
@@ -85,17 +88,19 @@ class InstallWizard(Gtk.Window):
     def build_source_page(self):
         page = self.page('source', 'Choose the installation image')
         self.source_type = Gtk.ComboBoxText()
-        self.source_type.append('file', 'Image file')
-        self.source_type.append('windows', 'Image on a Windows partition')
+        self.source_type.append('file', 'Local image or archive bundle')
+        self.source_type.append('windows', 'Image or bundle on a Windows partition')
         self.source_type.set_active_id('file')
         self.field(page, 'Image _source', self.source_type)
-        self.file = Gtk.FileChooserButton(title='Choose a trusted BuildTool IMG',
+        self.file = Gtk.FileChooserButton(title='Choose a trusted BuildTool IMG or Wise bundle',
                                           action=Gtk.FileChooserAction.OPEN)
         images = Gtk.FileFilter()
-        images.set_name('BuildTool disk images')
+        images.set_name('BuildTool images and Wise bundles')
         images.add_pattern('*.[iI][mM][gG]')
+        images.add_pattern('system.tar.gz')
+        images.add_pattern('libitina-info')
         self.file.add_filter(images)
-        self.file_field = self.field(page, 'BuildTool _IMG', self.file)
+        self.file_field = self.field(page, 'BuildTool _image or bundle', self.file)
         self.windows_path = Gtk.Entry(placeholder_text='Users/Name/Downloads/libitina.img')
         self.windows_field = self.field(page, 'Image _path relative to the Windows partition',
                                         self.windows_path)
@@ -117,6 +122,7 @@ class InstallWizard(Gtk.Window):
         self.mode = Gtk.ComboBoxText()
         self.mode.append('free', 'Install into unallocated space')
         self.mode.append('replace', 'Erase disk and install')
+        self.mode.append('update', 'Update an existing rootless installation')
         self.mode.set_active_id('free')
         self.field(page, 'Installation _mode', self.mode)
         self.destination_notice = Gtk.Label(xalign=0, wrap=True)
@@ -217,12 +223,16 @@ class InstallWizard(Gtk.Window):
                 notice = 'Select the existing NTFS partition that contains the image.'
             elif self.mode.get_active_id() == 'replace':
                 notice = 'Installing in this mode erases every partition on the selected disk.'
+            elif self.mode.get_active_id() == 'update':
+                notice = 'Wise checks for an existing rootless installation and preserves its home partition.'
             else:
                 notice = 'Wise uses contiguous unallocated space and keeps existing partitions.'
             self.destination_notice.set_text(notice)
         else:
             step = 'Step 3 of 3'
-            label = 'Install' if self.running else 'Close'
+            label = 'Close'
+            if self.running:
+                label = 'Update' if self.confirmation.startswith('UPDATE ') else 'Install'
             ready = not self.running or (self.decision is not None
                                          and self.confirm_entry.get_text().strip() == self.confirmation)
             back = self.decision is not None or (not self.running and not self.approved)
@@ -258,7 +268,8 @@ class InstallWizard(Gtk.Window):
         elif self.decision is not None:
             if self.confirm_entry.get_text().strip() == self.confirmation:
                 self.approved = True
-                self.status.set_text('Installing LibitinaOS…')
+                self.status.set_text('Updating LibitinaOS…' if self.confirmation.startswith('UPDATE ')
+                                     else 'Installing LibitinaOS…')
                 self.spinner.start()
                 self.respond(True)
         elif not self.running:
@@ -272,6 +283,7 @@ class InstallWizard(Gtk.Window):
         mode = self.mode.get_active_id()
         self.running = True
         self.approved = False
+        self.confirmation = ''
         self.log_buffer.set_text('')
         self.status.set_text('Checking the partition plan…' if os.geteuid() == 0
                              else 'Waiting for authorization and checking the partition plan…')
@@ -305,7 +317,7 @@ class InstallWizard(Gtk.Window):
                             elif event['event'] == 'review':
                                 decision = Queue(maxsize=1)
                                 GLib.idle_add(self.show_confirmation, event['disk'],
-                                              event['replace'], decision)
+                                              event['action'], decision)
                                 process.stdin.write('approve\n' if decision.get() else 'cancel\n')
                                 process.stdin.flush()
                             elif event['event'] == 'result':
@@ -334,13 +346,14 @@ class InstallWizard(Gtk.Window):
                                .replace('\r', '\n') + '\n')
         self.log.scroll_mark_onscreen(self.log_end)
 
-    def show_confirmation(self, disk, replace, decision):
+    def show_confirmation(self, disk, action, decision):
         self.spinner.stop()
         self.decision = decision
-        action = 'REPLACE' if replace else 'INSTALL'
         self.confirmation = f'{action} {disk}'
-        if replace:
+        if action == 'REPLACE':
             message = f'All partitions on {disk} will be erased.'
+        elif action == 'UPDATE':
+            message = f'Only the system and any RecoveryOS partition on {disk} will be updated.'
         else:
             message = f'LibitinaOS will be installed in unallocated space on {disk}.'
         self.status.set_text(f'{message} Type {self.confirmation} to continue.')
@@ -360,8 +373,11 @@ class InstallWizard(Gtk.Window):
         if result == 'cancelled':
             self.show_page('destination')
             return
-        self.status.set_text('Installation complete. Reboot and select LibitinaOS in the boot menu.'
-                             if result == 'done' else 'Installation stopped. See the details below.')
+        if result == 'done':
+            action = 'Update' if self.confirmation.startswith('UPDATE ') else 'Installation'
+            self.status.set_text(f'{action} complete. Reboot and select LibitinaOS in the boot menu.')
+        else:
+            self.status.set_text('Wise stopped. See the details below.')
         self.update_navigation()
 
     def close_requested(self, *_):
