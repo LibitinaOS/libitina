@@ -46,6 +46,7 @@ class InstallWizard(Gtk.Window):
         header.set_show_close_button(True)
         self.set_titlebar(header)
         self.connect('delete-event', self.close_requested)
+        self.connect('key-press-event', self.on_key_press)
 
         layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.add(layout)
@@ -58,9 +59,11 @@ class InstallWizard(Gtk.Window):
         self.build_review_page()
         self.build_install_page()
 
-        layout.pack_start(Gtk.Separator(), False, False, 0)
+        self.footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        layout.pack_start(self.footer, False, False, 0)
+        self.footer.pack_start(Gtk.Separator(), False, False, 0)
         nav = Gtk.Box(spacing=8, border_width=12)
-        layout.pack_start(nav, False, False, 0)
+        self.footer.pack_start(nav, False, False, 0)
         self.step = Gtk.Label(xalign=0)
         nav.pack_start(self.step, True, True, 0)
         self.back = Gtk.Button(label='Back')
@@ -265,6 +268,9 @@ class InstallWizard(Gtk.Window):
     def update_navigation(self, *_):
         page = self.stack.get_visible_child_name()
         self.confirm_field.set_visible(self.decision is not None)
+        self.footer.set_visible(page != 'install')
+        if page == 'install':
+            return
         if page == 'source':
             label, step = 'Next', 'Step 1 of 4'
             ready = bool(self.windows_path.get_text().strip() if self.using_windows()
@@ -295,12 +301,7 @@ class InstallWizard(Gtk.Window):
             ready = not self.running or (self.decision is not None
                                          and self.confirm_entry.get_text().strip() == self.confirmation)
             back = self.decision is not None or not self.running
-        else:
-            label, step = 'Close', 'Step 4 of 4'
-            ready, back = not self.running, False
         self.step.set_text(step)
-        self.back.set_visible(page != 'install')
-        self.next.set_visible(page != 'install' or not self.running)
         self.back.set_sensitive(back)
         self.next.set_label(label)
         self.next.set_sensitive(ready)
@@ -445,13 +446,64 @@ class InstallWizard(Gtk.Window):
         elif result == 'done':
             action = 'Update' if self.confirmation.startswith('UPDATE ') else 'Installation'
             self.set_review_title(f'{action} complete')
-            self.status.set_text('Restart and select LibitinaOS in the boot menu.')
+            self.status.set_text('Press Esc to exit Wise, then restart and select LibitinaOS.')
             self.details_button.set_active(False)
         else:
             self.set_review_title('Wise stopped')
-            self.status.set_text('Review the details below for the error.')
+            self.status.set_text('Review the error below. Press Esc to exit Wise.')
             self.details_button.set_active(True)
         self.update_navigation()
+
+    def preview_install(self):
+        stages = iter((action, stage) for action in ('Install', 'Update')
+                      for stage in ('progress', 'details', 'failed', 'done'))
+        timer = None
+
+        def advance():
+            nonlocal timer
+            current = next(stages, None)
+            if current is None:
+                timer = None
+                return GLib.SOURCE_REMOVE
+            action, stage = current
+            self.confirmation = 'UPDATE preview' if action == 'Update' else ''
+            if stage == 'progress':
+                title = 'Updating LibitinaOS…' if action == 'Update' else 'Installing LibitinaOS…'
+                self.set_review_title(title)
+                self.status.set_text('Graphics test. Simulated progress. Press Esc to exit.')
+                self.log_buffer.set_text('')
+                self.append_output('Checking the partition plan… (simulated)')
+                self.details_button.set_active(False)
+                self.toggle_details()
+                self.set_busy(True)
+            elif stage == 'details':
+                self.append_output('Writing the system files… (simulated)')
+                self.details_button.set_active(True)
+            elif stage == 'failed':
+                self.append_output('Example write error (simulated)')
+                self.finish('failed')
+                self.status.set_text('Graphics test. Simulated failure. Press Esc to exit.')
+            else:
+                self.finish('done')
+                self.status.set_text('Graphics test. Simulated completion. Press Esc to exit.')
+            return GLib.SOURCE_CONTINUE
+
+        def stop(*_):
+            if timer is not None:
+                GLib.source_remove(timer)
+            self.set_busy(False)
+
+        self.show_page('install')
+        advance()
+        timer = GLib.timeout_add_seconds(4, advance)
+        self.connect('destroy', stop)
+
+    def on_key_press(self, _window, event):
+        if event.keyval != Gdk.KEY_Escape or self.stack.get_visible_child_name() != 'install':
+            return False
+        if not self.running:
+            self.close()
+        return True
 
     def close_requested(self, *_):
         if self.decision is not None:
@@ -465,6 +517,8 @@ def main():
                         help='scratch space for the RecoveryOS rebuild')
     parser.add_argument('--backup-dir', type=Path, default=Path('/var/tmp'),
                         help='parent directory for partition table backups')
+    parser.add_argument('--test-step-4', action='store_true',
+                        help='cycle through fullscreen install and update states without touching disks')
     args = parser.parse_args()
     if not Gtk.init_check([])[0]:
         message = 'Could not open a GTK display in this session.'
@@ -484,6 +538,8 @@ def main():
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
     window = InstallWizard(args.work_dir, args.backup_dir)
+    if args.test_step_4:
+        window.preview_install()
     window.connect('destroy', Gtk.main_quit)
     Gtk.main()
 
