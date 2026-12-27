@@ -1,3 +1,9 @@
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="512"
+  height="512"
+  viewBox="0 0 512 512"
+>
 <!--
 OpenWidgets - a desktop widget and news panel.
 Copyright (C) 2026 Pixel Prowler
@@ -16,13 +22,6 @@ GNU General Public License for more details.
 You should have received a copy of the GNU General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 -->
-
-<svg
-  xmlns="http://www.w3.org/2000/svg"
-  width="512"
-  height="512"
-  viewBox="0 0 512 512"
->
   <defs>
     <!-- background -->
     <linearGradient id="bgPink" x1="0%" y1="0%" x2="0%" y2="100%">
