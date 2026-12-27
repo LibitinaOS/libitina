@@ -64,7 +64,7 @@
         "id": "techcrunch",
         "name": "TechCrunch",
         "tagline": "Startup and technology news.",
-        "url": "https://techcrunch.com/feed/",
+        "url": "https://news.google.com/rss/search?q=site:techcrunch.com&hl=en-US&gl=US&ceid=US:en",
         "channels": [
           "Tech",
           "Business"
@@ -181,7 +181,7 @@
           "id": "cnn",
           "name": "CNN",
           "tagline": "US and world news.",
-          "url": "https://rss.cnn.com/rss/cnn_topstories.rss",
+          "url": "https://news.google.com/rss/search?q=when:24h+site:www.cnn.com+-intitle:sitemap+-site:cnn.com/business/calculators&hl=en-US&gl=US&ceid=US:en",
           "channels": [
             "US",
             "World",
@@ -201,7 +201,7 @@
           "id": "ap_top",
           "name": "AP News",
           "tagline": "Top headlines from The Associated Press.",
-          "url": "https://apnews.com/hub/ap-top-news?output=rss",
+          "url": "https://flipboard.com/@associatedpress/top-stories-u7govdf1z.rss",
           "channels": [
             "US",
             "World"

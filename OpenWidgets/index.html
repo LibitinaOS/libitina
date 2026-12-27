@@ -2812,7 +2812,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
                 const catsHtml = cats.length ? `<div class="feed-card-cats">${cats.map(c => `<span class="feed-card-cat">${esc(c)}</span>`).join('')}</div>` : '';
                 const media = s.thumb_url
                     ? `<div class="feed-card-media"><img src="${esc(s.thumb_url)}" alt="" /></div>`
-                    : `<div class="feed-card-media"></div>`;
+                    : '';
 
                 const el = document.createElement('div');
                 el.className = 'feed-card';
@@ -2829,6 +2829,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
                         ${catsHtml}
                     </div>
                 `;
+                const image = el.querySelector('.feed-card-media img');
+                if (image) {
+                    image.addEventListener('error', () => image.parentElement.remove(), { once: true });
+                }
                 feedGrid.appendChild(el);
             }
         }
@@ -4136,6 +4140,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
         const _oobeSteps = ['welcome', 'region', 'sources', 'location', 'units', 'done'];
         let _oobeStepIndex = 0;
+        const oobeDefaultHiddenSourceIds = ["techcrunch", "cnn"];
         let _oobeSelectedSourceIds = new Set();
         let _oobeAllSourceIds = [];
 
@@ -4194,7 +4199,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
                 await fetch('/api/userfeedconfig', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ region_language: String((oobeRegion && oobeRegion.value) || 'United States (English)'), hidden_sources: [] }),
+                    body: JSON.stringify({ region_language: String((oobeRegion && oobeRegion.value) || 'United States (English)'), hidden_sources: oobeDefaultHiddenSourceIds }),
                 });
             } catch (e) {}
 
@@ -4216,7 +4221,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
             oobeSourcesStatus.textContent = '';
             _oobeAllSourceIds = sources.map(s => (s && s.id ? String(s.id) : '')).filter(Boolean);
-            _oobeSelectedSourceIds = new Set(_oobeAllSourceIds);
+            _oobeSelectedSourceIds = new Set(_oobeAllSourceIds.filter(sid => !oobeDefaultHiddenSourceIds.includes(sid)));
 
             for (const s of sources) {
                 const sid = s && s.id ? String(s.id) : '';
@@ -4231,7 +4236,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
                 const cbWrap = document.createElement('div');
                 const cb = document.createElement('input');
                 cb.type = 'checkbox';
-                cb.checked = true;
+                cb.checked = _oobeSelectedSourceIds.has(sid);
                 cbWrap.appendChild(cb);
 
                 const meta = document.createElement('div');
@@ -4253,10 +4258,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
         async function _oobeComplete() {
             const regionLanguage = String((oobeRegion && oobeRegion.value) || 'United States (English)');
-            const hidden = [];
-            for (const sid of _oobeAllSourceIds) {
-                if (!_oobeSelectedSourceIds.has(sid)) hidden.push(sid);
-            }
+            const hidden = [...new Set([...oobeDefaultHiddenSourceIds, ..._oobeAllSourceIds])]
+                .filter(sid => !_oobeSelectedSourceIds.has(sid));
 
             const locationMode = _oobeLocationMode();
             const payload = {
@@ -4353,7 +4356,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
                     await fetch('/api/userfeedconfig', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ region_language: String((oobeRegion && oobeRegion.value) || ''), hidden_sources: [] }),
+                        body: JSON.stringify({ region_language: String((oobeRegion && oobeRegion.value) || ''), hidden_sources: oobeDefaultHiddenSourceIds }),
                     });
                 } catch (e) {}
             }

@@ -890,14 +890,22 @@ def _parse_rss(xml_bytes: bytes, *, publication: str, limit: int) -> list[dict]:
   for it in items[: max(0, int(limit))]:
     title = child_text(it, "title") or "Untitled"
     link = child_text(it, "link") or ""
+    if link.lower().startswith(("https://news.google.com/", "http://news.google.com/")):
+      source_name = child_text(it, "source")
+      headline, separator, suffix = title.rpartition(" - ")
+      if source_name and title == f"- {source_name}":
+        continue
+      if separator and suffix == source_name:
+        title = headline.rstrip()
     author_raw = child_text(it, "author") or child_text(it, "creator")
     author = extract_author(author_raw)
     published_at = parse_pubdate(child_text(it, "pubDate"))
 
     cats = []
     for c in find_children_local(it, "category"):
-      if c.text and c.text.strip():
-        cats.append(c.text.strip())
+      category = (c.text or "").strip()
+      if category and category.casefold() != "news":
+        cats.append(category)
 
     thumb_url = None
     thumb_elem = find_first_local(it, "thumbnail")
@@ -964,7 +972,7 @@ def _describe_fetch_error(source: dict, exc: Exception) -> str:
     if isinstance(r, socket.timeout):
       return f"{name} ({sid}): timed out"
     if isinstance(r, ssl.SSLError):
-      return f"{name} ({sid}): SSL error"
+      return f"{name} ({sid}): SSL errora"
     if isinstance(r, OSError) and getattr(r, "winerror", None):
       return f"{name} ({sid}): network error (WinError {int(r.winerror)})"
     if r:
@@ -1022,7 +1030,7 @@ def get_stories_cached(limit: int = 30, ttl_seconds: float = 10 * 60, *, force: 
 
   # User preferences (dummy single-user): hide sources + follow channels.
   hidden_sources: set[str] = set()
-  hs = ucfg.get("hidden_sources")
+  hs = ucfg.get("hidden_sources", ["techcrunch", "cnn"])
   if isinstance(hs, list):
     for it in hs:
       if isinstance(it, str) and it.strip():
@@ -1250,7 +1258,7 @@ def register(app, url_prefix: str):
     ucfg, _ucfg_mtime = _get_userfeed_config_cached()
 
     hidden_sources: set[str] = set()
-    hs = ucfg.get("hidden_sources")
+    hs = ucfg.get("hidden_sources", ["techcrunch", "cnn"])
     if isinstance(hs, list):
       for it in hs:
         if isinstance(it, str) and it.strip():

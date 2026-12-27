@@ -1752,7 +1752,7 @@ def userfeedconfig_api():
 
         hs = cfg.get("hidden_sources")
         if not isinstance(hs, list):
-            cfg["hidden_sources"] = []
+            cfg["hidden_sources"] = ["techcrunch", "cnn"]
         else:
             cfg["hidden_sources"] = [str(x).strip().lower() for x in hs if isinstance(x, str) and x.strip()]
 
@@ -1815,7 +1815,8 @@ def userfeedconfig_api():
     cfg["account"] = {"email": DUMMY_EMAIL, "provider": "[!] Account"}
     if region_language:
         cfg["region_language"] = region_language.strip()
-    cfg["hidden_sources"] = out_hidden
+    if hidden_sources is not None:
+        cfg["hidden_sources"] = out_hidden
     if followed_channels is not None:
         cfg["followed_channels"] = out_followed
 
@@ -1932,7 +1933,7 @@ def oobe_complete_api():
         "schema_version": 1,
         "account": {"email": DUMMY_EMAIL, "provider": "[!] Account"},
         "region_language": region_language,
-        "hidden_sources": out_hidden,
+        "hidden_sources": out_hidden if hidden_sources is not None else ["techcrunch", "cnn"],
         "followed_channels": [],
     }
     if not save_userfeed_config_file(userfeed_doc):

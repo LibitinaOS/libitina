@@ -1,0 +1,1 @@
+This widget is responsible for the news feed, there is currently duplicate code inside the main OpenWidgets server for a "Windows Central" feed that goes unused. 
