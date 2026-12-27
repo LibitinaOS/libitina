@@ -1129,7 +1129,7 @@ def export_wise_bundle(work, media, args):
     disk = work / 'system.img'
     build_disk(root, args, disk, expand=False)
     bundle = media / 'wise'
-    bundle.mkdir()
+    bundle.mkdir(parents=True)
     roles = ['fat', 'system', 'recovery', 'home'] if args.recovery else ['fat', 'system', 'home']
     with disk_partitions(disk, len(roles), readonly=True) as parts:
         volumes = {}

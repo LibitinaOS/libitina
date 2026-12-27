@@ -82,6 +82,7 @@ jobs:
             debian-archive-keyring debootstrap dosfstools e2fsprogs fdisk gzip parted qemu-utils squashfs-tools tar
 
       - name: Build image
+        id: build
         shell: bash
         env:
           RELEASE: ${{ matrix.release }}
@@ -107,8 +108,24 @@ jobs:
           if [[ "$DEBUG_BUILD" == true ]]; then
             flags+=(--debug)
           fi
-          sudo GITHUB_ACTIONS="$GITHUB_ACTIONS" python3 BuildTool/main.py "$FORMAT" "$RUNNER_TEMP/$ARTIFACT" \
-            --work-dir "$RUNNER_TEMP" --release "$RELEASE" --arch "$ARCH" "${flags[@]}"
+          log="$RUNNER_TEMP/$ARTIFACT.build.log"
+          if sudo GITHUB_ACTIONS="$GITHUB_ACTIONS" python3 BuildTool/main.py "$FORMAT" "$RUNNER_TEMP/$ARTIFACT" \
+            --work-dir "$RUNNER_TEMP" --release "$RELEASE" --arch "$ARCH" "${flags[@]}" >"$log" 2>&1; then
+            tail -n 15 "$log"
+          else
+            status=$?
+            tail -n 100 "$log"
+            exit "$status"
+          fi
+
+      - name: Upload failed build log
+        if: failure() && steps.build.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.ARTIFACT }}-build-log
+          path: ${{ runner.temp }}/${{ env.ARTIFACT }}.build.log
+          if-no-files-found: warn
+          overwrite: true
 
       - name: Upload image
         uses: actions/upload-artifact@v7

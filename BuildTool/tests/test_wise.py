@@ -130,6 +130,40 @@ class WiseTests(unittest.TestCase):
                 with wise.ImageSource(manifest).open(work, fingerprint):
                     pass
 
+    def test_export_wise_bundle_creates_media_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            media = work / 'media'
+            args = builder.argparse.Namespace(rootless=True, recovery=False)
+            parts = [work / role for role in ('fat', 'system', 'home')]
+            run = builder.run
+
+            def build_disk(root, args, disk, *, expand):
+                disk.touch()
+                builder.write(root, '/etc/libitina-info', json.dumps({
+                    'target_architecture': 'arm64', 'is_rootless': True, 'has_recovery': False}))
+
+            def probe(*argv, **kwargs):
+                command, *_ = argv
+                if command == 'blockdev':
+                    return Mock(stdout=str(wise.MIB))
+                if command == 'blkid':
+                    value = '1234-ABCD' if argv[2] == 'UUID' else str(wise.uuid.uuid4())
+                    return Mock(stdout=value)
+                return run(*argv, **kwargs)
+
+            with patch.object(builder, 'build_disk', side_effect=build_disk), \
+                    patch.object(builder, 'disk_partitions',
+                                 return_value=contextlib.nullcontext(parts)), \
+                    patch.object(builder, 'mounted', return_value=contextlib.nullcontext()), \
+                    patch.object(builder, 'run', side_effect=probe):
+                builder.export_wise_bundle(work / 'payload', media, args)
+
+            manifest = media / 'wise/libitina-info'
+            with wise.ImageSource(manifest).open(work) as (image, _):
+                self.assertEqual(image.system_archive, media / 'wise/system.tar.gz')
+                self.assertEqual(image.arch, 'arm64')
+
     def test_rootless_update_preserves_partition_table_home_and_efi(self):
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
