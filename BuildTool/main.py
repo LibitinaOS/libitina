@@ -324,7 +324,7 @@ def install_guest(root, args, bootable):
                 'sudo', 'openssh-server', 'lightdm',
                 'lightdm-gtk-greeter', 'xserver-xorg', 'locales', 'keyboard-configuration', 'zstd',
                 'gsettings-desktop-schemas', 'libglib2.0-bin', 'dconf-gsettings-backend',
-                'desktop-file-utils', 'fontconfig', *NETWORK_PACKAGES]
+                'desktop-file-utils', 'fontconfig', 'librsvg2-common', *NETWORK_PACKAGES]
     # Forum's WebKit typelib and Resonance's embedded GStreamer player.
     packages += ['gir1.2-webkit2-4.1', 'gir1.2-gstreamer-1.0', 'gir1.2-gst-plugins-base-1.0',
                  'python3-gst-1.0', 'gstreamer1.0-plugins-base', 'gstreamer1.0-plugins-good',
@@ -793,7 +793,7 @@ WantedBy=graphical.target
 ''')
     wise_packages = []
     if wise_media:
-        wise_packages = ['live-boot', 'live-boot-initramfs-tools', 'busybox', 'python3-gi',
+        wise_packages = ['live-boot', 'live-boot-initramfs-tools', 'busybox', 'python3-gi', 'librsvg2-common',
                          'gir1.2-gtk-3.0', 'gir1.2-handy-1', 'fdisk', 'mount', 'util-linux', 'dosfstools',
                          'e2fsprogs', 'parted', 'ntfs-3g', 'squashfs-tools', 'tar', 'gzip',
                          'efibootmgr', 'grub-common', 'grub2-common', f'grub-efi-{args.arch}-bin']
