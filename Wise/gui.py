@@ -224,7 +224,8 @@ class InstallWizard(Gtk.Window):
             elif self.mode.get_active_id() == 'replace':
                 notice = 'Installing in this mode erases every partition on the selected disk.'
             elif self.mode.get_active_id() == 'update':
-                notice = 'Wise checks for an existing rootless installation and preserves its home partition.'
+                notice = ('Wise keeps personal files and essential settings, and removes other '
+                          'changes from the system overlay.')
             else:
                 notice = 'Wise uses contiguous unallocated space and keeps existing partitions.'
             self.destination_notice.set_text(notice)
@@ -353,7 +354,8 @@ class InstallWizard(Gtk.Window):
         if action == 'REPLACE':
             message = f'All partitions on {disk} will be erased.'
         elif action == 'UPDATE':
-            message = f'Only the system and any RecoveryOS partition on {disk} will be updated.'
+            message = (f'Wise will update {disk} and reset its system overlay. Personal files '
+                       'and whitelisted settings will be kept.')
         else:
             message = f'LibitinaOS will be installed in unallocated space on {disk}.'
         self.status.set_text(f'{message} Type {self.confirmation} to continue.')

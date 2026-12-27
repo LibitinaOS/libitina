@@ -7,6 +7,11 @@ applications under `/usr/share/libitina/applications` with desktop entries in
 `/usr/share/applications`, available to every user. Application selection and
 shared backend files follow the application's existing installer.
 
+LibitinaOS images include Forum's WebKitGTK runtime and Resonance's GStreamer
+playback dependencies. BuildTool checks that both installed applications can
+import their runtime modules and that Resonance has its playback and video sink
+plugins before completing the build.
+
 Both bundled Deletescape UI GTK themes are installed globally in `/usr/share/themes`.
 The light `DeletescapeUi` theme is the default through GTK settings and GSettings.
 Skeleton home settings apply it to `defaultuser0` and accounts created by setup.
@@ -73,6 +78,20 @@ directory selection when `--work-dir` is omitted. The raw disk defaults to 16 Gi
 QCOW2 to 20 GiB, and the root partition to 10 GiB. Use `--size` to set the
 disk capacity in GiB for either image format. Allow space for both the raw
 staging image and final output during QCOW2 conversion.
+
+## Wi-Fi and Bluetooth
+
+LibitinaOS, RecoveryOS, and Wise images include Intel Wi-Fi firmware and BlueZ,
+including the Dell Bluetooth HID-to-HCI udev helper. This covers the
+Intel WiFi Link 5100 and 5300 options on the Latitude E6500.
+
+For the Dell Wireless 1397 or 1510, check the PCI ID with `lspci -nnk`. Cards
+using the `b43` driver need Debian's separate firmware installer. From the
+installed system, connect over Ethernet or USB tethering, then run
+`sudo apt update` and `sudo apt install firmware-b43-installer`. The package
+uses Debian's `contrib` archive and downloads the firmware for the detected
+card. Reboot after installation.
+[Debian Broadcom Wi-Fi guide](https://wiki.debian.org/bcm43xx)
 
 ## Holo gaming images
 
@@ -238,7 +257,10 @@ To update an existing rootless installation, boot Wise, select a rootless
 source for the same architecture and RecoveryOS layout, and choose **Update an
 existing rootless installation**. Wise verifies the existing partitions before
 offering an update. It rewrites the system and any RecoveryOS partition and
-preserves the home partition, including its persistent overlay. Files already
-present in that overlay continue to take precedence over the updated base.
+resets the writable system overlay stored alongside `/home`. Wise keeps
+personal files in `/home` and retains whitelisted overlay settings such as user
+accounts, LightDM and Belle setup state, NetworkManager connection profiles,
+hostname, machine identity, locale, keyboard, timezone, and SSH host keys.
+System-wide package changes and other overlay files are discarded.
 The target disk must be unmounted. In the CLI, select the same operation with
 `Wise/install.py --mode update`.

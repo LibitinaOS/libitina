@@ -164,7 +164,60 @@ class WiseTests(unittest.TestCase):
                 self.assertEqual(image.system_archive, media / 'wise/system.tar.gz')
                 self.assertEqual(image.arch, 'arm64')
 
-    def test_rootless_update_preserves_partition_table_home_and_efi(self):
+    def test_upgrade_overlay_keeps_login_and_network_settings_and_masks_completed_oobe(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            upper, previous, staged = (root / name for name in ('upper', 'previous', 'staged'))
+            for directory in (upper, previous, staged):
+                directory.mkdir()
+            retained = ('etc/passwd', 'etc/shadow', 'etc/hostname',
+                        'etc/NetworkManager/system-connections/wifi.nmconnection',
+                        'var/lib/AccountsService/users/test', 'var/lib/libitina/setup-complete')
+            dropped = ('usr/bin/custom-program', 'var/lib/dpkg/status',
+                       'etc/NetworkManager/dispatcher.d/custom')
+            for name in retained + dropped:
+                for directory in (upper, previous):
+                    builder.write(directory, name, 'preserved data', 0o600)
+            # Ignore old base defaults and symlinks that point outside a whitelisted subtree.
+            builder.write(previous, 'etc/lightdm/lightdm.conf.d/default.conf', 'old default')
+            outside = root / 'outside'
+            outside.mkdir()
+            builder.write(outside, 'machine-id', 'external data')
+            builder.write(outside, 'libitina-oobe', 'outside the overlay')
+            for directory in (upper, previous):
+                (directory / 'var/lib/dbus').symlink_to(outside)
+                (directory / 'etc/localtime').symlink_to('/usr/share/zoneinfo/UTC')
+                (directory / 'etc/sudoers.d').symlink_to(outside)
+            with patch.object(wise.os, 'mknod') as whiteout:
+                wise.copy_upgrade_overlay(upper, previous, staged)
+            for name in retained:
+                self.assertEqual((staged / name).read_text(), 'preserved data')
+                self.assertEqual((staged / name).stat().st_mode & 0o777, 0o600)
+            for name in (*dropped, 'var/lib/dbus', 'etc/lightdm/lightdm.conf.d/default.conf'):
+                self.assertFalse((staged / name).exists())
+            self.assertEqual((staged / 'etc/localtime').readlink(),
+                             Path('/usr/share/zoneinfo/UTC'))
+            self.assertEqual({call.args[0] for call in whiteout.call_args_list},
+                             {staged / name for name in wise.OOBE_PATHS})
+            self.assertFalse((staged / 'etc/sudoers.d').is_symlink())
+            self.assertEqual((outside / 'libitina-oobe').read_text(), 'outside the overlay')
+
+    def test_activating_clean_overlay_keeps_personal_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp)
+            staged = state / '.wise-overlay-test'
+            builder.write(state, 'home/user/document', 'personal')
+            builder.write(state, 'upper/usr/bin/obsolete', 'old')
+            builder.write(state, 'work/old-entry', 'old')
+            builder.write(staged, 'upper/etc/hostname', 'retained')
+            (staged / 'work').mkdir()
+            wise.activate_upgrade_overlay(state, staged)
+            self.assertEqual((state / 'home/user/document').read_text(), 'personal')
+            self.assertEqual((state / 'upper/etc/hostname').read_text(), 'retained')
+            self.assertFalse((state / 'upper/usr/bin/obsolete').exists())
+            self.assertEqual(list((state / 'work').iterdir()), [])
+
+    def test_rootless_update_preserves_partition_table_personal_files_and_efi(self):
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
             system = wise.Volume('', '/dev/mock2', wise.MIB, '2222', '0022')
@@ -188,12 +241,17 @@ class WiseTests(unittest.TestCase):
                          prepare_recovery=Mock(return_value=work / 'new-recovery'),
                          verify_partition=Mock(), command=Mock(), extract_system=Mock(),
                          mount=Mock(side_effect=lambda *args: contextlib.nullcontext(work)),
+                         stage_upgrade_overlay=Mock(
+                             side_effect=lambda *args: contextlib.nullcontext((work, work / 'stage'))),
+                         activate_upgrade_overlay=Mock(),
                          configure_main=Mock(), build_boot_config=Mock(), copy_volume=Mock(),
                          partition_command=Mock(), install_boot=Mock())
             with patch.multiple(wise, **stubs):
                 with self.assertRaises(wise.InstallCancelled):
                     wise.update_disk(source, '/dev/mock', identity, work, lambda plan: False)
                 wise.command.assert_not_called()
+                wise.stage_upgrade_overlay.assert_not_called()
+                wise.activate_upgrade_overlay.assert_not_called()
                 confirm = Mock(return_value=True)
                 wise.update_disk(source, '/dev/mock', identity, work, confirm)
                 plan, = confirm.call_args.args
@@ -202,6 +260,7 @@ class WiseTests(unittest.TestCase):
                 wise.partition_command.assert_not_called()
                 wise.install_boot.assert_not_called()
                 wise.copy_volume.assert_called_once_with(work / 'new-recovery', recovery.node)
+                wise.activate_upgrade_overlay.assert_called_once_with(work, work / 'stage')
                 wise.command.assert_any_call('mkfs.ext4', '-F', '-L', 'DEBROOT', '-U',
                                              system.uuid, system.node)
                 self.assertTrue(all(call.args[0] == system.node for call in wise.mount.call_args_list))

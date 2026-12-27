@@ -51,6 +51,10 @@ RECOVERY_ENTRY = 'libitina-recovery'
 RECOVERY_ENV = '/EFI/Libitina/recovery.env'
 ROOTLESS_HOME_TYPE = '5efce933-a09b-456d-9a5c-3885f4120fde'
 STEAM_CLIENT_BETA = 'steamdeck_publicbeta'
+NETWORK_PACKAGES = (
+    'network-manager', 'wpasupplicant', 'wireless-regdb', 'rfkill',
+    'firmware-iwlwifi', 'firmware-brcm80211', 'bluez', 'bluez-firmware',
+)
 TARGETS = {
     'amd64': {'grub': 'x86_64-efi', 'efi': 'BOOTX64.EFI', 'binfmt': 'qemu-x86_64'},
     'arm64': {'grub': 'arm64-efi', 'efi': 'BOOTAA64.EFI', 'binfmt': 'qemu-aarch64'},
@@ -153,7 +157,7 @@ def bootstrap_base(root, args):
 
 
 def configure_apt_sources(root, args, *, holo=False):
-    components = 'main contrib non-free-firmware' if holo else 'main'
+    components = 'main contrib non-free-firmware'
     sources = (f'deb {args.mirror} {args.release} {components}\n'
                f'deb {args.mirror} {args.release}-updates {components}\n'
                f'deb http://security.debian.org/debian-security {args.release}-security {components}\n')
@@ -317,10 +321,14 @@ def install_guest(root, args, bootable):
     holo = getattr(args, 'holo', False)
     debug = getattr(args, 'debug', False)
     packages = ['systemd-sysv', 'libpam-systemd', 'tzdata', 'dbus', 'ca-certificates', 'iproute2',
-                'network-manager', 'sudo', 'openssh-server', 'lightdm',
+                'sudo', 'openssh-server', 'lightdm',
                 'lightdm-gtk-greeter', 'xserver-xorg', 'locales', 'keyboard-configuration', 'zstd',
                 'gsettings-desktop-schemas', 'libglib2.0-bin', 'dconf-gsettings-backend',
-                'desktop-file-utils', 'fontconfig']
+                'desktop-file-utils', 'fontconfig', *NETWORK_PACKAGES]
+    # Forum's WebKit typelib and Resonance's embedded GStreamer player.
+    packages += ['gir1.2-webkit2-4.1', 'gir1.2-gstreamer-1.0', 'gir1.2-gst-plugins-base-1.0',
+                 'python3-gst-1.0', 'gstreamer1.0-plugins-base', 'gstreamer1.0-plugins-good',
+                 'gstreamer1.0-gtk3', 'gstreamer1.0-libav', 'pipewire-pulse', 'libspa-0.2-bluetooth']
     if bootable:
         packages += [f'linux-image-{args.arch}', f'grub-efi-{args.arch}-bin',
                      'grub-common', 'grub2-common', 'e2fsprogs', 'parted', 'cloud-guest-utils',
@@ -344,12 +352,13 @@ def install_guest(root, args, bootable):
         install_desktop_appearance(root)
         run('chroot', root, '/usr/bin/python3',
             '/usr/share/libitina/Applications/install.py', '--system')
+        verify_bundled_apps(root)
         if holo:
             configure_holo(root, args.arch, autologin=args.holo_autologin, debug=debug)
         else:
             configure_oobe(root)
         run('chroot', root, 'apt-get', 'clean')
-        run('chroot', root, 'systemctl', 'enable', 'ssh', 'NetworkManager', 'lightdm')
+        run('chroot', root, 'systemctl', 'enable', 'ssh', 'NetworkManager', 'lightdm', 'bluetooth.service')
         if bootable and getattr(args, 'splash_hold', 0):
             configure_splash_hold(root, args.splash_hold)
         run('chroot', root, 'systemctl', 'set-default', 'graphical.target')
@@ -359,6 +368,26 @@ def install_guest(root, args, bootable):
     # Avoid shipping identical machine IDs and SSH host keys across images.
     write(root, '/etc/machine-id', '')
     regenerate_ssh_host_keys(root)
+
+
+def verify_bundled_apps(root):
+    check_imports = '''import runpy
+import sys
+from pathlib import Path
+
+main = Path(sys.argv[1])
+sys.path.insert(0, str(main.parent))
+app = runpy.run_path(str(main))
+if main.parent.name == 'Resonance':
+    gst = app['Gst']
+    gst.init(None)
+    missing = [name for name in ('playbin', 'gtksink') if gst.ElementFactory.find(name) is None]
+    if missing:
+        raise SystemExit('Resonance is missing GStreamer elements: ' + ', '.join(missing))
+'''
+    for app in ('Forum', 'Resonance'):
+        main = f'/usr/share/libitina/applications/{app}/main.py'
+        run('chroot', root, '/usr/bin/python3', '-c', check_imports, main)
 
 
 def configure_guest_authentication(root, args):
@@ -802,8 +831,7 @@ WantedBy=graphical.target
         run('chroot', root, 'apt-get', 'update')
         run('chroot', root, 'apt-get', 'install', '-y', '--no-install-recommends',
             'systemd-sysv', 'udev', 'dbus', 'seatd', 'labwc', 'foot', 'fonts-dejavu',
-            'libgl1-mesa-dri', 'initramfs-tools', 'python3', 'network-manager',
-            'wpasupplicant', f'linux-image-{args.arch}',
+            'libgl1-mesa-dri', 'initramfs-tools', 'python3', f'linux-image-{args.arch}', *NETWORK_PACKAGES,
             *(['openssh-server'] if debug else []), *wise_packages)
         if wise_media:
             run('chroot', root, 'update-initramfs', '-u', '-k', 'all')
@@ -811,7 +839,8 @@ WantedBy=graphical.target
             configure_guest_authentication(root, args)
             run('chroot', root, 'systemctl', 'enable', 'ssh')
         run('chroot', root, 'systemctl', 'mask', 'getty@tty1.service', 'seatd.service')
-        run('chroot', root, 'systemctl', 'enable', 'recovery-desktop.service', 'NetworkManager.service')
+        run('chroot', root, 'systemctl', 'enable', 'recovery-desktop.service', 'NetworkManager.service',
+            'bluetooth.service')
         if system_partuuid is not None:
             run('chroot', root, 'systemctl', 'enable', 'libitina-recovery-network.service')
         run('chroot', root, 'systemctl', 'set-default', 'graphical.target')

@@ -5,6 +5,7 @@
 import argparse
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
+import ctypes
 from dataclasses import dataclass, field
 import fcntl
 import hashlib
@@ -1096,6 +1097,162 @@ def save_existing_boot(target, work):
     return saved
 
 
+# Only persistent machine and login configuration carries forward to the new base.
+UPGRADE_OVERLAY_PATHS = (
+    'etc/passwd', 'etc/shadow', 'etc/group', 'etc/gshadow', 'etc/subuid', 'etc/subgid',
+    'etc/sudoers',
+    'etc/hostname', 'etc/hosts', 'etc/machine-id', 'etc/machine-info', 'var/lib/dbus/machine-id',
+    'etc/localtime', 'etc/timezone', 'etc/locale.gen', 'etc/locale.conf',
+    'etc/default/locale', 'etc/default/keyboard', 'etc/X11/xorg.conf.d/00-keyboard.conf',
+    'etc/NetworkManager/NetworkManager.conf', 'var/lib/NetworkManager/secret_key',
+    'etc/lightdm/lightdm.conf', 'etc/lightdm/lightdm-gtk-greeter.conf',
+    'var/lib/libitina/setup-complete', 'var/lib/libitina/setup-user',
+    'var/lib/libitina-setup-in-progress',
+)
+UPGRADE_OVERLAY_DIRECTORIES = (
+    'etc/sudoers.d', 'etc/NetworkManager/conf.d', 'etc/NetworkManager/system-connections',
+    'etc/NetworkManager/certs', 'etc/lightdm/lightdm.conf.d', 'var/cache/lightdm/dmrc',
+    'var/lib/AccountsService/users', 'var/lib/AccountsService/icons', 'var/lib/libitina/oobe-recovery',
+)
+OOBE_PATHS = (
+    'etc/lightdm/lightdm.conf.d/90-libitina-oobe.conf',
+    'etc/sudoers.d/libitina-oobe',
+    'usr/share/wayland-sessions/libitina-oobe.desktop',
+)
+
+
+def overlay_entry(root, relative):
+    """Lstat an entry without following symlinks in its parent path."""
+    try:
+        for parent in reversed(relative.parents):
+            if parent != Path('.') and not stat.S_ISDIR((root / parent).lstat().st_mode):
+                return None
+        return (root / relative).lstat()
+    except FileNotFoundError:
+        return None
+
+
+def make_overlay_parents(destination, relative, previous):
+    for parent in reversed(relative.parents):
+        folder = destination / parent
+        entry = overlay_entry(destination, parent)
+        if entry:
+            if not stat.S_ISDIR(entry.st_mode):
+                raise InstallError(f'Unexpected non-directory in staged overlay: {parent}')
+            continue
+        info = overlay_entry(previous, parent)
+        folder.mkdir()
+        if info and stat.S_ISDIR(info.st_mode):
+            os.chown(folder, info.st_uid, info.st_gid)
+            folder.chmod(stat.S_IMODE(info.st_mode))
+
+
+def copy_overlay_entry(upper, previous, destination, relative):
+    original = overlay_entry(upper, relative)
+    if original is None:
+        return
+    visible = overlay_entry(previous, relative)
+    if visible is None:
+        return
+    if stat.S_ISDIR(original.st_mode) and stat.S_ISDIR(visible.st_mode):
+        for child in (upper / relative).iterdir():
+            copy_overlay_entry(upper, previous, destination, relative / child.name)
+    elif stat.S_ISREG(visible.st_mode) or stat.S_ISLNK(visible.st_mode):
+        make_overlay_parents(destination, relative, previous)
+        command('cp', '-a', '--', previous / relative, destination / relative)
+
+
+def copy_upgrade_overlay(upper, previous, destination):
+    for name in UPGRADE_OVERLAY_PATHS:
+        copy_overlay_entry(upper, previous, destination, Path(name))
+    for name in UPGRADE_OVERLAY_DIRECTORIES:
+        relative = Path(name)
+        entry = overlay_entry(previous, relative)
+        if entry and stat.S_ISDIR(entry.st_mode):
+            copy_overlay_entry(upper, previous, destination, relative)
+    ssh = Path('etc/ssh')
+    ssh_dir = overlay_entry(upper, ssh)
+    if ssh_dir and stat.S_ISDIR(ssh_dir.st_mode):
+        for key in (upper / ssh).glob('ssh_host_*_key*'):
+            if key.name.endswith(('_key', '_key.pub')):
+                copy_overlay_entry(upper, previous, destination, ssh / key.name)
+
+    marker = overlay_entry(previous, Path('var/lib/libitina/setup-complete'))
+    if marker and stat.S_ISREG(marker.st_mode):
+        completed = Path('var/lib/libitina/setup-complete')
+        if not (destination / completed).exists():
+            make_overlay_parents(destination, completed, previous)
+            command('cp', '-a', '--', previous / completed, destination / completed)
+        # The new base includes Belle's first-boot files. Mask them again after completed setup.
+        for name in OOBE_PATHS:
+            relative = Path(name)
+            make_overlay_parents(destination, relative, previous)
+            hidden = destination / relative
+            hidden.unlink(missing_ok=True)
+            os.mknod(hidden, stat.S_IFCHR, os.makedev(0, 0))
+
+
+@contextmanager
+def stage_upgrade_overlay(target, work):
+    verify_partition(target.home.node, target.home.partuuid, target.home.size)
+    with mount(target.home.node, work / 'upgrade-state', 'nodev,nosuid,noexec') as state:
+        upper = state / 'upper'
+        for name in ('upper', 'work'):
+            entry = overlay_entry(state, Path(name))
+            if entry and not stat.S_ISDIR(entry.st_mode):
+                raise InstallError(f'Unexpected {name} entry on the rootless state partition')
+        if not upper.exists():
+            yield None
+            return
+        with tempfile.TemporaryDirectory(prefix='.wise-overlay-', dir=state) as directory:
+            staged = Path(directory)
+            (staged / 'upper').mkdir()
+            (staged / 'work').mkdir()
+            with mount(target.system.node, work / 'upgrade-base', 'ro,noload,nodev,nosuid,noexec') as base:
+                with mount('overlay', work / 'upgrade-previous',
+                           f'ro,nodev,nosuid,noexec,lowerdir={upper}:{base}',
+                           filesystem='overlay') as previous:
+                    copy_upgrade_overlay(upper, previous, staged / 'upper')
+            yield state, staged
+
+
+def exchange_directories(first, second):
+    # Atomically replace an active directory on ext4, without a moment when it is missing.
+    libc = ctypes.CDLL(None, use_errno=True)
+    rename_exchange = libc.renameat2
+    rename_exchange.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+                                ctypes.c_char_p, ctypes.c_uint)
+    at_fdcwd, exchange = -100, 2
+    if rename_exchange(at_fdcwd, os.fsencode(first), at_fdcwd, os.fsencode(second), exchange):
+        error = ctypes.get_errno()
+        raise InstallError(f'Could not switch rootless overlay directories: {os.strerror(error)}')
+
+
+def activate_upgrade_overlay(state, staged):
+    report('Resetting the system overlay and keeping whitelisted settings…', flush=True)
+    if (state / 'work').exists():
+        exchange_directories(state / 'work', staged / 'work')
+    else:
+        (staged / 'work').rename(state / 'work')
+    # Commit the fresh work directory before switching the active upper directory.
+    command('sync', '-f', state)
+    exchange_directories(state / 'upper', staged / 'upper')
+
+
+def rebuild_upgrade_locales(root, work, overlay):
+    if overlay is None:
+        return
+    _, staged = overlay
+    upper = staged / 'upper'
+    locale = overlay_entry(upper, Path('etc/locale.gen'))
+    if locale is None or not stat.S_ISREG(locale.st_mode):
+        return
+    options = f'lowerdir={root},upperdir={upper},workdir={staged / "work"}'
+    with mount('overlay', work / 'upgrade-locales', options, filesystem='overlay') as merged, \
+            guest_system(merged):
+        command('chroot', merged, '/usr/sbin/locale-gen')
+
+
 def update_disk(source, disk, identity, work, confirm):
     original = table(disk)
     check_windows_source(source, original, False)
@@ -1123,7 +1280,8 @@ def update_disk(source, disk, identity, work, confirm):
         report(f'Update the rootless installation on {disk}.')
         for part in plan.parts:
             report(f'  {partition_node(disk, part.number)}  {part.role}')
-        report(f'Preserve the existing home partition at {target.home.node} and keep the bootloader.')
+        report(f'Keep personal files on {target.home.node} and keep the bootloader.')
+        report('Reset the system overlay, keeping accounts, setup state, and whitelisted settings.')
     if disk_snapshot(disk) != identity or table(disk) != original:
         raise InstallError('The target disk or its partition table changed while preparing the update')
     if confirm is None:
@@ -1145,42 +1303,46 @@ def update_disk(source, disk, identity, work, confirm):
         raise InstallError('The target disk or its partition table changed before the update')
     changed = False
     try:
-        with source.open(work, fingerprint) as (current, _):
-            node = target.system.node
-            verify_partition(node, target.system.partuuid, target.system.size)
-            changed = True
-            report(f'Updating the system on {node}', flush=True)
-            if current.system_archive is None:
-                copy_volume(current.volumes['system'].node, node)
-                fsck = command('e2fsck', '-f', '-p', node, check=False)
-                if fsck.returncode not in (0, 1):
-                    raise InstallError(f'e2fsck could not verify {node}')
-                command('tune2fs', '-U', target.system.uuid, node)
-                command('resize2fs', node)
-            else:
-                command('mkfs.ext4', '-F', '-L', 'DEBROOT', '-U', target.system.uuid, node)
-                with mount(node, work / 'updated-system') as root:
-                    extract_system(current.system_archive, root)
-        with mount(node, work / 'updated-system') as root:
-            configure_main(root, plan, image, ids, fsids, ExistingBoot(), write_recovery_env=False)
-            if (saved / 'boot/grub').is_dir():
-                command('cp', '-a', f'{saved / "boot/grub"}/.', root / 'boot/grub')
-            windows_entry = saved / 'etc/grub.d/42_libitina_windows'
-            if windows_entry.is_file():
-                command('cp', '-a', windows_entry, root / 'etc/grub.d')
-            build_boot_config(root, image)
-        if target.recovery:
+        with stage_upgrade_overlay(target, work) as overlay:
             with source.open(work, fingerprint) as (current, _):
-                verify_partition(target.recovery.node, target.recovery.partuuid, target.recovery.size)
-                report(f'Updating RecoveryOS on {target.recovery.node}', flush=True)
-                copy_volume(recovery or current.volumes['recovery'].node, target.recovery.node)
+                node = target.system.node
+                verify_partition(node, target.system.partuuid, target.system.size)
+                changed = True
+                report(f'Updating the system on {node}', flush=True)
+                if current.system_archive is None:
+                    copy_volume(current.volumes['system'].node, node)
+                    fsck = command('e2fsck', '-f', '-p', node, check=False)
+                    if fsck.returncode not in (0, 1):
+                        raise InstallError(f'e2fsck could not verify {node}')
+                    command('tune2fs', '-U', target.system.uuid, node)
+                    command('resize2fs', node)
+                else:
+                    command('mkfs.ext4', '-F', '-L', 'DEBROOT', '-U', target.system.uuid, node)
+                    with mount(node, work / 'updated-system') as root:
+                        extract_system(current.system_archive, root)
+            with mount(node, work / 'updated-system') as root:
+                configure_main(root, plan, image, ids, fsids, ExistingBoot(), write_recovery_env=False)
+                if (saved / 'boot/grub').is_dir():
+                    command('cp', '-a', f'{saved / "boot/grub"}/.', root / 'boot/grub')
+                windows_entry = saved / 'etc/grub.d/42_libitina_windows'
+                if windows_entry.is_file():
+                    command('cp', '-a', windows_entry, root / 'etc/grub.d')
+                build_boot_config(root, image)
+                rebuild_upgrade_locales(root, work, overlay)
+            if target.recovery:
+                with source.open(work, fingerprint) as (current, _):
+                    verify_partition(target.recovery.node, target.recovery.partuuid, target.recovery.size)
+                    report(f'Updating RecoveryOS on {target.recovery.node}', flush=True)
+                    copy_volume(recovery or current.volumes['recovery'].node, target.recovery.node)
+            if overlay is not None:
+                activate_upgrade_overlay(*overlay)
         command('sync')
     except (InstallError, OSError, ValueError, KeyError, KeyboardInterrupt):
         if changed:
             report('The update stopped after writing began. The system may need repair from Wise media.',
                    error=True)
         raise
-    report(f'LibitinaOS updated on {disk}. The existing home partition was preserved.')
+    report(f'LibitinaOS updated on {disk}. Personal files in /home were preserved.')
 
 
 def confirmation_action(plan):
