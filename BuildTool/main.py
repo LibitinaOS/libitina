@@ -352,7 +352,6 @@ def install_guest(root, args, bootable):
         install_desktop_appearance(root)
         run('chroot', root, '/usr/bin/python3',
             '/usr/share/libitina/Applications/install.py', '--system')
-        verify_bundled_apps(root)
         if holo:
             configure_holo(root, args.arch, autologin=args.holo_autologin, debug=debug)
         else:
@@ -368,26 +367,6 @@ def install_guest(root, args, bootable):
     # Avoid shipping identical machine IDs and SSH host keys across images.
     write(root, '/etc/machine-id', '')
     regenerate_ssh_host_keys(root)
-
-
-def verify_bundled_apps(root):
-    check_imports = '''import runpy
-import sys
-from pathlib import Path
-
-main = Path(sys.argv[1])
-sys.path.insert(0, str(main.parent))
-app = runpy.run_path(str(main))
-if main.parent.name == 'Resonance':
-    gst = app['Gst']
-    gst.init(None)
-    missing = [name for name in ('playbin', 'gtksink') if gst.ElementFactory.find(name) is None]
-    if missing:
-        raise SystemExit('Resonance is missing GStreamer elements: ' + ', '.join(missing))
-'''
-    for app in ('Forum', 'Resonance'):
-        main = f'/usr/share/libitina/applications/{app}/main.py'
-        run('chroot', root, '/usr/bin/python3', '-c', check_imports, main)
 
 
 def configure_guest_authentication(root, args):

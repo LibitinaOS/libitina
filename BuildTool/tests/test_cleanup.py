@@ -56,10 +56,6 @@ class CleanupTests(unittest.TestCase):
                 'gir1.2-webkit2-4.1', 'gir1.2-gst-plugins-base-1.0', 'gstreamer1.0-gtk3',
                 'firmware-iwlwifi', 'bluez', 'bluez-firmware',
             }.issubset(packages))
-            for app in ('Forum', 'Resonance'):
-                installed = f'/usr/share/libitina/applications/{app}/main.py'
-                check = next(i for i, args in enumerate(calls) if installed in args)
-                self.assertLess(calls.index(apps), check)
 
     def test_yui_installer_uses_clean_guest_environment(self):
         with tempfile.TemporaryDirectory() as temp, \

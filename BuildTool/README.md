@@ -8,9 +8,7 @@ applications under `/usr/share/libitina/applications` with desktop entries in
 shared backend files follow the application's existing installer.
 
 LibitinaOS images include Forum's WebKitGTK runtime and Resonance's GStreamer
-playback dependencies. BuildTool checks that both installed applications can
-import their runtime modules and that Resonance has its playback and video sink
-plugins before completing the build.
+playback dependencies.
 
 Both bundled Deletescape UI GTK themes are installed globally in `/usr/share/themes`.
 The light `DeletescapeUi` theme is the default through GTK settings and GSettings.
