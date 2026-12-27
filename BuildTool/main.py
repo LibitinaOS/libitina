@@ -815,14 +815,18 @@ WantedBy=graphical.target
     wise_packages = []
     if wise_media:
         wise_packages = ['live-boot', 'live-boot-initramfs-tools', 'busybox', 'python3-gi',
-                         'gir1.2-gtk-3.0', 'fdisk', 'mount', 'util-linux', 'dosfstools',
+                         'gir1.2-gtk-3.0', 'gir1.2-handy-1', 'fdisk', 'mount', 'util-linux', 'dosfstools',
                          'e2fsprogs', 'parted', 'ntfs-3g', 'squashfs-tools', 'tar', 'gzip',
                          'efibootmgr', 'grub-common', 'grub2-common', f'grub-efi-{args.arch}-bin']
         if args.arch == 'amd64':
             wise_packages.append('grub-pc-bin')
         if args.format == 'iso':
             wise_packages += ['xorriso', 'mtools']
-        wise = Path(__file__).resolve().parents[1] / 'Wise'
+        repository = Path(__file__).resolve().parents[1]
+        wise = repository / 'Wise'
+        themes = repository / 'Applications/Internal/Global/DeletescapeUiThemeInstall/themes'
+        shutil.copytree(themes / 'DeletescapeUi-Dark',
+                        root / 'usr/share/themes/DeletescapeUi-Dark', dirs_exist_ok=True)
         for script in ('gui.py', 'gui_worker.py', 'install.py'):
             write(root, f'/usr/lib/wise/{script}', (wise / script).read_text(encoding='utf-8'))
         write(root, '/usr/local/bin/wise',

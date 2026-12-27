@@ -217,6 +217,43 @@ class WiseTests(unittest.TestCase):
             self.assertFalse((state / 'upper/usr/bin/obsolete').exists())
             self.assertEqual(list((state / 'work').iterdir()), [])
 
+    def test_archive_partition_plan_uses_rest_of_selected_extent_for_home(self):
+        image = wise.Image({
+            role: wise.Volume(role, '', size * wise.MIB, '', '')
+            for role, size in (('fat', 32), ('system', 256), ('recovery', 64), ('home', 128))
+        }, 'amd64', True, Path('system.tar.gz'))
+        sectors_per_mib = wise.MIB // 512
+        for scheme in ('gpt', 'dos'):
+            with self.subTest(scheme=scheme):
+                layout = {'label': scheme, 'sectorsize': 512, 'partitions': [
+                    {'node': '/dev/mock1', 'start': sectors_per_mib, 'size': 512 * sectors_per_mib,
+                     'type': '7'},
+                ]}
+                plan = wise.partition_plan('/dev/mock', 2048 * wise.MIB, 512, layout,
+                                           False, 'bios', image)
+                home = plan.parts[-1]
+                self.assertEqual(home.role, 'home')
+                self.assertEqual(home.end, (2047 if scheme == 'gpt' else 2048) * sectors_per_mib)
+                self.assertGreater(home.size * 512, image.volumes['home'].size)
+                if scheme == 'dos':
+                    self.assertEqual(plan.parts[0].role, 'extended')
+                    self.assertEqual(plan.parts[0].end, home.end)
+
+    def test_updating_last_dos_logical_home_can_grow_its_extended_container(self):
+        layout = {'label': 'dos', 'sectorsize': 512, 'partitions': [
+            {'node': '/dev/mock1', 'start': 2048, 'size': 16384, 'type': '7'},
+            {'node': '/dev/mock2', 'start': 18432, 'size': 120000, 'type': 'f'},
+            {'node': '/dev/mock7', 'start': 20480, 'size': 16000, 'type': '83'},
+            {'node': '/dev/mock8', 'start': 38912, 'size': 12000, 'type': '83'},
+        ]}
+        self.assertEqual(wise.plan_home_growth(layout, 128 * wise.MIB, '/dev/mock8'),
+                         [('/dev/mock2', 243712), ('/dev/mock8', 223232)])
+        self.assertEqual(wise.plan_home_growth(layout, 128 * wise.MIB, '/dev/mock7'), [])
+        layout['partitions'].append(
+            {'node': '/dev/mock3', 'start': 200000, 'size': 12000, 'type': '7'})
+        self.assertEqual(wise.plan_home_growth(layout, 128 * wise.MIB, '/dev/mock8'),
+                         [('/dev/mock2', 181568), ('/dev/mock8', 161088)])
+
     def test_rootless_update_preserves_partition_table_personal_files_and_efi(self):
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
@@ -239,6 +276,8 @@ class WiseTests(unittest.TestCase):
                          check_architecture=Mock(), require=Mock(), show_recovery_space=Mock(),
                          save_existing_boot=Mock(return_value=work / 'previous'),
                          prepare_recovery=Mock(return_value=work / 'new-recovery'),
+                         plan_home_growth=Mock(return_value=[]),
+                         home_filesystem_size=Mock(return_value=home.size),
                          verify_partition=Mock(), command=Mock(), extract_system=Mock(),
                          mount=Mock(side_effect=lambda *args: contextlib.nullcontext(work)),
                          stage_upgrade_overlay=Mock(

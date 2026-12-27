@@ -15,13 +15,18 @@ from threading import Thread
 
 import install as wise
 
+THEME = 'DeletescapeUi-Dark'
+os.environ['GTK_THEME'] = f'{THEME}:dark'
+
 try:
     import gi
 
     gi.require_version('Gtk', '3.0')
-    from gi.repository import GLib, Gtk
+    gi.require_version('Gdk', '3.0')
+    gi.require_version('Handy', '1')
+    from gi.repository import Gdk, GLib, Gtk, Handy
 except (ImportError, ValueError) as error:
-    raise SystemExit(f'Wise requires GTK 3 and PyGObject. Install python3-gi and gir1.2-gtk-3.0.\n{error}')
+    raise SystemExit(f'Wise requires GTK 3 and PyGObject. Install python3-gi, gir1.2-gtk-3.0 and gir1.2-handy-1.\n{error}')
 
 
 class InstallWizard(Gtk.Window):
@@ -35,7 +40,7 @@ class InstallWizard(Gtk.Window):
         self.running = False
         self.decision = None
         self.confirmation = ''
-        self.approved = False
+        self.progress_timer = None
 
         header = Gtk.HeaderBar(title='Install LibitinaOS', subtitle='Wise')
         header.set_show_close_button(True)
@@ -48,7 +53,10 @@ class InstallWizard(Gtk.Window):
         layout.pack_start(self.stack, True, True, 0)
         self.build_source_page()
         self.build_destination_page()
+        self.log_buffer = Gtk.TextBuffer()
+        self.log_end = self.log_buffer.create_mark(None, self.log_buffer.get_end_iter(), False)
         self.build_review_page()
+        self.build_install_page()
 
         layout.pack_start(Gtk.Separator(), False, False, 0)
         nav = Gtk.Box(spacing=8, border_width=12)
@@ -132,23 +140,68 @@ class InstallWizard(Gtk.Window):
         self.mode.connect('changed', self.update_navigation)
 
     def build_review_page(self):
-        page = self.page('review', 'Installation')
-        status = Gtk.Box(spacing=8)
-        self.spinner = Gtk.Spinner()
-        status.pack_start(self.spinner, False, False, 0)
-        self.status = Gtk.Label(xalign=0, wrap=True)
-        status.pack_start(self.status, True, True, 0)
-        page.pack_start(status, False, False, 0)
-        scroll = Gtk.ScrolledWindow(shadow_type=Gtk.ShadowType.IN)
-        self.log = Gtk.TextView(editable=False, cursor_visible=False, monospace=True,
-                                wrap_mode=Gtk.WrapMode.WORD_CHAR, left_margin=8, right_margin=8)
-        self.log_buffer = self.log.get_buffer()
-        self.log_end = self.log_buffer.create_mark(None, self.log_buffer.get_end_iter(), False)
-        scroll.add(self.log)
+        page = self.page('review', 'Review the partition plan')
+        self.review_status = Gtk.Label(xalign=0, wrap=True)
+        page.pack_start(self.review_status, False, False, 0)
+        scroll, self.review_log = self.build_log_view()
         page.pack_start(scroll, True, True, 0)
         self.confirm_entry = Gtk.Entry()
         self.confirm_field = self.field(page, '_Confirmation', self.confirm_entry)
         self.confirm_entry.connect('changed', self.update_navigation)
+        self.confirm_entry.connect('activate', lambda *_: self.go_next())
+
+    def build_install_page(self):
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, border_width=24)
+        self.stack.add_named(page, 'install')
+        clamp = Handy.Clamp(maximum_size=820, tightening_threshold=600)
+        page.pack_start(clamp, True, True, 0)
+        self.review_content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16,
+                                      valign=Gtk.Align.CENTER)
+        clamp.add(self.review_content)
+        self.review_title = Gtk.Label(justify=Gtk.Justification.CENTER, wrap=True)
+        self.review_content.pack_start(self.review_title, False, False, 0)
+        self.status = Gtk.Label(justify=Gtk.Justification.CENTER, wrap=True)
+        self.review_content.pack_start(self.status, False, False, 0)
+        self.progress = Gtk.ProgressBar()
+        self.review_content.pack_start(self.progress, False, False, 0)
+        self.details_button = Gtk.ToggleButton(label='Show details', halign=Gtk.Align.CENTER)
+        self.details_button.connect('toggled', self.toggle_details)
+        self.review_content.pack_start(self.details_button, False, False, 0)
+        self.log_scroll, self.log = self.build_log_view()
+        self.review_content.pack_start(self.log_scroll, True, True, 0)
+
+    def build_log_view(self):
+        scroll = Gtk.ScrolledWindow(shadow_type=Gtk.ShadowType.IN, min_content_height=120)
+        log = Gtk.TextView(buffer=self.log_buffer, editable=False, cursor_visible=False,
+                           monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR,
+                           left_margin=8, right_margin=8)
+        scroll.add(log)
+        return scroll, log
+
+    def toggle_details(self, *_):
+        expanded = self.details_button.get_active()
+        self.details_button.set_label('Hide details' if expanded else 'Show details')
+        self.log_scroll.set_visible(expanded)
+        self.review_content.set_valign(Gtk.Align.FILL if expanded else Gtk.Align.CENTER)
+        if expanded:
+            self.log.scroll_mark_onscreen(self.log_end)
+
+    def set_review_title(self, title):
+        self.review_title.set_markup(
+            f'<span size="xx-large">{GLib.markup_escape_text(title)}</span>')
+
+    def pulse_progress(self):
+        self.progress.pulse()
+        return GLib.SOURCE_CONTINUE
+
+    def set_busy(self, busy):
+        if self.progress_timer is not None:
+            GLib.source_remove(self.progress_timer)
+            self.progress_timer = None
+        self.progress.set_visible(busy)
+        if busy:
+            self.progress.pulse()
+            self.progress_timer = GLib.timeout_add(100, self.pulse_progress)
 
     def using_windows(self):
         return self.source_type.get_active_id() == 'windows'
@@ -164,7 +217,12 @@ class InstallWizard(Gtk.Window):
         self.update_navigation()
 
     def show_page(self, name):
+        previous = self.stack.get_visible_child_name()
         self.stack.set_visible_child_name(name)
+        if name == 'install':
+            self.fullscreen()
+        elif previous == 'install':
+            self.unfullscreen()
         self.source_changed()
 
     def refresh_disks(self, *_):
@@ -208,12 +266,12 @@ class InstallWizard(Gtk.Window):
         page = self.stack.get_visible_child_name()
         self.confirm_field.set_visible(self.decision is not None)
         if page == 'source':
-            label, step = 'Next', 'Step 1 of 3'
+            label, step = 'Next', 'Step 1 of 4'
             ready = bool(self.windows_path.get_text().strip() if self.using_windows()
                          else self.file.get_filename())
             back = False
         elif page == 'destination':
-            label, step = 'Review', 'Step 2 of 3'
+            label, step = 'Review', 'Step 2 of 4'
             disk = self.disk.get_active_id()
             ready = bool(disk and (not self.using_windows() or self.partition.get_active_id()))
             back = True
@@ -229,15 +287,20 @@ class InstallWizard(Gtk.Window):
             else:
                 notice = 'Wise uses contiguous unallocated space and keeps existing partitions.'
             self.destination_notice.set_text(notice)
-        else:
-            step = 'Step 3 of 3'
-            label = 'Close'
-            if self.running:
-                label = 'Update' if self.confirmation.startswith('UPDATE ') else 'Install'
+        elif page == 'review':
+            step = 'Step 3 of 4'
+            label = 'Update' if self.confirmation.startswith('UPDATE ') else 'Install'
+            if not self.running:
+                label = 'Close'
             ready = not self.running or (self.decision is not None
                                          and self.confirm_entry.get_text().strip() == self.confirmation)
-            back = self.decision is not None or (not self.running and not self.approved)
+            back = self.decision is not None or not self.running
+        else:
+            label, step = 'Close', 'Step 4 of 4'
+            ready, back = not self.running, False
         self.step.set_text(step)
+        self.back.set_visible(page != 'install')
+        self.next.set_visible(page != 'install' or not self.running)
         self.back.set_sensitive(back)
         self.next.set_label(label)
         self.next.set_sensitive(ready)
@@ -254,9 +317,9 @@ class InstallWizard(Gtk.Window):
         if page == 'destination':
             self.show_page('source')
         elif self.decision is not None:
-            self.status.set_text('Cancelling review…')
+            self.review_status.set_text('Cancelling review…')
             self.respond(False)
-        elif not self.running and not self.approved:
+        elif page == 'review' and not self.running:
             self.show_page('destination')
 
     def go_next(self, *_):
@@ -266,12 +329,14 @@ class InstallWizard(Gtk.Window):
             self.refresh_disks()
         elif page == 'destination':
             self.start_review()
-        elif self.decision is not None:
+        elif page == 'review' and self.decision is not None:
             if self.confirm_entry.get_text().strip() == self.confirmation:
-                self.approved = True
-                self.status.set_text('Updating LibitinaOS…' if self.confirmation.startswith('UPDATE ')
-                                     else 'Installing LibitinaOS…')
-                self.spinner.start()
+                self.set_review_title('Updating LibitinaOS…' if self.confirmation.startswith('UPDATE ')
+                                      else 'Installing LibitinaOS…')
+                self.status.set_text('Keep this device powered on.')
+                self.details_button.set_active(False)
+                self.set_busy(True)
+                self.show_page('install')
                 self.respond(True)
         elif not self.running:
             self.close()
@@ -283,12 +348,10 @@ class InstallWizard(Gtk.Window):
         _, identity = self.disks[disk]
         mode = self.mode.get_active_id()
         self.running = True
-        self.approved = False
         self.confirmation = ''
         self.log_buffer.set_text('')
-        self.status.set_text('Checking the partition plan…' if os.geteuid() == 0
-                             else 'Waiting for authorization and checking the partition plan…')
-        self.spinner.start()
+        self.review_status.set_text('Checking the partition plan…' if os.geteuid() == 0
+                                    else 'Waiting for authorization and checking the partition plan…')
         self.show_page('review')
         request = {'image': image, 'partition': partition, 'disk': disk, 'identity': identity,
                    'mode': mode, 'work_dir': str(self.work_dir.resolve()),
@@ -345,10 +408,12 @@ class InstallWizard(Gtk.Window):
     def append_output(self, message):
         self.log_buffer.insert(self.log_buffer.get_end_iter(), message.replace('\r\n', '\n')
                                .replace('\r', '\n') + '\n')
-        self.log.scroll_mark_onscreen(self.log_end)
+        if self.stack.get_visible_child_name() == 'review':
+            self.review_log.scroll_mark_onscreen(self.log_end)
+        else:
+            self.log.scroll_mark_onscreen(self.log_end)
 
     def show_confirmation(self, disk, action, decision):
-        self.spinner.stop()
         self.decision = decision
         self.confirmation = f'{action} {disk}'
         if action == 'REPLACE':
@@ -358,7 +423,7 @@ class InstallWizard(Gtk.Window):
                        'and whitelisted settings will be kept.')
         else:
             message = f'LibitinaOS will be installed in unallocated space on {disk}.'
-        self.status.set_text(f'{message} Type {self.confirmation} to continue.')
+        self.review_status.set_text(f'{message} Type {self.confirmation} to continue.')
         self.confirm_entry.set_text('')
         self.update_navigation()
         self.confirm_entry.grab_focus()
@@ -371,15 +436,21 @@ class InstallWizard(Gtk.Window):
 
     def finish(self, result):
         self.running = False
-        self.spinner.stop()
+        self.set_busy(False)
         if result == 'cancelled':
             self.show_page('destination')
             return
-        if result == 'done':
+        if self.stack.get_visible_child_name() == 'review':
+            self.review_status.set_text('Wise could not prepare the partition plan. See the details below.')
+        elif result == 'done':
             action = 'Update' if self.confirmation.startswith('UPDATE ') else 'Installation'
-            self.status.set_text(f'{action} complete. Reboot and select LibitinaOS in the boot menu.')
+            self.set_review_title(f'{action} complete')
+            self.status.set_text('Restart and select LibitinaOS in the boot menu.')
+            self.details_button.set_active(False)
         else:
-            self.status.set_text('Wise stopped. See the details below.')
+            self.set_review_title('Wise stopped')
+            self.status.set_text('Review the details below for the error.')
+            self.details_button.set_active(True)
         self.update_navigation()
 
     def close_requested(self, *_):
@@ -400,6 +471,18 @@ def main():
         if os.environ.get('SUDO_USER'):
             message += ' Launch Wise from your desktop session without sudo.'
         parser.exit(1, message + '\n')
+    Handy.init()
+    settings = Gtk.Settings.get_default()
+    settings.set_property('gtk-theme-name', THEME)
+    settings.set_property('gtk-application-prefer-dark-theme', True)
+    bundled_css = (Path(__file__).resolve().parents[1]
+                   / 'Applications/Internal/Global/DeletescapeUiThemeInstall/themes'
+                   / THEME / 'gtk-3.0/gtk-dark.css')
+    if bundled_css.is_file():
+        provider = Gtk.CssProvider()
+        provider.load_from_path(str(bundled_css))
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
+                                                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
     window = InstallWizard(args.work_dir, args.backup_dir)
     window.connect('destroy', Gtk.main_quit)
     Gtk.main()

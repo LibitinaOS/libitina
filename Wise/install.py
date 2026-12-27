@@ -6,7 +6,7 @@ import argparse
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 import ctypes
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import fcntl
 import hashlib
 import json
@@ -425,13 +425,18 @@ def gaps(first, limit, entries):
         yield first, limit
 
 
-def place(roles, first, limit, step, ebr=False):
+def place(roles, first, limit, step, *, ebr=False, expand_home=False):
     extents = []
     for role, sectors, kind in roles:
         first = align(first + (step if ebr else 0), step)
         extents.append((role, first, sectors, kind))
         first += sectors
-    return extents if first <= limit else []
+    if first > limit:
+        return []
+    if expand_home and extents and extents[-1][0] == 'home':
+        role, start, _, kind = extents[-1]
+        extents[-1] = (role, start, limit - start, kind)
+    return extents
 
 
 def partition_plan(disk, size, sector, existing, replace, mode, image):
@@ -474,10 +479,13 @@ def partition_plan(disk, size, sector, existing, replace, mode, image):
     numbers = [number for number in range(1, (129 if scheme == 'gpt' else 5))
                if number not in used]
     free = list(gaps(first, limit, primary))
+    expand_home = image.system_archive is not None
+    if expand_home:
+        free.sort(key=lambda gap: gap[1] - gap[0], reverse=True)
     extents = []
     if len(numbers) >= len(roles):
         for start, end in free:
-            extents = place(roles, start, end, step)
+            extents = place(roles, start, end, step, expand_home=expand_home)
             if extents:
                 break
     if not extents and scheme == 'dos':
@@ -485,13 +493,14 @@ def partition_plan(disk, size, sector, existing, replace, mode, image):
         logical = [entry for entry in entries if number_of(entry['node']) > 4]
         if extended:
             start = max([extended['start']] + [part['start'] + part['size'] for part in logical])
-            extents = place(roles, start, extended['start'] + extended['size'], step, ebr=True)
+            extents = place(roles, start, extended['start'] + extended['size'], step,
+                            ebr=True, expand_home=expand_home)
             first_number = max([4] + [number_of(part['node']) for part in logical]) + 1
             numbers = range(first_number, first_number + len(roles))
         elif numbers:
             for start, end in free:
                 start = align(start, step)
-                extents = place(roles, start, end, step, ebr=True)
+                extents = place(roles, start, end, step, ebr=True, expand_home=expand_home)
                 if extents:
                     extended_end = extents[-1][1] + extents[-1][2]
                     plan.parts.append(Allocation('extended', numbers[0], start,
@@ -900,7 +909,7 @@ def run_install(source, disk, mode, *, work_dir, backup_dir, confirm, output=Non
         with lock_disk(identity), tempfile.TemporaryDirectory(
                 prefix='libitina-install-', dir=work_dir) as directory:
             if mode == 'update':
-                update_disk(source, disk, identity, Path(directory), confirm)
+                update_disk(source, disk, identity, Path(directory), confirm, backup_dir=backup_dir)
             else:
                 install_to_disk(source, disk, identity, mode, Path(directory), backup_dir, confirm)
     finally:
@@ -1253,11 +1262,84 @@ def rebuild_upgrade_locales(root, work, overlay):
         command('chroot', merged, '/usr/sbin/locale-gen')
 
 
-def update_disk(source, disk, identity, work, confirm):
+def plan_home_growth(layout, disk_size, home_node):
+    """Return size-only edits in the order required for the existing partition table."""
+    sector = layout['sectorsize']
+    scheme = layout['label']
+    entries = layout['partitions']
+    home = next(part for part in entries if part['node'] == home_node)
+    home_end = home['start'] + home['size']
+    edits = []
+    limit = disk_size // sector
+    if scheme == 'gpt':
+        limit = min(limit, layout.get('lastlba', limit - MIB // sector - 1) + 1)
+        neighbors = entries
+    elif scheme == 'dos':
+        limit = min(limit, 2**32)
+        neighbors = [part for part in entries if number_of(part['node']) <= 4]
+        if number_of(home_node) > 4:
+            container = next((part for part in neighbors if part['type'].lower() in EXTENDED
+                              and part['start'] < home['start']
+                              and home_end <= part['start'] + part['size']), None)
+            # A later logical partition may have an EBR before its data start.
+            if container is None or any(number_of(part['node']) > 4 and part['start'] >= home_end
+                                        for part in entries):
+                return []
+            end = container['start'] + container['size']
+            limit = min([limit] + [part['start'] for part in neighbors if part['start'] >= end])
+            if limit > end:
+                edits.append((container['node'], limit - container['start']))
+    else:
+        return []
+    limit = min([limit] + [part['start'] for part in neighbors if part['start'] >= home_end])
+    if (limit - home_end) * sector < MIB:
+        return []
+    edits.append((home_node, limit - home['start']))
+    return edits
+
+
+def home_filesystem_size(node):
+    output = command('dumpe2fs', '-h', node, capture=True).stdout
+    fields = dict(line.split(':', 1) for line in output.splitlines() if ':' in line)
+    return int(fields['Block count']) * int(fields['Block size'])
+
+
+def grow_update_home(disk, original, identity, home, edits, backup_dir):
+    verify_partition(home.node, home.partuuid, home.size)
+    expected = original
+    if edits:
+        backup_table(disk, original, backup_dir)
+    for node, size in edits:
+        if disk_snapshot(disk) != identity or table(disk) != expected:
+            raise InstallError('The target disk changed before expanding the home partition')
+        command('sfdisk', '--lock=yes', '--wipe', 'never', '--wipe-partitions', 'never',
+                '--partno', number_of(node), disk, input_text=f'size={size}\n', capture=True)
+        command('udevadm', 'settle')
+        expected = {**expected, 'partitions': [
+            {**part, 'size': size} if part['node'] == node else part
+            for part in expected['partitions']
+        ]}
+        if table(disk) != expected:
+            raise InstallError('The disk layout differs from the planned home expansion')
+    if edits:
+        home = replace(home, size=edits[-1][1] * original['sectorsize'])
+        verify_partition(home.node, home.partuuid, home.size)
+    if home.size - home_filesystem_size(home.node) >= MIB:
+        report(f'Expanding the home filesystem on {home.node}…', flush=True)
+        if command('e2fsck', '-f', '-p', home.node, check=False).returncode not in (0, 1):
+            raise InstallError(f'e2fsck could not verify {home.node}')
+        command('resize2fs', home.node)
+    return home
+
+
+def update_disk(source, disk, identity, work, confirm, *, backup_dir=Path('/var/tmp')):
     original = table(disk)
     check_windows_source(source, original, False)
     target, arch = detect_update_target(original, work)
     plan = update_plan(disk, original, target)
+    growth = plan_home_growth(original, identity[1], target.home.node)
+    require({'resize2fs': 'e2fsprogs', 'dumpe2fs': 'e2fsprogs'})
+    filesystem_size = home_filesystem_size(target.home.node)
     ids = {'system': target.system.partuuid, 'home': target.home.partuuid}
     fsids = {'system': target.system.uuid}
     if target.fat:
@@ -1275,12 +1357,16 @@ def update_disk(source, disk, identity, work, confirm):
         if target.recovery:
             require({'unsquashfs': 'squashfs-tools', 'mksquashfs': 'squashfs-tools'})
             show_recovery_space(image.volumes['recovery'], work)
-        if image.system_archive is None:
-            require({'resize2fs': 'e2fsprogs'})
         report(f'Update the rootless installation on {disk}.')
         for part in plan.parts:
             report(f'  {partition_node(disk, part.number)}  {part.role}')
         report(f'Keep personal files on {target.home.node} and keep the bootloader.')
+        if growth:
+            size = growth[-1][1] * plan.sector
+            report(f'Grow {target.home.node} from {target.home.size / 1024**3:.2f} '
+                   f'to {size / 1024**3:.2f} GiB using adjacent free space.')
+        elif target.home.size - filesystem_size >= MIB:
+            report(f'Expand the filesystem on {target.home.node} to fill its partition.')
         report('Reset the system overlay, keeping accounts, setup state, and whitelisted settings.')
     if disk_snapshot(disk) != identity or table(disk) != original:
         raise InstallError('The target disk or its partition table changed while preparing the update')
@@ -1303,6 +1389,10 @@ def update_disk(source, disk, identity, work, confirm):
         raise InstallError('The target disk or its partition table changed before the update')
     changed = False
     try:
+        if growth or target.home.size - filesystem_size >= MIB:
+            changed = True
+            home = grow_update_home(disk, original, identity, target.home, growth, backup_dir)
+            target = replace(target, home=home)
         with stage_upgrade_overlay(target, work) as overlay:
             with source.open(work, fingerprint) as (current, _):
                 node = target.system.node

@@ -253,6 +253,9 @@ when copying the bundle to another device. You can select either
 `libitina-info` or `system.tar.gz` from the bundle. Wise also accepts the
 existing BuildTool raw installation IMGs.
 
+When installing from the archive bundle into unallocated space, Wise gives
+`/home` the remaining space in the selected contiguous extent.
+
 To update an existing rootless installation, boot Wise, select a rootless
 source for the same architecture and RecoveryOS layout, and choose **Update an
 existing rootless installation**. Wise verifies the existing partitions before
@@ -262,5 +265,7 @@ personal files in `/home` and retains whitelisted overlay settings such as user
 accounts, LightDM and Belle setup state, NetworkManager connection profiles,
 hostname, machine identity, locale, keyboard, timezone, and SSH host keys.
 System-wide package changes and other overlay files are discarded.
+An update also grows `/home` into immediately adjacent free space when
+possible. The review screen shows any planned expansion.
 The target disk must be unmounted. In the CLI, select the same operation with
 `Wise/install.py --mode update`.
