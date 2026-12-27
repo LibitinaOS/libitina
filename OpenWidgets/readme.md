@@ -3,6 +3,13 @@
 ![OpenWidgets with feed expanded](docs/widgetswithfeedexpanded.png)
 OpenWidgets is a project to provide a partally inspired recreation of the Windows 11 Widgets panel in Python and HTML5. This project currently relies somewhat on Windows APIs but aims to be cross platform in the future.
 
+## User settings
+
+On Linux, OpenWidgets stores `config.json` and `userfeedconfig.json` in
+`$XDG_CONFIG_HOME/openwidgets`, which defaults to `~/.config/openwidgets`.
+On Windows, it uses `%APPDATA%\OpenWidgets`. A legacy file owned by the current
+user is imported once if the corresponding per-user file does not exist.
+
 ## Widget development
 
 Widget development section

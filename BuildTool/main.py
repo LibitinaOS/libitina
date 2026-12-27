@@ -126,6 +126,8 @@ def install_libitina(root, output):
         # Avoid copying build artifacts or recursing into a rootfs inside the repo.
         return [name for name in names
                 if name in {'.git', '.agents', '.aws', '.codex', '__pycache__'}
+                or (Path(directory) == source / 'OpenWidgets'
+                    and name in {'config.json', 'userfeedconfig.json'})
                 or (Path(directory) == source / 'BuildTool'
                     and Path(name).suffix in {'.img', '.iso', '.qcow2', '.fd'})
                 or Path(directory) / name == output

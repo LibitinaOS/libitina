@@ -47,6 +47,9 @@ from urllib.parse import urlparse
 
 from pixelnews_transparency_report import pixelnews_transparency_html
 
+from utils.user_paths import CONFIG_PATH as _CONFIG_PATH, USERFEED_CONFIG_PATH as _USERFEED_CONFIG_PATH
+from utils.user_paths import write_config
+
 
 class LightspeedBlockedError(RuntimeError):
     pass
@@ -168,7 +171,6 @@ DEFAULT_LAT = float(os.environ.get("NWS_LAT", "38.8977"))
 DEFAULT_LON = float(os.environ.get("NWS_LON", "-77.0365"))
 DEFAULT_NWS_USER_AGENT = os.environ.get("NWS_USER_AGENT", "widgets/1.0 (local)")
 
-_CONFIG_PATH = os.path.join(_WORKSPACE_DIR, "config.json")
 _config_lock = threading.Lock()
 _config_cache: dict | None = None
 _config_mtime: float | None = None
@@ -448,7 +450,7 @@ def _urlopen_with_proxy_setting(
 
 
 def _load_config_file() -> dict:
-    """Load optional config.json from workspace root.
+    """Load optional config.json from the user configuration directory.
 
     Expected shape (recommended):
     {
@@ -513,7 +515,6 @@ def save_config_file(data: dict) -> bool:
     if not isinstance(data, dict):
         return False
 
-    tmp = _CONFIG_PATH + ".tmp"
     try:
         raw = json.dumps(data, ensure_ascii=False, indent=2)
     except Exception:
@@ -521,11 +522,7 @@ def save_config_file(data: dict) -> bool:
 
     with _config_lock:
         try:
-            os.makedirs(os.path.dirname(_CONFIG_PATH), exist_ok=True)
-            with open(tmp, "w", encoding="utf-8") as f:
-                f.write(raw)
-                f.write("\n")
-            os.replace(tmp, _CONFIG_PATH)
+            write_config(_CONFIG_PATH, raw)
             try:
                 mtime = os.path.getmtime(_CONFIG_PATH)
             except Exception:
@@ -536,15 +533,9 @@ def save_config_file(data: dict) -> bool:
             setattr(get_config_cached, "_cached_at", time.time())
             return True
         except Exception:
-            try:
-                if os.path.exists(tmp):
-                    os.remove(tmp)
-            except Exception:
-                pass
             return False
 
 
-_USERFEED_CONFIG_PATH = os.path.join(_WORKSPACE_DIR, "userfeedconfig.json")
 _userfeed_lock = threading.Lock()
 _userfeed_cache: dict | None = None
 _userfeed_mtime: float | None = None
@@ -601,7 +592,6 @@ def save_userfeed_config_file(data: dict) -> bool:
     if not isinstance(data, dict):
         return False
 
-    tmp = _USERFEED_CONFIG_PATH + ".tmp"
     try:
         raw = json.dumps(data, ensure_ascii=False, indent=2)
     except Exception:
@@ -609,11 +599,7 @@ def save_userfeed_config_file(data: dict) -> bool:
 
     with _userfeed_lock:
         try:
-            os.makedirs(os.path.dirname(_USERFEED_CONFIG_PATH), exist_ok=True)
-            with open(tmp, "w", encoding="utf-8") as f:
-                f.write(raw)
-                f.write("\n")
-            os.replace(tmp, _USERFEED_CONFIG_PATH)
+            write_config(_USERFEED_CONFIG_PATH, raw)
             try:
                 mtime = os.path.getmtime(_USERFEED_CONFIG_PATH)
             except Exception:
@@ -624,11 +610,6 @@ def save_userfeed_config_file(data: dict) -> bool:
             setattr(get_userfeed_config_cached, "_cached_at", time.time())
             return True
         except Exception:
-            try:
-                if os.path.exists(tmp):
-                    os.remove(tmp)
-            except Exception:
-                pass
             return False
 
 

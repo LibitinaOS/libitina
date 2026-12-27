@@ -30,6 +30,9 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 
+from utils.user_paths import CONFIG_PATH as _CONFIG_PATH
+from utils.user_paths import USERFEED_CONFIG_PATH as _USERFEED_CONFIG_PATH
+
 
 class LightspeedBlockedError(RuntimeError):
   pass
@@ -123,13 +126,7 @@ _DEFAULT_SETTINGS = {
 
 _ID_RE = re.compile(r"^[a-z0-9_-]{1,64}$")
 
-_CONFIG_PATH = os.path.abspath(
-  os.path.join(os.path.dirname(__file__), "..", "..", "config.json")
-)
 
-_USERFEED_CONFIG_PATH = os.path.abspath(
-  os.path.join(os.path.dirname(__file__), "..", "..", "userfeedconfig.json")
-)
 
 _DEFAULT_NEWS_PATH = os.path.abspath(
   os.path.join(os.path.dirname(__file__), "..", "..", "default_news.json")

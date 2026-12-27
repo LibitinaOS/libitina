@@ -18,6 +18,8 @@
 import json
 import os
 import ssl
+
+from utils.user_paths import CONFIG_PATH as _CONFIG_PATH
 import threading
 import time
 import urllib.request
@@ -28,9 +30,6 @@ from flask import jsonify
 
 WIDGET_TITLE = "Wikipedia Featured Article"
 
-_CONFIG_PATH = os.path.abspath(
-  os.path.join(os.path.dirname(__file__), "..", "..", "config.json")
-)
 
 _cache_lock = threading.Lock()
 _cache_payload: dict | None = None

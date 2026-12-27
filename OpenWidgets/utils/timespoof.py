@@ -29,12 +29,17 @@ import os
 from pathlib import Path
 from urllib.parse import urlparse
 
+if __package__:
+    from .user_paths import CONFIG_PATH, cache_dir
+else:
+    from user_paths import CONFIG_PATH, cache_dir
+
 app = Flask(__name__)
 
 MRSS_NS = "http://search.yahoo.com/mrss/"
 
 # On-disk cache settings (can be overridden via CLI)
-CACHE_DIR = Path(os.environ.get("TIMESPOOF_CACHE_DIR", str(Path(__file__).resolve().parent / "_timespoof_cache")))
+CACHE_DIR = Path(os.environ.get("TIMESPOOF_CACHE_DIR", str(cache_dir / "timespoof")))
 CACHE_ONLY = os.environ.get("TIMESPOOF_CACHE_ONLY", "0") == "1"
 
 # Safety limits for media caching
@@ -50,8 +55,7 @@ def _use_system_proxy_for_requests() -> bool:
     Defaults to True to match requests' default behavior.
     """
     try:
-        config_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "config.json"))
-        with open(config_path, "r", encoding="utf-8") as f:
+        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
             cfg = json.load(f)
         if not isinstance(cfg, dict):
             return True
