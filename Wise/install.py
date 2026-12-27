@@ -4,6 +4,7 @@
 
 import argparse
 from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 import fcntl
 import json
@@ -31,9 +32,22 @@ GRUB_TARGETS = {'amd64': ('x86_64-efi', 'grubx64.efi'),
                 'arm64': ('arm64-efi', 'grubaa64.efi')}
 NETWORK_UNIT = 'etc/systemd/system/libitina-recovery-network.service'
 RECOVERY_ENV = 'EFI/Libitina/recovery.env'
+INSTALL_OUTPUT = ContextVar('install_output', default=None)
+
+
+def report(message, *, error=False, flush=False):
+    output = INSTALL_OUTPUT.get()
+    if output is None:
+        print(message, file=sys.stderr if error else sys.stdout, flush=flush)
+    else:
+        output(message)
 
 
 class InstallError(Exception):
+    pass
+
+
+class InstallCancelled(InstallError):
     pass
 
 
@@ -95,10 +109,21 @@ class ExistingBoot:
 
 
 def command(*args, capture=False, check=True, input_text=None, quiet=False):
-    result = subprocess.run(tuple(map(str, args)), text=True, input=input_text, check=False,
-                            stdout=subprocess.PIPE if capture or quiet else None,
-                            stderr=subprocess.PIPE if capture or quiet else None,
-                            env={**os.environ, 'LC_ALL': 'C'})
+    output = INSTALL_OUTPUT.get()
+    argv = tuple(map(str, args))
+    env = {**os.environ, 'LC_ALL': 'C'}
+    if output is not None and not (capture or quiet) and input_text is None:
+        with subprocess.Popen(argv, text=True, errors='replace', stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env) as process:
+            for line in process.stdout:
+                if line.strip():
+                    output(line.rstrip())
+            result = subprocess.CompletedProcess(argv, process.wait())
+    else:
+        result = subprocess.run(argv, text=True, input=input_text, check=False, env=env,
+                                stdin=subprocess.DEVNULL if output is not None and input_text is None else None,
+                                stdout=subprocess.PIPE if capture or quiet else None,
+                                stderr=subprocess.PIPE if capture or quiet else None)
     if check and result.returncode:
         detail = (result.stderr or result.stdout or '').strip()
         raise InstallError(f'{Path(args[0]).name} exited with status {result.returncode}'
@@ -161,6 +186,10 @@ def disk_snapshot(path):
                  if device['path'] == path and device['type'] == 'disk'), None)
     if disk is None or disk['ro'] or not disk['size']:
         raise InstallError(f'{path} is no longer an available writable disk')
+    return disk_identity(disk)
+
+
+def disk_identity(disk):
     for device in walk(disk):
         holders = Path('/sys/dev/block') / device['maj:min'] / 'holders'
         if (any(device.get('mountpoints') or []) or device['type'] not in ('disk', 'part')
@@ -502,7 +531,7 @@ def backup_table(disk, original, directory):
             command('sfdisk', '--dump', disk, capture=True).stdout)
         command('sfdisk', '--backup-pt-sectors', '--backup-file', directory / 'sector', disk,
                 capture=True)
-    print(f'Partition table and initial boot sectors backed up in {directory}', flush=True)
+    report(f'Partition table and initial boot sectors backed up in {directory}', flush=True)
     return directory
 
 
@@ -557,7 +586,7 @@ def show_recovery_space(volume, work):
     size = re.search(r'^Filesystem size (\d+) bytes', stats, re.MULTILINE)
     if size:
         available = shutil.disk_usage(work).free // MIB
-        print(f'RecoveryOS compressed source is {int(size[1]) / MIB:.1f} MiB. '
+        report(f'RecoveryOS compressed source is {int(size[1]) / MIB:.1f} MiB. '
               f'{available} MiB free in {work.parent} for the rebuilt image.')
 
 
@@ -577,7 +606,7 @@ def write_volumes(plan, entries, image, ids, recovery):
                 or int(command('blockdev', '--getsize64', node, capture=True).stdout)
                 != entries[node]['size'] * plan.sector):
             raise InstallError(f'The kernel has an unexpected size or identity for {node}')
-        print(f'Installing {role} on {node}', flush=True)
+        report(f'Installing {role} on {node}', flush=True)
         command('wipefs', '--all', '--lock=yes', node)
         if role == 'fat':
             command('mkfs.vfat', '-F', '32', '-n', 'LIBITINA', node)
@@ -721,42 +750,48 @@ def install_boot(plan, root, target, filename):
 
 def print_plan(plan, image, mode, loader):
     action = 'Replace all partitions' if plan.replace else 'Install into unallocated space'
-    print(f'\n{action} on {plan.disk}, {plan.scheme.upper()}, {mode.upper()}.')
-    print(f'Image: {image.arch}, {"rootless" if image.rootless else "writable root"}'
+    report(f'\n{action} on {plan.disk}, {plan.scheme.upper()}, {mode.upper()}.')
+    report(f'Image: {image.arch}, {"rootless" if image.rootless else "writable root"}'
           + (', RecoveryOS' if 'recovery' in image.volumes else ''))
     if loader.title:
-        print(f'Existing bootloader: {loader.title}')
+        report(f'Existing bootloader: {loader.title}')
     if not plan.replace and mode == 'bios':
-        print('GRUB will replace the boot code on the disk and provide the boot menu.')
+        report('GRUB will replace the boot code on the disk and provide the boot menu.')
     if not plan.replace and plan.scheme == 'dos' and image.rootless:
-        print('The GPT-based factory-reset command is unavailable on MBR.')
+        report('The GPT-based factory-reset command is unavailable on MBR.')
     for part in plan.parts:
-        print(f'  {partition_node(plan.disk, part.number):16} {part.role:10} '
+        report(f'  {partition_node(plan.disk, part.number):16} {part.role:10} '
               f'{part.size * plan.sector / MIB:10.1f} MiB at sector {part.start}')
 
 
-def install(args, work):
-    prompt = ('Path to the .img relative to the Windows partition root: ' if args.windows_source
-              else 'Path to the trusted BuildTool .img: ')
-    image_path = args.image or input(prompt)
+def image_source(image_path, windows_partition=''):
     image_path = image_path.strip()
     if not image_path:
         raise InstallError('Enter a path to the BuildTool IMG')
-    if args.windows_source:
+    if windows_partition:
         path = Path(image_path)
         if path.is_absolute() or '..' in path.parts:
             raise InstallError('Use an image path relative to the Windows partition root')
-        partition = str(Path(args.windows_source).resolve(strict=True))
-        source = ImageSource(path, partition)
-    else:
-        if image_path.startswith('~/') and os.environ.get('SUDO_USER'):
-            image_path = str(Path(pwd.getpwnam(os.environ['SUDO_USER']).pw_dir) / image_path[2:])
-        source = ImageSource(Path(image_path).expanduser().resolve(strict=True))
-    disk = args.disk or choose_disk()
+        return ImageSource(path, str(Path(windows_partition).resolve(strict=True)))
+    if image_path.startswith('~/') and os.environ.get('SUDO_USER'):
+        image_path = str(Path(pwd.getpwnam(os.environ['SUDO_USER']).pw_dir) / image_path[2:])
+    return ImageSource(Path(image_path).expanduser().resolve(strict=True))
+
+
+def run_install(source, disk, mode, *, work_dir, backup_dir, confirm, output=None,
+                expected_identity=None):
+    """Prepare and review a plan under the disk lock before applying it."""
     disk = str(Path(disk).resolve(strict=True))
     identity = disk_snapshot(disk)
-    with lock_disk(identity):
-        install_to_disk(args, work, source, disk, identity)
+    if expected_identity is not None and identity != expected_identity:
+        raise InstallError('The target disk changed after it was selected. Refresh the disk list.')
+    token = INSTALL_OUTPUT.set(output)
+    try:
+        with lock_disk(identity), tempfile.TemporaryDirectory(
+                prefix='libitina-install-', dir=work_dir) as directory:
+            install_to_disk(source, disk, identity, mode, Path(directory), backup_dir, confirm)
+    finally:
+        INSTALL_OUTPUT.reset(token)
 
 
 def check_windows_source(source, original, replace):
@@ -773,9 +808,7 @@ def check_windows_source(source, original, replace):
         raise InstallError('The Windows source partition must contain an NTFS filesystem')
 
 
-def install_to_disk(args, work, source, disk, identity):
-    action = args.mode or ('free' if source.windows_partition else
-                           input('Choose free space [f] or replace disk [r]: ').strip().lower())
+def install_to_disk(source, disk, identity, action, work, backup_dir, confirm):
     if action not in ('f', 'r', 'free', 'replace'):
         raise InstallError('Choose free space or replace disk')
     replace = action in ('r', 'replace')
@@ -800,18 +833,17 @@ def install_to_disk(args, work, source, disk, identity):
         plan = partition_plan(disk, identity[1], sector, original, replace, mode, image)
         print_plan(plan, image, mode, loader)
         if source.windows_partition:
-            print(f'Windows image source: {source.windows_partition}, mounted read-only for image reads.')
+            report(f'Windows image source: {source.windows_partition}, mounted read-only for image reads.')
         if 'recovery' in image.volumes:
             require({'unsquashfs': 'squashfs-tools', 'mksquashfs': 'squashfs-tools'})
             show_recovery_space(image.volumes['recovery'], work)
     if disk_snapshot(disk) != identity or table(disk) != original:
         raise InstallError('The target disk or its partition table changed while inspecting the image')
     partition_command(plan, preview=True)
-    if args.dry_run:
+    if confirm is None:
         return
-    confirmation = f'{"REPLACE" if replace else "INSTALL"} {disk}'
-    if input(f'Enter {confirmation} to continue: ').strip() != confirmation:
-        raise InstallError('Installation cancelled')
+    if not confirm(plan):
+        raise InstallCancelled('Installation cancelled')
     ids = {part.role: planned_id(plan, original, part) for part in plan.parts
            if part.role in image.volumes}
     recovery = None
@@ -821,7 +853,7 @@ def install_to_disk(args, work, source, disk, identity):
             recovery = prepare_recovery(current_image, ids, work, length)
     if disk_snapshot(disk) != identity or table(disk) != original:
         raise InstallError('The target disk or its partition table changed after confirmation')
-    backup = backup_table(disk, original, args.backup_dir)
+    backup = backup_table(disk, original, backup_dir)
     can_remove = False
     try:
         partition_command(plan)
@@ -849,14 +881,34 @@ def install_to_disk(args, work, source, disk, identity):
             try:
                 remove_new_partitions(plan, original, identity)
             except (InstallError, OSError, ValueError, KeyError) as error:
-                print(f'Could not restore the original layout. {error}', file=sys.stderr)
+                report(f'Could not restore the original layout. {error}', error=True)
             else:
-                print('Removed the new partitions and verified the original layout.', file=sys.stderr)
+                report('Removed the new partitions and verified the original layout.', error=True)
                 raise
-        print(f'The disk may contain a partial installation. Partition backups are in {backup}.',
-              file=sys.stderr)
+        report(f'The disk may contain a partial installation. Partition backups are in {backup}.',
+              error=True)
         raise
-    print(f'LibitinaOS installed on {disk}. Reboot and select it in the boot menu.')
+    report(f'LibitinaOS installed on {disk}. Reboot and select it in the boot menu.')
+
+
+def confirm_terminal(plan):
+    confirmation = f'{"REPLACE" if plan.replace else "INSTALL"} {plan.disk}'
+    return input(f'Enter {confirmation} to continue: ').strip() == confirmation
+
+
+def enter_mount_namespace(script):
+    os.execvp('unshare', ['unshare', '--mount', '--propagation', 'private',
+                         sys.executable, str(Path(script).resolve()),
+                         *sys.argv[1:], '--mount-namespace'])
+
+
+def require_install_tools():
+    require({'unshare': 'util-linux', 'lsblk': 'util-linux', 'blkid': 'util-linux',
+             'blockdev': 'util-linux', 'sfdisk': 'fdisk', 'losetup': 'mount',
+             'wipefs': 'util-linux', 'mount': 'mount', 'udevadm': 'udev',
+             'mkfs.vfat': 'dosfstools', 'tune2fs': 'e2fsprogs', 'e2fsck': 'e2fsprogs',
+             'grub-install': 'grub2-common', 'grub-script-check': 'grub-common',
+             'grub-editenv': 'grub-common'})
 
 
 def main():
@@ -881,18 +933,17 @@ def main():
     if os.geteuid() != 0:
         parser.exit(1, 'Run this installer with sudo from an Ubuntu live session.\n')
     try:
-        require({'unshare': 'util-linux', 'lsblk': 'util-linux', 'blkid': 'util-linux',
-                 'blockdev': 'util-linux', 'sfdisk': 'fdisk', 'losetup': 'mount',
-                 'wipefs': 'util-linux', 'mount': 'mount', 'udevadm': 'udev',
-                 'mkfs.vfat': 'dosfstools', 'tune2fs': 'e2fsprogs', 'e2fsck': 'e2fsprogs',
-                 'grub-install': 'grub2-common', 'grub-script-check': 'grub-common',
-                 'grub-editenv': 'grub-common'})
+        require_install_tools()
         if not args.mount_namespace:
-            os.execvp('unshare', ['unshare', '--mount', '--propagation', 'private',
-                                 sys.executable, str(Path(__file__).resolve()),
-                                 *sys.argv[1:], '--mount-namespace'])
-        with tempfile.TemporaryDirectory(prefix='libitina-install-', dir=args.work_dir) as directory:
-            install(args, Path(directory))
+            enter_mount_namespace(__file__)
+        prompt = ('Path to the .img relative to the Windows partition root: ' if args.windows_source
+                  else 'Path to the trusted BuildTool .img: ')
+        source = image_source(args.image or input(prompt), args.windows_source)
+        disk = args.disk or choose_disk()
+        mode = args.mode or ('free' if source.windows_partition else
+                             input('Choose free space [f] or replace disk [r]: ').strip().lower())
+        run_install(source, disk, mode, work_dir=args.work_dir, backup_dir=args.backup_dir,
+                    confirm=None if args.dry_run else confirm_terminal)
     except (InstallError, OSError, ValueError, KeyError, EOFError, KeyboardInterrupt) as error:
         parser.exit(1, f'Installer stopped. {error or "Installation cancelled."}\n')
 
