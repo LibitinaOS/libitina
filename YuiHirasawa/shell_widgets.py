@@ -102,7 +102,7 @@ def launch_from_launcher(parent, app, on_started=None):
         on_started()
 
 
-def round_window_corners(window: Gtk.Window, radius: int = 12) -> None:
+def round_window_corners(window: Gtk.Window, radius: int = 12, *, padding: int | None = None) -> None:
     """Let GTK paint an opaque themed background with transparent corners."""
     visual = window.get_screen().get_rgba_visual()
     if visual is not None:
@@ -115,30 +115,29 @@ def round_window_corners(window: Gtk.Window, radius: int = 12) -> None:
             background-image: none;
             background-color: alpha(@theme_bg_color, 1);
             border-radius: {radius}px;
-            padding: {radius}px;
+            padding: {radius if padding is None else padding}px;
         }}
     """.encode())
     window.get_style_context().add_provider(provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
 
-def animate_window_from_edge(window: Gtk.Window, edge, duration_ms: int = 240) -> Gtk.Stack:
+def animate_window_from_edge(window: Gtk.Window, edge, duration_ms: int = 240, *,
+                             radius: int = 12, padding: int | None = None) -> Gtk.Stack:
     """Slide a normally allocated panel inside a stable layer surface.
 
     GtkStack moves its internal GdkWindow on the frame clock, without changing
     the panel's preferred size on every frame like a GtkRevealer.
     """
-    transition = (Gtk.StackTransitionType.SLIDE_LEFT
-                  if edge == GtkLayerShell.Edge.RIGHT
-                  else Gtk.StackTransitionType.SLIDE_UP)
-    reverse = (Gtk.StackTransitionType.SLIDE_RIGHT
-               if edge == GtkLayerShell.Edge.RIGHT
-               else Gtk.StackTransitionType.SLIDE_DOWN)
+    transition, reverse = {
+        GtkLayerShell.Edge.LEFT: (Gtk.StackTransitionType.SLIDE_RIGHT, Gtk.StackTransitionType.SLIDE_LEFT),
+        GtkLayerShell.Edge.RIGHT: (Gtk.StackTransitionType.SLIDE_LEFT, Gtk.StackTransitionType.SLIDE_RIGHT),
+    }.get(edge, (Gtk.StackTransitionType.SLIDE_UP, Gtk.StackTransitionType.SLIDE_DOWN))
     content = window.get_child()
     window.remove(content)
     # Move the rounded background with the controls, leaving the rest of the
-    # surface transparent. Keep the original padding on the panel itself.
+    # surface transparent.
     window.get_style_context().remove_class("rounded-shell-window")
-    round_window_corners(content)
+    round_window_corners(content, radius, padding=padding)
     window.get_style_context().add_class("sliding-shell-surface")
     provider = Gtk.CssProvider()
     provider.load_from_data(b"""
