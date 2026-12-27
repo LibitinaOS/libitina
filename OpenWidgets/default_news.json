@@ -8,93 +8,112 @@
         "name": "Windows Central",
         "tagline": "Windows news, reviews, and how-tos.",
         "url": "https://www.windowscentral.com/feeds.xml",
-        "channels": ["Windows", "Microsoft", "Tech"],
+        "channels": [
+          "Windows",
+          "Microsoft",
+          "Tech"
+        ],
         "max_stories": 0,
         "priority": 5,
         "randomness": 0.35,
         "ownership_category": "corporate-owned",
         "owner_name": "Future plc",
-        "owner_url": "https://en.wikipedia.org/wiki/Future_plc",
-        "political_lean": 0.5,
+        "owner_url": "https://www.futureplc.com/",
+        "political_lean": null,
         "logo_path": "/static/logos/windows_central.png",
-        "description": "Windows Central is a technology news site focused on Microsoft, Windows, Xbox, Surface, and related hardware and software. It publishes breaking news, reviews, guides, and opinion pieces, and is part of a larger portfolio of tech publications."
+        "description": "Microsoft-focused commercial technology publication covering Windows, Xbox, Surface, reviews and practical guides."
       },
       {
         "id": "maia_blog",
         "name": "maia :3",
         "tagline": "Personal blog of a hacktivist.",
         "url": "https://maia.crimew.gay/feed.xml",
-        "channels": ["Hacking", "Tech"],
+        "channels": [
+          "Hacking",
+          "Tech"
+        ],
         "max_stories": 0,
         "priority": 6.5,
         "randomness": 0.3,
         "ownership_category": "individual-owned",
         "owner_name": "maia arson crimew",
-        "owner_url": "https://en.wikipedia.org/wiki/Maia_arson_crimew",
-        "political_lean": 0.35,
+        "owner_url": "https://maia.crimew.gay/",
+        "political_lean": 0.15,
         "logo_path": "/static/logos/maia_blog.png",
-        "description": "A personal blog that frequently covers technology, security, privacy, and internet culture from an explicitly activist perspective. Like many personal outlets, topics can be idiosyncratic and opinionated, and the tone may vary from post to post."
+        "description": "Personal hacktivist blog covering security, internet culture and technology from an openly left-wing activist perspective; not a conventional newsroom."
       },
       {
         "id": "ars_technica",
         "name": "Ars Technica",
         "tagline": "Technology news and analysis.",
         "url": "https://feeds.arstechnica.com/arstechnica/index",
-        "channels": ["Tech"],
+        "channels": [
+          "Tech"
+        ],
         "max_stories": 0,
         "priority": 4,
         "randomness": 0.35,
         "ownership_category": "corporate-owned",
-        "owner_name": null,
-        "political_lean": 0.5,
+        "owner_name": "Conde Nast (Advance Publications)",
+        "political_lean": null,
         "logo_path": "/static/logos/ars_technica.png",
-        "description": "Ars Technica is a long-running technology publication known for in-depth reporting and analysis across software, hardware, security, science, and policy. It blends breaking tech news with detailed explainers and reviews aimed at a technically literate audience."
+        "description": "Technology and science reporting with detailed coverage of computing, security, research and technology policy.",
+        "owner_url": "https://arstechnica.com/about-us/"
       },
       {
         "id": "techcrunch",
         "name": "TechCrunch",
         "tagline": "Startup and technology news.",
         "url": "https://techcrunch.com/feed/",
-        "channels": ["Tech", "Business"],
+        "channels": [
+          "Tech",
+          "Business"
+        ],
         "max_stories": 0,
         "priority": 3,
         "randomness": 0.35,
         "ownership_category": "corporate-owned",
-        "owner_name": null,
-        "political_lean": 0.5,
+        "owner_name": "Regent (Yahoo retains a minority interest)",
+        "political_lean": null,
         "logo_path": "/static/logos/techcrunch.png",
-        "description": "TechCrunch focuses on startups, venture capital, and the technology business ecosystem. Coverage includes product launches, funding rounds, industry trends, and analysis of major tech companies and markets."
+        "description": "Startup, venture capital and technology business reporting; acquired by private equity firm Regent in 2025.",
+        "owner_url": "https://techcrunch.com/2025/03/21/techcrunch-has-personal-news/"
       },
       {
         "id": "engadget",
         "name": "Engadget",
         "tagline": "Consumer tech news and reviews.",
         "url": "https://www.engadget.com/rss.xml",
-        "channels": ["Tech"],
+        "channels": [
+          "Tech"
+        ],
         "max_stories": 0,
         "priority": 3,
         "randomness": 0.35,
         "ownership_category": "corporate-owned",
-        "owner_name": null,
-        "political_lean": 0.5,
+        "owner_name": "Static Media Inc. (backed by Novacap)",
+        "political_lean": null,
         "logo_path": "/static/logos/engadget.png",
-        "description": "Engadget covers consumer technology, including gadgets, mobile devices, computing, and product reviews. It mixes breaking news with hands-on coverage and buying advice for mainstream tech audiences."
+        "description": "Consumer technology news, reviews and buying advice; acquired by Static Media in 2026.",
+        "owner_url": "https://www.engadget.com/policies/"
       },
       {
         "id": "aljazeera_all",
         "name": "Al Jazeera",
         "tagline": "International news.",
         "url": "https://www.aljazeera.com/xml/rss/all.xml",
-        "channels": ["World"],
+        "channels": [
+          "World"
+        ],
         "max_stories": 0,
         "priority": 2,
         "randomness": 0.35,
-        "ownership_category": "state-owned / government-run",
-        "owner_name": "State of Qatar",
-        "owner_url": "https://en.wikipedia.org/wiki/Qatar",
-        "political_lean": 0.5,
+        "ownership_category": "public-benefit foundation (Qatar-funded)",
+        "owner_name": "Al Jazeera Media Network (private foundation for public benefit under Qatari law; funded in part by Qatar)",
+        "owner_url": "https://network.aljazeera.net/en/more/faq",
+        "political_lean": 0.3,
         "logo_path": "/static/logos/aljazeera_all.png",
-        "description": "Al Jazeera is an international news network best known for global and Middle East coverage. It produces a mix of breaking news, long-form reporting, and analysis across politics, conflict, and society."
+        "description": "International news network operating under Qatari law as a private foundation for public benefit. The network says it is funded in part by Qatar; its legal status and public funding should be distinguished from direct state ownership."
       }
     ],
     "Deutsch": [
@@ -103,45 +122,55 @@
         "name": "heise online",
         "tagline": "IT-News, Analysen und Hintergründe.",
         "url": "https://www.heise.de/rss/heise-atom.xml",
-        "channels": ["Technik"],
+        "channels": [
+          "Technik"
+        ],
         "max_stories": 0,
         "priority": 4,
         "randomness": 0.35,
         "ownership_category": "corporate-owned",
-        "owner_name": null,
-        "political_lean": 0.5,
+        "owner_name": "Heise Medien GmbH & Co. KG",
+        "political_lean": null,
         "logo_path": "/static/logos/heise.png",
-        "description": "heise online is a German technology news outlet covering IT, software, security, and the digital economy. It is widely read in German-speaking tech circles and publishes both news and deeper analysis."
+        "description": "German technology journalism covering computing, security, software and digital policy.",
+        "owner_url": "https://www.heise.de/tipps-tricks/Impressum"
       },
       {
         "id": "golem",
         "name": "Golem.de",
         "tagline": "IT-News für Profis.",
         "url": "https://rss.golem.de/rss.php?feed=RSS2.0",
-        "channels": ["Technik"],
+        "channels": [
+          "Technik"
+        ],
         "max_stories": 0,
         "priority": 4,
         "randomness": 0.35,
         "ownership_category": "corporate-owned",
-        "owner_name": null,
-        "political_lean": 0.5,
+        "owner_name": "Golem Media GmbH (Computec Media / Marquard Group)",
+        "political_lean": null,
         "logo_path": "/static/logos/golem.png",
-        "description": "Golem.de is a German-language tech publication focused on IT, software development, security, and digital policy. It targets professional readers with news, explainers, and industry reporting."
+        "description": "German IT journalism for professional and enthusiast audiences, including software, security and digital policy.",
+        "owner_url": "https://www.golem.de/sonstiges/impressum.html"
       },
       {
         "id": "netzpolitik",
         "name": "netzpolitik.org",
         "tagline": "Digitale Freiheitsrechte, Politik und Gesellschaft.",
         "url": "https://netzpolitik.org/feed/",
-        "channels": ["Politik", "Technik"],
+        "channels": [
+          "Politik",
+          "Technik"
+        ],
         "max_stories": 0,
         "priority": 3,
         "randomness": 0.35,
         "ownership_category": "independent organization (non-corporate)",
-        "owner_name": null,
+        "owner_name": "netzpolitik.org e. V.",
         "political_lean": 0.25,
         "logo_path": "/static/logos/netzpolitik.png",
-        "description": "netzpolitik.org is a German outlet focused on digital rights, surveillance, privacy, and internet policy. It blends reporting with advocacy-oriented analysis around civil liberties in the digital sphere."
+        "description": "Donation-funded nonprofit newsroom with an explicit digital civil liberties and social solidarity mission, covering surveillance, privacy and digital policy.",
+        "owner_url": "https://netzpolitik.org/ueber-uns/"
       }
     ]
   },
@@ -153,60 +182,77 @@
           "name": "CNN",
           "tagline": "US and world news.",
           "url": "https://rss.cnn.com/rss/cnn_topstories.rss",
-          "channels": ["US", "World", "Politics"],
+          "channels": [
+            "US",
+            "World",
+            "Politics"
+          ],
           "max_stories": 0,
           "priority": 3,
           "randomness": 0.35,
           "ownership_category": "corporate-owned",
-          "owner_name": null,
-          "political_lean": 0.45,
+          "owner_name": "Skydance Corporation (formerly Paramount Skydance)",
+          "political_lean": 0.35,
           "logo_path": "/static/logos/cnn.png",
-          "description": "CNN is a major US-based cable and digital news organization covering US politics, world affairs, business, and breaking news. It publishes fast-moving headline coverage along with analysis, opinion, and feature reporting."
+          "description": "US and international news, analysis and opinion. CNN became part of Skydance following its October 2026 acquisition of Warner Bros. Discovery; ownership changes do not automatically establish editorial bias.",
+          "owner_url": "https://paramount.gcs-web.com/news-releases/news-release-details/paramount-completes-acquisition-warner-bros-discovery-creating"
         },
         {
           "id": "ap_top",
           "name": "AP News",
           "tagline": "Top headlines from The Associated Press.",
           "url": "https://apnews.com/hub/ap-top-news?output=rss",
-          "channels": ["US", "World"],
+          "channels": [
+            "US",
+            "World"
+          ],
           "max_stories": 0,
           "priority": 3,
           "randomness": 0.35,
           "ownership_category": "independent organization (non-corporate)",
-          "owner_name": "The Associated Press",
+          "owner_name": "The Associated Press (member-owned nonprofit cooperative)",
           "political_lean": 0.5,
           "logo_path": "/static/logos/ap_top.png",
-          "description": "The Associated Press (AP) is a global news cooperative that supplies reporting to many other outlets. Its coverage emphasizes straight-news reporting, fast breaking updates, and broad geographic reach."
+          "description": "Independent, not-for-profit news cooperative owned by member news organizations. Political-lean assessments differ by coverage: AllSides rates general AP news Center and U.S. politics Lean Left, so this mixed top-news feed is not assigned a single leftward score.",
+          "owner_url": "https://www.ap.org/"
         },
         {
           "id": "npr_news",
           "name": "NPR News",
           "tagline": "US news from NPR.",
           "url": "https://feeds.npr.org/1001/rss.xml",
-          "channels": ["US", "Politics"],
+          "channels": [
+            "US",
+            "Politics"
+          ],
           "max_stories": 0,
           "priority": 2,
           "randomness": 0.35,
-          "ownership_category": "publicly funded (editorially independent)",
-          "owner_name": "NPR",
-          "political_lean": 0.4,
+          "ownership_category": "independent organization (non-corporate)",
+          "owner_name": "National Public Radio, Inc. (nonprofit membership organization)",
+          "political_lean": 0.35,
           "logo_path": "/static/logos/npr_news.png",
-          "description": "NPR is a US public media network producing news, audio programs, and digital reporting. It is best known for radio and podcast journalism, with coverage spanning politics, culture, and international news."
+          "description": "Independent nonprofit public media network supported by station fees, donations and sponsorship. Its digital news is generally assessed as leaning left; public service does not imply government ownership.",
+          "owner_url": "https://www.npr.org/"
         },
         {
           "id": "pbs_newshour",
           "name": "PBS NewsHour",
           "tagline": "Top headlines from PBS NewsHour.",
           "url": "https://www.pbs.org/newshour/feeds/rss/headlines",
-          "channels": ["US", "World"],
+          "channels": [
+            "US",
+            "World"
+          ],
           "max_stories": 0,
           "priority": 2,
           "randomness": 0.35,
-          "ownership_category": "publicly funded (editorially independent)",
-          "owner_name": "PBS",
-          "political_lean": 0.5,
+          "ownership_category": "independent organization (non-corporate)",
+          "owner_name": "NewsHour Productions LLC (WETA nonprofit subsidiary)",
+          "political_lean": 0.4,
           "logo_path": "/static/logos/pbs_newshour.png",
-          "description": "PBS NewsHour is a US public television news program known for longer-form interviews and explainers. Its reporting often emphasizes context and analysis over rapid headline churn."
+          "description": "Public television news program produced by a nonprofit WETA subsidiary and distributed by PBS, emphasizing interviews, reporting and analysis.",
+          "owner_url": "https://newshourproductions.org/homepage/about/"
         }
       ],
       "United Kingdom": [
@@ -215,45 +261,58 @@
           "name": "BBC News",
           "tagline": "UK and world news.",
           "url": "https://feeds.bbci.co.uk/news/rss.xml",
-          "channels": ["UK", "World", "Politics"],
+          "channels": [
+            "UK",
+            "World",
+            "Politics"
+          ],
           "max_stories": 0,
           "priority": 3,
           "randomness": 0.35,
           "ownership_category": "publicly funded (editorially independent)",
-          "owner_name": "BBC",
+          "owner_name": "British Broadcasting Corporation (Royal Charter corporation)",
           "political_lean": 0.5,
           "logo_path": "/static/logos/bbc_news.png",
-          "description": "BBC News is the news division of the UK’s public broadcaster, covering UK and global events across politics, business, science, and culture. It combines breaking news with analysis and features, and is widely syndicated internationally."
+          "description": "UK public service broadcaster operating under a Royal Charter and editorial impartiality requirements, with domestic and international reporting.",
+          "owner_url": "https://www.bbc.co.uk/"
         },
         {
           "id": "the_guardian_uk",
           "name": "The Guardian (UK)",
           "tagline": "UK news from The Guardian.",
           "url": "https://www.theguardian.com/uk/rss",
-          "channels": ["UK", "Politics"],
+          "channels": [
+            "UK",
+            "Politics"
+          ],
           "max_stories": 0,
           "priority": 3,
           "randomness": 0.35,
-          "ownership_category": "independent organization (non-corporate)",
-          "owner_name": "The Scott Trust (Guardian Media Group)",
-          "political_lean": 0.3,
+          "ownership_category": "corporate-owned",
+          "owner_name": "Guardian Media Group (sole shareholder: Scott Trust Limited)",
+          "political_lean": 0.25,
           "logo_path": "/static/logos/the_guardian_uk.png",
-          "description": "The Guardian is a UK-based newspaper and digital outlet known for investigative reporting, commentary, and extensive political coverage. It has a strong presence online and publishes both UK-focused and international news."
+          "description": "UK news and investigative journalism with a broadly progressive editorial tradition. Trust-controlled corporate ownership reinvests profits in journalism.",
+          "owner_url": "https://www.theguardian.com/about/history"
         },
         {
           "id": "sky_news_uk",
           "name": "Sky News (UK)",
           "tagline": "UK news from Sky News.",
           "url": "https://feeds.skynews.com/feeds/rss/uk.xml",
-          "channels": ["UK", "World"],
+          "channels": [
+            "UK",
+            "World"
+          ],
           "max_stories": 0,
           "priority": 2,
           "randomness": 0.35,
           "ownership_category": "corporate-owned",
-          "owner_name": null,
-          "political_lean": 0.55,
+          "owner_name": "Sky Group (Comcast Corporation)",
+          "political_lean": 0.5,
           "logo_path": "/static/logos/sky_news_uk.png",
-          "description": "Sky News is a UK-based broadcast and digital news outlet covering UK politics, world news, and breaking stories. It produces rolling news coverage with a mix of live reporting and analysis."
+          "description": "UK rolling news broadcaster subject to broadcast impartiality rules. Comcast announced a proposed separation of NBCUniversal and Sky into a separate publicly traded company; the announcement is not itself a completed ownership change.",
+          "owner_url": "https://skygroup.sky/en-gb/about"
         }
       ],
       "Germany": [
@@ -262,15 +321,20 @@
           "name": "DW",
           "tagline": "News and analysis from Germany.",
           "url": "https://rss.dw.com/xml/rss-en-top",
-          "channels": ["Germany", "World", "Politics"],
+          "channels": [
+            "Germany",
+            "World",
+            "Politics"
+          ],
           "max_stories": 0,
           "priority": 3,
           "randomness": 0.35,
           "ownership_category": "publicly funded (editorially independent)",
-          "owner_name": "Deutsche Welle",
+          "owner_name": "Deutsche Welle (public-law broadcaster)",
           "political_lean": 0.5,
           "logo_path": "/static/logos/dw_en.png",
-          "description": "Deutsche Welle (DW) is Germany’s international public broadcaster. It publishes news and analysis in multiple languages, with coverage spanning Germany, Europe, and global politics."
+          "description": "German international public broadcaster funded primarily by the federal budget, with statutory editorial independence.",
+          "owner_url": "https://www.dw.com/"
         }
       ],
       "Switzerland": [
@@ -279,15 +343,20 @@
           "name": "SWI swissinfo.ch",
           "tagline": "Swiss news and analysis (EN).",
           "url": "https://www.swissinfo.ch/eng/rss.xml",
-          "channels": ["Switzerland", "World", "Politics"],
+          "channels": [
+            "Switzerland",
+            "World",
+            "Politics"
+          ],
           "max_stories": 0,
           "priority": 2,
           "randomness": 0.35,
           "ownership_category": "publicly funded (editorially independent)",
-          "owner_name": "SWI swissinfo.ch",
+          "owner_name": "SRG SSR",
           "political_lean": 0.5,
           "logo_path": "/static/logos/swissinfo_en.png",
-          "description": "SWI swissinfo.ch publishes Swiss news and explainers for an international audience, with a focus on Swiss politics, society, and direct democracy. It often provides context aimed at readers outside Switzerland."
+          "description": "International Swiss public service journalism operated by SRG SSR, covering Swiss politics, society and direct democracy.",
+          "owner_url": "https://www.srgssr.ch/en/who-we-are"
         }
       ]
     },
@@ -298,45 +367,59 @@
           "name": "DW (Deutsch)",
           "tagline": "Nachrichten und Analysen aus Deutschland.",
           "url": "https://rss.dw.com/xml/rss-de-top",
-          "channels": ["Deutschland", "Welt", "Politik"],
+          "channels": [
+            "Deutschland",
+            "Welt",
+            "Politik"
+          ],
           "max_stories": 0,
           "priority": 3,
           "randomness": 0.35,
           "ownership_category": "publicly funded (editorially independent)",
-          "owner_name": "Deutsche Welle",
+          "owner_name": "Deutsche Welle (Anstalt des oeffentlichen Rechts)",
           "political_lean": 0.5,
           "logo_path": "/static/logos/dw_de.png",
-          "description": "Deutsche Welle (DW) ist Deutschlands internationaler öffentlich-rechtlicher Auslandsrundfunk. Die deutschsprachigen Feeds bündeln Nachrichten, Hintergründe und Analysen zu Deutschland, Europa und der Welt."
+          "description": "Deutschlands internationaler Auslandsrundfunk, finanziert vor allem aus dem Bundeshaushalt und mit gesetzlich verankerter redaktioneller Unabhaengigkeit.",
+          "owner_url": "https://www.dw.com/"
         },
         {
           "id": "tagesschau",
           "name": "tagesschau.de",
           "tagline": "Nachrichten aus Deutschland und der Welt.",
           "url": "https://www.tagesschau.de/xml/rss2.0/",
-          "channels": ["Deutschland", "Welt", "Politik"],
+          "channels": [
+            "Deutschland",
+            "Welt",
+            "Politik"
+          ],
           "max_stories": 0,
           "priority": 3,
           "randomness": 0.35,
           "ownership_category": "publicly funded (editorially independent)",
-          "owner_name": "ARD",
+          "owner_name": "ARD (federfuehrend: Norddeutscher Rundfunk / NDR)",
           "political_lean": 0.5,
           "logo_path": "/static/logos/tagesschau.png",
-          "description": "tagesschau.de ist der Nachrichtenauftritt der ARD und gehört zu den bekanntesten Nachrichtenmarken in Deutschland. Der Feed bietet aktuelle Meldungen, Politik- und Weltberichterstattung sowie Hintergrundstücke."
+          "description": "Nachrichtenangebot der ARD, produziert von ARD-aktuell unter Federfuehrung des NDR; oeffentlich-rechtlicher Rundfunk mit redaktioneller Unabhaengigkeit.",
+          "owner_url": "https://www.tagesschau.de/"
         },
         {
           "id": "spiegel_top",
           "name": "DER SPIEGEL (Top)",
           "tagline": "Schlagzeilen und Top-Themen.",
           "url": "https://www.spiegel.de/schlagzeilen/tops/index.rss",
-          "channels": ["Deutschland", "Welt"],
+          "channels": [
+            "Deutschland",
+            "Welt"
+          ],
           "max_stories": 0,
           "priority": 2,
           "randomness": 0.35,
           "ownership_category": "corporate-owned",
-          "owner_name": null,
-          "political_lean": 0.5,
+          "owner_name": "SPIEGEL-Gruppe (50.5% employees, 25.5% Bertelsmann, 24% Augstein family)",
+          "political_lean": 0.35,
           "logo_path": "/static/logos/spiegel_top.png",
-          "description": "DER SPIEGEL ist ein deutsches Nachrichtenmagazin mit großer Online-Präsenz. Der Top-Feed enthält Schlagzeilen und wichtige Themen aus Politik, Wirtschaft, Wissenschaft und internationalem Geschehen."
+          "description": "Deutsches Nachrichtenmagazin mit investigativer Berichterstattung und tendenziell linksliberaler Ausrichtung. Die Mitarbeiter-KG haelt die Mehrheit der Anteile.",
+          "owner_url": "https://germany.mom-gmr.org/en/media/online/outlet/spiegel-de-113747/"
         }
       ],
       "Switzerland": [
@@ -345,30 +428,39 @@
           "name": "SRF News",
           "tagline": "Aktuelle Nachrichten von SRF.",
           "url": "https://www.srf.ch/news/bnf/rss/1890",
-          "channels": ["Schweiz", "Welt"],
+          "channels": [
+            "Schweiz",
+            "Welt"
+          ],
           "max_stories": 0,
           "priority": 3,
           "randomness": 0.35,
           "ownership_category": "publicly funded (editorially independent)",
-          "owner_name": "SRF",
+          "owner_name": "SRG SSR (Schweizer Radio und Fernsehen)",
           "political_lean": 0.5,
           "logo_path": "/static/logos/srf_news.png",
-          "description": "SRF News ist der Nachrichtenbereich von Schweizer Radio und Fernsehen (SRF). Die Berichterstattung umfasst Schweiz-Themen, internationale Nachrichten sowie Hintergrund- und Erklärformate."
+          "description": "Nachrichtenangebot von Schweizer Radio und Fernsehen, einer Unternehmenseinheit der gemeinnuetzigen SRG SSR mit oeffentlichem Leistungsauftrag.",
+          "owner_url": "https://www.srgssr.ch/en/who-we-are"
         },
         {
           "id": "swissinfo_de",
           "name": "SWI swissinfo.ch",
           "tagline": "Schweizer News und Analysen (DE).",
           "url": "https://www.swissinfo.ch/ger/rss.xml",
-          "channels": ["Schweiz", "Welt", "Politik"],
+          "channels": [
+            "Schweiz",
+            "Welt",
+            "Politik"
+          ],
           "max_stories": 0,
           "priority": 2,
           "randomness": 0.35,
           "ownership_category": "publicly funded (editorially independent)",
-          "owner_name": "SWI swissinfo.ch",
+          "owner_name": "SRG SSR",
           "political_lean": 0.5,
           "logo_path": "/static/logos/swissinfo_de.png",
-          "description": "SWI swissinfo.ch veröffentlicht Schweizer Nachrichten und Analysen für ein internationales Publikum. Der deutschsprachige Feed bietet Einordnung zu Politik, Gesellschaft und internationalen Themen mit Schweiz-Bezug."
+          "description": "Internationales journalistisches Angebot der SRG SSR mit Berichten und Analysen zur Schweizer Politik, Gesellschaft und direkten Demokratie.",
+          "owner_url": "https://www.srgssr.ch/en/who-we-are"
         }
       ]
     }
