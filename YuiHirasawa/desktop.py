@@ -195,7 +195,7 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
             widgets.get_style_context().add_class("launch-button")
             if self._use_icons:
                 icon = Path(__file__).resolve().parent.parent / "OpenWidgets" / "AppIcons" / "icon.svg"
-                self._set_button_icon(widgets, icon, tr("OpenWidgets"))
+                self._set_button_icon(widgets, icon, tr("OpenWidgets"), outline_in_dark=False)
             widgets.connect("clicked", self._toggle_openwidgets)
             self.connect("destroy", self._close_openwidgets)
             bar.pack_start(widgets, False, False, 0)
@@ -321,7 +321,7 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         if self._openwidgets_pane is not None:
             self._openwidgets_pane.get_stdin_pipe().close(None)
 
-    def _set_button_icon(self, button, asset, name, *, invert_in_light=False):
+    def _set_button_icon(self, button, asset, name, *, invert_in_light=False, outline_in_dark=True):
         path = Path(__file__).resolve().parent / "assets" / "icons" / asset
         try:
             icon = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), 28, 28, True)
@@ -334,6 +334,8 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         button.set_tooltip_text(name)
         button.get_accessible().set_name(name)
         button.get_style_context().add_class("taskbar-icon")
+        if not invert_in_light and not outline_in_dark:
+            return
         if invert_in_light:
             # Preserve the white overview icon's alpha when rendering it in black.
             pixels = bytearray(len(icon.get_pixels()))
