@@ -738,6 +738,8 @@ class RunningWindow(Gtk.Window, ApplicationCatalog):
         return True
 
     def _set_windows(self, windows: list[WindowInfo]) -> None:
+        if windows == list(self._windows.values()):
+            return
         windows_by_key = {window.key: window for window in windows}
         old, new = set(self._buttons), set(windows_by_key)
         for key in old - new:

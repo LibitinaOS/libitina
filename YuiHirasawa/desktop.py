@@ -836,6 +836,9 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         return True
 
     def _set_groups(self, groups: dict[str, list[WindowInfo]]) -> None:
+        previous = self._groups
+        if previous == groups:
+            return
         old, new = set(self._buttons), set(groups)
         for key in old - new:
             self._task_box.remove(self._buttons.pop(key))
@@ -848,7 +851,8 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
             self._task_box.pack_start(button, False, False, 0)
         self._groups = groups
         for key, button in self._buttons.items():
-            self._update_button(button, groups[key])
+            if previous.get(key) != groups[key]:
+                self._update_button(button, groups[key])
         if not self._screen_locked:
             self.show_all()
 

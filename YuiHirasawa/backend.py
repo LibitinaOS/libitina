@@ -21,6 +21,7 @@ import os
 import re
 import select
 import shlex
+import socket
 import struct
 import subprocess
 import sys
@@ -188,6 +189,8 @@ class WaylandWindowCollector:
         self._collect_workspaces = workspaces
         self._workspaces: tuple[Any, ...] = ()
         self._workspace_commands: SimpleQueue[Any] = SimpleQueue()
+        self._wake_reader, self._wake_writer = socket.socketpair()
+        self._wake_writer.setblocking(False)
         self._thread = threading.Thread(target=self._run, name="TaskbarWaylandWindows", daemon=True)
         self._thread.start()
 
@@ -200,6 +203,7 @@ class WaylandWindowCollector:
         if action == "activate" and self._seat is None:
             return False
         self._commands.put((window_id, action))
+        self._wake_collector()
         return True
 
     def workspace_available(self, number: int) -> bool:
@@ -212,6 +216,14 @@ class WaylandWindowCollector:
             handle = workspaces[number - 1]
             if handle is not None:
                 self._workspace_commands.put(handle)
+            self._wake_collector()
+
+    def _wake_collector(self) -> None:
+        try:
+            self._wake_writer.send(b"\0")
+        except BlockingIOError:
+            # A full socket already has a pending wakeup.
+            pass
 
     def _run(self) -> None:
         try:
@@ -276,6 +288,8 @@ class WaylandWindowCollector:
                 print(f"taskbar: unable to bind Wayland seat: {exc}", file=sys.stderr)
 
         self._roundtrip(display)
+        wayland_fd = display.get_fd()
+        wake_fd = self._wake_reader.fileno()
         while not self._manager_finished:
             self._drain_commands()
             while not self._workspace_commands.empty():
@@ -283,9 +297,15 @@ class WaylandWindowCollector:
                 if handle in self._workspaces:
                     handle.activate()
                     workspace_manager.commit()
-            display.flush()
-            readable, _, _ = select.select([display.get_fd()], [], [], 0.1)
-            display.dispatch(block=bool(readable))
+            display.dispatch(block=False)
+            if self._manager_finished:
+                break
+            writable = [wayland_fd] if display.flush() < 0 else []
+            readable, _, _ = select.select([wayland_fd, wake_fd], writable, [])
+            if wake_fd in readable:
+                self._wake_reader.recv(4096)
+            if wayland_fd in readable:
+                display.dispatch(block=True)
 
     @staticmethod
     def _roundtrip(display) -> None:
