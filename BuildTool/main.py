@@ -770,7 +770,14 @@ if ! setup_overlay; then
     exit 1
 fi
 ''', 0o755)
-    desktop = '/usr/local/bin/wise' if wise_media else '/usr/bin/foot'
+    desktop = '/usr/local/bin/wise' if wise_media else '/usr/local/bin/recovery-session'
+    if not wise_media:
+        write(root, desktop, '''#!/bin/sh
+case " $(cat /proc/cmdline) " in
+    *" libitina.recovery=ota "*) exec /usr/local/bin/wise --ota ;;
+esac
+exec /usr/bin/foot
+''', 0o755)
     write(root, '/etc/systemd/system/recovery-desktop.service', f'''[Unit]
 Description=RecoveryOS desktop
 After=systemd-user-sessions.service
@@ -793,25 +800,25 @@ RestartSec=2
 [Install]
 WantedBy=graphical.target
 ''')
-    wise_packages = []
+    wise_packages = ['python3-gi', 'librsvg2-common', 'gir1.2-gtk-3.0', 'gir1.2-handy-1',
+                     'fdisk', 'mount', 'util-linux', 'dosfstools', 'e2fsprogs', 'parted', 'ntfs-3g',
+                     'squashfs-tools', 'tar', 'gzip', 'efibootmgr', 'grub-common', 'grub2-common',
+                     f'grub-efi-{args.arch}-bin']
+    if args.arch == 'amd64':
+        wise_packages.append('grub-pc-bin')
     if wise_media:
-        wise_packages = ['live-boot', 'live-boot-initramfs-tools', 'busybox', 'python3-gi', 'librsvg2-common',
-                         'gir1.2-gtk-3.0', 'gir1.2-handy-1', 'fdisk', 'mount', 'util-linux', 'dosfstools',
-                         'e2fsprogs', 'parted', 'ntfs-3g', 'squashfs-tools', 'tar', 'gzip',
-                         'efibootmgr', 'grub-common', 'grub2-common', f'grub-efi-{args.arch}-bin']
-        if args.arch == 'amd64':
-            wise_packages.append('grub-pc-bin')
+        wise_packages += ['live-boot', 'live-boot-initramfs-tools', 'busybox']
         if args.format == 'iso':
             wise_packages += ['xorriso', 'mtools']
-        repository = Path(__file__).resolve().parents[1]
-        wise = repository / 'Wise'
-        themes = repository / 'Applications/Internal/Global/DeletescapeUiThemeInstall/themes'
-        shutil.copytree(themes / 'DeletescapeUi-Dark',
-                        root / 'usr/share/themes/DeletescapeUi-Dark', dirs_exist_ok=True)
-        for script in ('gui.py', 'gui_worker.py', 'install.py'):
-            write(root, f'/usr/lib/wise/{script}', (wise / script).read_text(encoding='utf-8'))
-        write(root, '/usr/local/bin/wise',
-              '#!/bin/sh\nexec /usr/bin/python3 /usr/lib/wise/gui.py "$@"\n', 0o755)
+    repository = Path(__file__).resolve().parents[1]
+    wise = repository / 'Wise'
+    themes = repository / 'Applications/Internal/Global/DeletescapeUiThemeInstall/themes'
+    shutil.copytree(themes / 'DeletescapeUi-Dark',
+                    root / 'usr/share/themes/DeletescapeUi-Dark', dirs_exist_ok=True)
+    for script in ('gui.py', 'gui_worker.py', 'install.py'):
+        write(root, f'/usr/lib/wise/{script}', (wise / script).read_text(encoding='utf-8'))
+    write(root, '/usr/local/bin/wise',
+          '#!/bin/sh\nexec /usr/bin/python3 /usr/lib/wise/gui.py "$@"\n', 0o755)
     with chroot_mounts(root), inhibit_services(root):
         run('chroot', root, 'apt-get', 'update')
         run('chroot', root, 'apt-get', 'install', '-y', '--no-install-recommends',
@@ -983,6 +990,12 @@ if [ "$(id -u)" -ne 0 ]; then
     exit 1
 fi
 
+case "$#:${{1:-}}" in
+    0:) mode=1 ;;
+    1:ota) mode=ota ;;
+    *) echo "Usage: libitina-recovery [ota]" >&2; exit 1 ;;
+esac
+
 esp=/boot/efi
 env_file={env_path}
 if ! mountpoint -q "$esp" || [ ! -f "$env_file" ]; then
@@ -1000,7 +1013,7 @@ case ",$options," in
         ;;
 esac
 
-grub-editenv "$env_file" set libitina_recovery=1
+grub-editenv "$env_file" set "libitina_recovery=$mode"
 if ! sync -f "$env_file" || ! systemctl reboot; then
     grub-editenv "$env_file" unset libitina_recovery
     exit 1
@@ -1008,12 +1021,19 @@ fi
 ''', 0o755)
     write(root, '/etc/grub.d/41_recovery', f"""#!/bin/sh
 cat <<'EOF'
+set libitina_recovery_arg=
+export libitina_recovery_arg
+unset libitina_recovery
 if search --no-floppy --fs-uuid --set=libitina_esp {efi_uuid}; then
     set recovery_env="($libitina_esp){RECOVERY_ENV}"
     if load_env -f "$recovery_env" libitina_recovery; then
-        if [ "$libitina_recovery" = 1 ]; then
+        if [ "$libitina_recovery" = 1 -o "$libitina_recovery" = ota ]; then
+            set recovery_mode="$libitina_recovery"
             unset libitina_recovery
             if save_env -f "$recovery_env" libitina_recovery; then
+                if [ "$recovery_mode" = ota ]; then
+                    set libitina_recovery_arg=libitina.recovery=ota
+                fi
                 set default={RECOVERY_ENTRY}
                 set boot_once=true
             fi
@@ -1023,7 +1043,7 @@ fi
 
 menuentry 'Libitina RecoveryOS' --id {RECOVERY_ENTRY} {{
     search --no-floppy --fs-uuid --set=root {system_uuid}
-    linux /boot/recovery/vmlinuz root=PARTUUID={recovery_uuid} rootfstype=squashfs ro
+    linux /boot/recovery/vmlinuz root=PARTUUID={recovery_uuid} rootfstype=squashfs ro $libitina_recovery_arg
     initrd /boot/recovery/initrd.img
 }}
 EOF
@@ -1233,7 +1253,7 @@ def build_wise_media(work, args):
         (artifacts / source).rename(media / 'live' / name)
     write(media, '/boot/grub/grub.cfg', """set default=0
 set timeout=3
-menuentry 'Wise installer' {
+menuentry 'Install LibitinaOS' {
     linux /live/vmlinuz boot=live live-media-path=/live
     initrd /live/initrd.img
 }
@@ -1244,7 +1264,7 @@ menuentry 'Wise installer' {
                 work / 'iso-output', root / 'mnt/wise-output', '--bind'):
             with chroot_mounts(root):
                 iso = '/mnt/wise-output/wise.iso'
-                run('chroot', root, 'grub-mkrescue', '-o', iso, '-volid', 'LIBITINA_WISE',
+                run('chroot', root, 'grub-mkrescue', '-o', iso, '-volid', 'LIBITINAOS',
                     '-iso-level', '3', '/mnt/wise-media')
                 catalog = run('chroot', root, 'xorriso', '-indev', iso, '-report_el_torito',
                               'plain', '-report_system_area', 'plain', capture=True).stdout

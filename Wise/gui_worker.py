@@ -28,12 +28,14 @@ def main():
             wise.enter_mount_namespace(__file__)
         request = json.loads(sys.stdin.readline())
         wise.require_install_tools()
-        source = wise.image_source(request['image'], request['partition'])
-        wise.run_install(source, request['disk'], request['mode'],
-                         work_dir=Path(request['work_dir']), backup_dir=Path(request['backup_dir']),
+        ota = request['mode'] == 'ota'
+        source = None if ota else wise.image_source(request['image'], request['partition'])
+        wise.run_install(source, request.get('disk'), request['mode'],
+                         work_dir=Path(request['work_dir']),
+                         backup_dir=Path('/var/tmp' if ota else request['backup_dir']),
                          confirm=confirm, output=lambda message: send('output', message=message),
                          progress=lambda stage, fraction: send('progress', stage=stage, fraction=fraction),
-                         expected_identity=tuple(request['identity']))
+                         expected_identity=None if ota else tuple(request['identity']))
     except wise.InstallCancelled:
         send('result', status='cancelled')
     except (wise.InstallError, OSError, ValueError, KeyError) as error:

@@ -188,7 +188,16 @@ sudo python3 BuildTool/main.py tar.gz ./recovery.tar.gz --recovery --hostname li
 IMG and QCOW2 builds with `--recovery` reserve 2 GiB for a separate RecoveryOS
 partition. Run `sudo libitina-recovery` from the main system to reboot into
 RecoveryOS once. The following reboot returns to the main system. You can also
-select **Libitina RecoveryOS** from the GRUB menu.
+select **Libitina RecoveryOS** from the GRUB menu. RecoveryOS includes the Wise
+GTK installer and opens Foot on a normal boot.
+
+For an unattended update of a rootless installation, copy the contents of the
+`wise/` directory from a matching `wise_full` build with `--rootless --recovery`
+into `ota/` at the root of the home partition. The directory must contain
+`libitina-info`, `system.tar.gz`, and `recovery.tar.gz`. Run
+`sudo libitina-recovery ota` to reboot into Wise's fullscreen update screen.
+Wise checks the bundle and updates the installed system automatically. The update
+preserves personal files and skips home expansion and RecoveryOS replacement.
 
 Before NetworkManager starts, RecoveryOS imports the paired main system's
 NetworkManager settings and saved system connection profiles, including Wi-Fi

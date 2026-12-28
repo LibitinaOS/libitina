@@ -32,7 +32,7 @@ except (ImportError, ValueError) as error:
 
 
 class InstallWizard(Gtk.Window):
-    def __init__(self, work_dir, backup_dir):
+    def __init__(self, work_dir, backup_dir, *, ota=False):
         super().__init__(title='Install LibitinaOS')
         self.set_default_size(680, 500)
         self.set_position(Gtk.WindowPosition.CENTER)
@@ -75,6 +75,13 @@ class InstallWizard(Gtk.Window):
         self.next = Gtk.Button(label='Next')
         self.next.connect('clicked', self.go_next)
         nav.pack_start(self.next, False, False, 0)
+        if ota:
+            self.show_page('install')
+            self.show_all()
+            self.update_navigation()
+            self.toggle_details()
+            self.start_ota()
+            return
         self.show_all()
         bundled = wise.bundled_image()
         if bundled is not None:
@@ -360,6 +367,15 @@ class InstallWizard(Gtk.Window):
         elif not self.running:
             self.close()
 
+    def start_ota(self):
+        self.running = True
+        self.confirmation = 'UPDATE OTA'
+        self.set_review_title('Updating LibitinaOS…')
+        self.status.set_text('Preparing…\nEstimating time remaining…')
+        self.set_busy(True)
+        request = {'mode': 'ota', 'work_dir': str(self.work_dir.resolve())}
+        Thread(target=self.install, args=(request,)).start()
+
     def start_review(self):
         image = self.windows_path.get_text() if self.using_windows() else self.file.get_filename()
         partition = self.partition.get_active_id() if self.using_windows() else None
@@ -603,7 +619,10 @@ def main():
                         help='scratch space for the RecoveryOS rebuild')
     parser.add_argument('--backup-dir', type=Path, default=Path('/var/tmp'),
                         help='parent directory for partition table backups')
-    parser.add_argument('--test-step-4', action='store_true',
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--ota', action='store_true',
+                      help='automatically update from the home partition in RecoveryOS')
+    mode.add_argument('--test-step-4', action='store_true',
                         help='cycle through fullscreen install and update states without touching disks')
     args = parser.parse_args()
     if not Gtk.init_check([])[0]:
@@ -623,7 +642,7 @@ def main():
         provider.load_from_path(str(bundled_css))
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-    window = InstallWizard(args.work_dir, args.backup_dir)
+    window = InstallWizard(args.work_dir, args.backup_dir, ota=args.ota)
     if args.test_step_4:
         window.preview_install()
     window.connect('destroy', Gtk.main_quit)

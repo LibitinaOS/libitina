@@ -125,6 +125,18 @@ class WiseTests(unittest.TestCase):
                 self.assertEqual((installed / 'sample').read_text(), 'system payload')
             with wise.ImageSource(archive).open(work, fingerprint):
                 pass
+            ota = root / 'ota'
+            ota.mkdir()
+            for path in (manifest, archive, recovery):
+                (ota / path.name).write_bytes(path.read_bytes())
+            (work / 'bundle-recovery.squashfs').unlink()
+            with wise.open_ota_bundle(None, work, home_root=root) as (update, _):
+                self.assertEqual(update.system_archive, ota / archive.name)
+                self.assertFalse((work / 'bundle-recovery.squashfs').exists())
+            (ota / recovery.name).unlink()
+            with self.assertRaises(FileNotFoundError):
+                with wise.open_ota_bundle(None, work, home_root=root):
+                    pass
             archive.write_bytes(b'changed archive')
             with self.assertRaisesRegex(wise.InstallError, 'changed between reads'):
                 with wise.ImageSource(manifest).open(work, fingerprint):
@@ -272,7 +284,8 @@ class WiseTests(unittest.TestCase):
             source = Mock()
             source.open.side_effect = lambda *args: contextlib.nullcontext((image, 'fingerprint'))
             stubs = dict(table=Mock(return_value=layout), disk_snapshot=Mock(return_value=identity),
-                         check_windows_source=Mock(), detect_update_target=Mock(return_value=(target, 'amd64')),
+                         check_windows_source=Mock(),
+                         detect_update_target=Mock(return_value=(target, 'amd64')),
                          check_architecture=Mock(), require=Mock(), show_recovery_space=Mock(),
                          save_existing_boot=Mock(return_value=work / 'previous'),
                          prepare_recovery=Mock(return_value=work / 'new-recovery'),
@@ -304,3 +317,21 @@ class WiseTests(unittest.TestCase):
                                              system.uuid, system.node)
                 self.assertTrue(all(call.args[0] == system.node for call in wise.mount.call_args_list))
                 self.assertFalse(wise.configure_main.call_args.kwargs['write_recovery_env'])
+
+                for stub in stubs.values():
+                    stub.reset_mock()
+                with patch.object(wise, 'open_ota_bundle',
+                                  side_effect=lambda *args, **kwargs: contextlib.nullcontext(
+                                      (image, 'fingerprint'))) as bundle:
+                    wise.update_disk(None, '/dev/mock', identity, work, None,
+                                     booted_recovery=recovery.node)
+                    bundle.assert_called_with(home, work, 'fingerprint',
+                                              home_root=work / 'upgrade-state')
+                wise.plan_home_growth.assert_not_called()
+                wise.home_filesystem_size.assert_not_called()
+                wise.prepare_recovery.assert_not_called()
+                wise.copy_volume.assert_not_called()
+                wise.save_existing_boot.assert_called_once_with(target, work, preserve_recovery=True)
+                for name in ('vmlinuz', 'initrd.img'):
+                    wise.command.assert_any_call('cp', '-a', work / 'previous/boot/recovery' / name,
+                                                 work / 'boot/recovery' / name)

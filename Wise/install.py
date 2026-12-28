@@ -219,18 +219,41 @@ def walk(device):
         yield from walk(child)
 
 
-def disk_snapshot(path):
+RECOVERY_BASE = Path('/run/recovery-overlay/base')
+
+
+def ota_boot_disk():
+    args = Path('/proc/cmdline').read_text().split()
+    roots = [arg.removeprefix('root=PARTUUID=') for arg in args
+             if arg.startswith('root=PARTUUID=')]
+    if len(roots) != 1 or not re.fullmatch(r'[0-9a-fA-F-]+', roots[0]):
+        raise InstallError('Could not identify the booted RecoveryOS partition')
+    recovery = Path('/dev/disk/by-partuuid', roots[0].lower()).resolve(strict=True)
+    info = recovery.stat()
+    if not stat.S_ISBLK(info.st_mode) or RECOVERY_BASE.stat().st_dev != info.st_rdev:
+        raise InstallError('OTA requires a running RecoveryOS partition')
+    for disk in block_devices():
+        if disk['type'] == 'disk' and any(
+                part['type'] == 'part' and part['path'] == str(recovery) for part in walk(disk)):
+            return disk['path'], str(recovery)
+    raise InstallError('Could not identify the disk containing the booted RecoveryOS')
+
+
+def disk_snapshot(path, *, booted_recovery=None):
     disk = next((device for device in block_devices()
                  if device['path'] == path and device['type'] == 'disk'), None)
     if disk is None or disk['ro'] or not disk['size']:
         raise InstallError(f'{path} is no longer an available writable disk')
-    return disk_identity(disk)
+    return disk_identity(disk, booted_recovery=booted_recovery)
 
 
-def disk_identity(disk):
+def disk_identity(disk, *, booted_recovery=None):
     for device in walk(disk):
         holders = Path('/sys/dev/block') / device['maj:min'] / 'holders'
-        if (any(device.get('mountpoints') or []) or device['type'] not in ('disk', 'part')
+        mounts = {path for path in device.get('mountpoints') or [] if path}
+        if device['path'] == booted_recovery:
+            mounts.discard(str(RECOVERY_BASE))
+        if (mounts or device['type'] not in ('disk', 'part')
                 or (holders.is_dir() and any(holders.iterdir()))):
             raise InstallError(f'{device["path"]} is mounted, active swap, or used by another device. '
                                'Choose an unused disk or deactivate it from the live session.')
@@ -339,11 +362,11 @@ def bundled_image():
     return None
 
 
-def read_bundle(path, work, *, verify, source_root=None):
+def read_bundle(path, work, *, verify, source_root=None, extract_recovery=True):
     def member(name):
         filename = path.with_name(name).resolve(strict=True)
         if source_root is not None and not filename.is_relative_to(source_root):
-            raise InstallError('Bundle members must stay inside the Windows source partition')
+            raise InstallError('Bundle members must stay inside the source directory')
         if not filename.is_file():
             raise InstallError(f'Expected a regular bundle file at {filename}')
         return filename
@@ -384,7 +407,7 @@ def read_bundle(path, work, *, verify, source_root=None):
                 digest = hashlib.file_digest(stream, 'sha256').hexdigest()
             if digest != bundle['sha256'][filename.name]:
                 raise InstallError(f'{filename.name} does not match the Wise bundle manifest')
-    if recovery:
+    if recovery and extract_recovery:
         squashfs = work / 'bundle-recovery.squashfs'
         if verify:
             with squashfs.open('xb') as output:
@@ -469,6 +492,24 @@ class ImageSource:
             if expected is not None and expected != fingerprint:
                 raise InstallError('The source image changed between reads')
             yield image, fingerprint
+
+
+
+@contextmanager
+def open_ota_bundle(home, work, expected=None, *, home_root=None):
+    with ExitStack() as stack:
+        if home_root is None:
+            verify_partition(home.node, home.partuuid, home.size)
+            home_root = stack.enter_context(mount(
+                home.node, work / 'ota-source', 'ro,noload,nodev,nosuid,noexec'))
+        source = (home_root / 'ota').resolve(strict=True)
+        if not source.is_relative_to(home_root.resolve()):
+            raise InstallError('The OTA bundle must be in the home partition’s ota directory')
+        image, fingerprint = read_bundle(source / 'libitina-info', work, verify=expected is None,
+                                         source_root=source, extract_recovery=False)
+        if expected is not None and fingerprint != expected:
+            raise InstallError('The OTA bundle changed between reads')
+        yield image, fingerprint
 
 
 def align(sector, step):
@@ -974,8 +1015,11 @@ def image_source(image_path, windows_partition=''):
 def run_install(source, disk, mode, *, work_dir, backup_dir, confirm, output=None,
                 expected_identity=None, progress=None):
     """Prepare and review a plan under the disk lock before applying it."""
+    booted_recovery = None
+    if mode == 'ota':
+        disk, booted_recovery = ota_boot_disk()
     disk = str(Path(disk).resolve(strict=True))
-    identity = disk_snapshot(disk)
+    identity = disk_snapshot(disk, booted_recovery=booted_recovery)
     if expected_identity is not None and identity != expected_identity:
         raise InstallError('The target disk changed after it was selected. Refresh the disk list.')
     token = INSTALL_OUTPUT.set(output)
@@ -983,7 +1027,10 @@ def run_install(source, disk, mode, *, work_dir, backup_dir, confirm, output=Non
     try:
         with lock_disk(identity), tempfile.TemporaryDirectory(
                 prefix='libitina-install-', dir=work_dir) as directory:
-            if mode == 'update':
+            if mode == 'ota':
+                update_disk(None, disk, identity, Path(directory), None,
+                            booted_recovery=booted_recovery)
+            elif mode == 'update':
                 update_disk(source, disk, identity, Path(directory), confirm, backup_dir=backup_dir)
             else:
                 install_to_disk(source, disk, identity, mode, Path(directory), backup_dir, confirm)
@@ -1103,7 +1150,7 @@ class UpdateTarget:
     fat: Volume | None
 
 
-def detect_update_target(original, work):
+def detect_update_target(original, work, *, booted_recovery=None):
     entries = (original or {}).get('partitions', [])
     sector = (original or {}).get('sectorsize', 512)
     volumes = {}
@@ -1118,6 +1165,8 @@ def detect_update_target(original, work):
         if partuuid:
             volumes[partuuid.lower()] = Volume('', node, entry['size'] * sector,
                                                 probe.get('UUID', ''), partuuid.lower())
+    recovery_id = next((key for key, volume in volumes.items()
+                        if volume.node == booted_recovery), None)
     matches = []
     for system in volumes.values():
         probe = probes[system.node]
@@ -1131,14 +1180,17 @@ def detect_update_target(original, work):
             info = json.loads(metadata.read_text())
             if info.get('is_rootless') is not True:
                 continue
+            menu = root / 'etc/grub.d/41_recovery'
+            ref = (re.search(r'root=PARTUUID=([0-9a-fA-F-]+)', menu.read_text())
+                   if menu.is_file() else None)
+            if booted_recovery and (not ref or ref[1].lower() != recovery_id):
+                continue
             home_ref = re.search(r"local_device_setup 'PARTUUID=([0-9a-fA-F-]+)'", hook.read_text())
             home = volumes.get(home_ref[1].lower()) if home_ref else None
             if home is None or home == system or probes[home.node].get('TYPE') != 'ext4':
                 raise InstallError('The rootless installation does not reference a home partition on this disk')
             recovery = None
-            menu = root / 'etc/grub.d/41_recovery'
             if info.get('has_recovery') or menu.is_file():
-                ref = re.search(r'root=PARTUUID=([0-9a-fA-F-]+)', menu.read_text())
                 recovery = volumes.get(ref[1].lower()) if ref else None
                 if recovery is None or probes[recovery.node].get('TYPE') != 'squashfs':
                     raise InstallError('The installed RecoveryOS partition could not be verified')
@@ -1174,11 +1226,20 @@ def update_plan(disk, original, target):
     return plan
 
 
-def save_existing_boot(target, work):
+RECOVERY_BOOT_FILES = ('boot/recovery/vmlinuz', 'boot/recovery/initrd.img',
+                       'etc/grub.d/41_recovery', 'usr/local/bin/libitina-recovery')
+
+
+def save_existing_boot(target, work, *, preserve_recovery=False):
     saved = work / 'previous-boot'
     saved.mkdir()
     with mount(target.system.node, work / 'inspect-update', 'ro,noload,nodev,nosuid,noexec') as root:
-        for relative in ('boot/grub', 'etc/grub.d/42_libitina_windows'):
+        paths = ['boot/grub', 'etc/grub.d/42_libitina_windows']
+        if preserve_recovery:
+            if not all((root / path).is_file() for path in RECOVERY_BOOT_FILES):
+                raise InstallError('Could not find the installed RecoveryOS boot files')
+            paths.extend(RECOVERY_BOOT_FILES)
+        for relative in paths:
             path = root / relative
             if path.exists():
                 destination = saved / relative
@@ -1413,21 +1474,34 @@ def grow_update_home(disk, original, identity, home, edits, backup_dir):
     return home
 
 
-def update_disk(source, disk, identity, work, confirm, *, backup_dir=Path('/var/tmp')):
+def update_disk(source, disk, identity, work, confirm, *, backup_dir=Path('/var/tmp'),
+                booted_recovery=None):
     original = table(disk)
-    check_windows_source(source, original, False)
-    target, arch = detect_update_target(original, work)
+    ota = booted_recovery is not None
+    snapshot_options = {'booted_recovery': booted_recovery} if ota else {}
+    if not ota:
+        check_windows_source(source, original, False)
+    target, arch = detect_update_target(original, work, **snapshot_options)
     plan = update_plan(disk, original, target)
-    growth = plan_home_growth(original, identity[1], target.home.node)
-    require({'resize2fs': 'e2fsprogs', 'dumpe2fs': 'e2fsprogs'})
-    filesystem_size = home_filesystem_size(target.home.node)
+    if ota:
+        if target.recovery is None or target.recovery.node != booted_recovery:
+            raise InstallError('The installed rootless system does not reference the booted RecoveryOS')
+        plan.parts = [part for part in plan.parts if part.role == 'system']
+        growth, filesystem_size = [], target.home.size
+        require({'tar': 'tar', 'gzip': 'gzip'})
+        bundle = open_ota_bundle(target.home, work)
+    else:
+        growth = plan_home_growth(original, identity[1], target.home.node)
+        require({'resize2fs': 'e2fsprogs', 'dumpe2fs': 'e2fsprogs'})
+        filesystem_size = home_filesystem_size(target.home.node)
+        bundle = source.open(work)
     ids = {'system': target.system.partuuid, 'home': target.home.partuuid}
     fsids = {'system': target.system.uuid}
     if target.fat:
         fsids['fat'] = target.fat.uuid
     if target.recovery:
         ids['recovery'] = target.recovery.partuuid
-    with source.open(work) as (image, fingerprint):
+    with bundle as (image, fingerprint):
         check_architecture(image)
         if not image.rootless or image.arch != arch:
             raise InstallError('An update requires a rootless image for the installed architecture')
@@ -1435,7 +1509,7 @@ def update_disk(source, disk, identity, work, confirm, *, backup_dir=Path('/var/
             raise InstallError('The update source and target must have the same RecoveryOS layout')
         if image.volumes['system'].size > target.system.size:
             raise InstallError('The update system image exceeds the existing system partition')
-        if target.recovery:
+        if target.recovery and not ota:
             require({'unsquashfs': 'squashfs-tools', 'mksquashfs': 'squashfs-tools'})
             show_recovery_space(image.volumes['recovery'], work)
         report(f'Update the rootless installation on {disk}.')
@@ -1449,25 +1523,26 @@ def update_disk(source, disk, identity, work, confirm, *, backup_dir=Path('/var/
         elif target.home.size - filesystem_size >= MIB:
             report(f'Expand the filesystem on {target.home.node} to fill its partition.')
         report('Reset the system overlay, keeping accounts, setup state, and whitelisted settings.')
-    if disk_snapshot(disk) != identity or table(disk) != original:
+    if disk_snapshot(disk, **snapshot_options) != identity or table(disk) != original:
         raise InstallError('The target disk or its partition table changed while preparing the update')
-    if confirm is None:
-        return
-    if not confirm(plan):
-        raise InstallCancelled('Update cancelled')
+    if not ota:
+        if confirm is None:
+            return
+        if not confirm(plan):
+            raise InstallCancelled('Update cancelled')
     stage(*UPDATE_PREPARE)
-    if disk_snapshot(disk) != identity or table(disk) != original:
+    if disk_snapshot(disk, **snapshot_options) != identity or table(disk) != original:
         raise InstallError('The target disk or its partition table changed after confirmation')
-    if detect_update_target(original, work) != (target, arch):
+    if detect_update_target(original, work, **snapshot_options) != (target, arch):
         raise InstallError('The installed rootless layout changed after confirmation')
-    saved = save_existing_boot(target, work)
+    saved = save_existing_boot(target, work, preserve_recovery=ota)
     recovery = None
-    if target.recovery:
+    if target.recovery and not ota:
         with source.open(work, fingerprint) as (current, _):
             recovery = prepare_recovery(current, ids, work, target.recovery.size)
             if recovery is None and current.volumes['recovery'].size > target.recovery.size:
                 raise InstallError('The update RecoveryOS exceeds the existing recovery partition')
-    if disk_snapshot(disk) != identity or table(disk) != original:
+    if disk_snapshot(disk, **snapshot_options) != identity or table(disk) != original:
         raise InstallError('The target disk or its partition table changed before the update')
     changed = False
     try:
@@ -1478,7 +1553,9 @@ def update_disk(source, disk, identity, work, confirm, *, backup_dir=Path('/var/
             target = replace(target, home=home)
         stage(*UPDATE_SAVE)
         with stage_upgrade_overlay(target, work) as overlay:
-            with source.open(work, fingerprint) as (current, _):
+            bundle = (open_ota_bundle(target.home, work, fingerprint, home_root=work / 'upgrade-state')
+                      if ota else source.open(work, fingerprint))
+            with bundle as (current, _):
                 node = target.system.node
                 verify_partition(node, target.system.partuuid, target.system.size)
                 changed = True
@@ -1500,12 +1577,15 @@ def update_disk(source, disk, identity, work, confirm, *, backup_dir=Path('/var/
                 configure_main(root, plan, image, ids, fsids, ExistingBoot(), write_recovery_env=False)
                 if (saved / 'boot/grub').is_dir():
                     command('cp', '-a', f'{saved / "boot/grub"}/.', root / 'boot/grub')
+                if ota:
+                    for relative in RECOVERY_BOOT_FILES:
+                        command('cp', '-a', saved / relative, root / relative)
                 windows_entry = saved / 'etc/grub.d/42_libitina_windows'
                 if windows_entry.is_file():
                     command('cp', '-a', windows_entry, root / 'etc/grub.d')
                 build_boot_config(root, image)
                 rebuild_upgrade_locales(root, work, overlay)
-            if target.recovery:
+            if target.recovery and not ota:
                 with source.open(work, fingerprint) as (current, _):
                     verify_partition(target.recovery.node, target.recovery.partuuid, target.recovery.size)
                     stage(*UPDATE_RECOVERY)
