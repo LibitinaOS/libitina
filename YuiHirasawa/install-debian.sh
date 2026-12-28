@@ -109,6 +109,7 @@ packages=(
     python3-pywayland
     python3-systemd
     python3-flask
+    python3-requests
     python3-zeroconf
 )
 

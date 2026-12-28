@@ -165,6 +165,11 @@ The integration defaults to disabled. The pane uses WebKitGTK 4.1 when opened
 and releases it when closed. On Debian, the optional pane runtime is provided
 by `gir1.2-webkit2-4.1`. The server uses OpenWidgets' server requirements.
 
+For OpenWidgets repaint glitches, run
+`sudo velocity set yui_fix_openwidgets_wv_2026-12 enabled` and reopen the pane.
+The workaround adds a padded GTK frame on WebKitGTK 2.54. Use
+`enabled_always` to apply it on any WebKitGTK version. It defaults to disabled.
+
 When `shell` is set to `mobile` in `~/.config/yui/config.json`, the YuiHirasawa
 Labwc login session uses a temporary copy of the merged `rc.xml` settings with
 a rule that opens all windows maximized and without server-side decorations.

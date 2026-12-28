@@ -27,6 +27,7 @@ gi.require_version("GtkLayerShell", "0.1")
 from gi.repository import Gdk, GLib, Gtk, GtkLayerShell
 
 from shell_widgets import animate_window_from_edge, close_animated_panel, round_window_corners
+from velocity import get_choice
 from yui_i18n import translator
 
 tr = translator("yuihirasawa")
@@ -35,6 +36,7 @@ WIDGETS_WIDTH = 335
 FEED_WIDTH = 965
 PANE_MARGIN = 8
 PANE_RADIUS = 12
+OPAQUE_FRAME_PADDING = 6
 
 
 def main():
@@ -60,6 +62,7 @@ def main():
     status_box.pack_start(status, False, False, 0)
     pages.add_named(status_box, "status")
 
+    use_opaque_frame = False
     try:
         gi.require_version("WebKit2", "4.1")
         from gi.repository import WebKit2
@@ -67,12 +70,17 @@ def main():
         print(f"Yui: WebKitGTK unavailable: {exc}", file=sys.stderr)
         status.set_text(tr("OpenWidgets requires WebKitGTK 4.1 to display the pane."))
     else:
+        choice = get_choice("yui_fix_openwidgets_wv_2026-12")
+        version = (WebKit2.get_major_version(), WebKit2.get_minor_version())
+        use_opaque_frame = choice == "enabled_always" or (choice == "enabled" and version == (2, 54))
+
         manager = WebKit2.UserContentManager()
-        manager.add_style_sheet(WebKit2.UserStyleSheet.new(
-            f"html {{ clip-path: inset(0 round {PANE_RADIUS}px); }}",
-            WebKit2.UserContentInjectedFrames.TOP_FRAME,
-            WebKit2.UserStyleLevel.USER, None, None,
-        ))
+        if not use_opaque_frame:
+            manager.add_style_sheet(WebKit2.UserStyleSheet.new(
+                f"html {{ clip-path: inset(0 round {PANE_RADIUS}px); }}",
+                WebKit2.UserContentInjectedFrames.TOP_FRAME,
+                WebKit2.UserStyleLevel.USER, None, None,
+            ))
         manager.register_script_message_handler("yuiFeedExpanded")
 
         def resize_pane(_manager, message):
@@ -107,7 +115,15 @@ def main():
             ["http://127.0.0.1/*"], None,
         ))
         view = WebKit2.WebView.new_with_user_content_manager(manager)
-        view.set_background_color(Gdk.RGBA(0, 0, 0, 0))
+        if use_opaque_frame:
+            found, background = window.get_style_context().lookup_color("theme_bg_color")
+            if not found:
+                background = Gdk.RGBA()
+                background.parse("#131313")
+            background.alpha = 1
+        else:
+            background = Gdk.RGBA(0, 0, 0, 0)
+        view.set_background_color(background)
         pages.add_named(view, "web")
         retry = Gtk.Button(label=tr("Retry"))
         retry.set_halign(Gtk.Align.CENTER)
@@ -139,7 +155,10 @@ def main():
         return False
 
     window.add(pages)
-    animate_window_from_edge(window, GtkLayerShell.Edge.LEFT, radius=PANE_RADIUS, padding=0)
+    animate_window_from_edge(
+        window, GtkLayerShell.Edge.LEFT, radius=PANE_RADIUS,
+        padding=OPAQUE_FRAME_PADDING if use_opaque_frame else 0,
+    )
     window.connect("key-press-event", on_key_press)
     window.connect("destroy", lambda *_: Gtk.main_quit())
     # The taskbar owns the write end. A second click, lock, or taskbar exit closes it.

@@ -90,6 +90,18 @@
       ]
     },
     {
+      "id": "yui_fix_openwidgets_wv_2026-12",
+      "name": "Work around OpenWidgets repaint glitches",
+      "description": "Uses an opaque WebView and a padded GTK frame for the OpenWidgets pane.",
+      "default": "enabled",
+      "choices": [
+        {"id": "default", "name": "Default"},
+        {"id": "enabled", "name": "Enabled on WebKitGTK 2.54"},
+        {"id": "enabled_always", "name": "Enabled on all versions"},
+        {"id": "disabled", "name": "Disabled"}
+      ]
+    },
+    {
       "id": "show_internal_watermark",
       "name": "Show YuiHirasawa internal watermark",
       "description": "Displays system and build information on each YuiHirasawa desktop.",
