@@ -26,7 +26,7 @@ use smithay::{
 };
 use tracing::{error, trace};
 
-use crate::{AnvilState, focus::KeyboardFocusTarget, state::Backend};
+use crate::{dreemurrState, focus::KeyboardFocusTarget, state::Backend};
 
 use super::{
     FullscreenSurface, PointerMoveSurfaceGrab, PointerResizeSurfaceGrab, ResizeData, ResizeState,
@@ -45,13 +45,13 @@ impl OldGeometry {
     }
 }
 
-impl<BackendData: Backend> XWaylandShellHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> XWaylandShellHandler for dreemurrState<BackendData> {
     fn xwayland_shell_state(&mut self) -> &mut XWaylandShellState {
         &mut self.xwayland_shell_state
     }
 }
 
-impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> XwmHandler for dreemurrState<BackendData> {
     fn xwm_state(&mut self, _xwm: XwmId) -> &mut X11Wm {
         self.xwm.as_mut().unwrap()
     }
@@ -211,7 +211,7 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
     }
 
     fn resize_request(&mut self, _xwm: XwmId, window: X11Surface, _button: u32, edges: X11ResizeEdge) {
-        // luckily anvil only supports one seat anyway...
+        // luckily dreemurr only supports one seat anyway...
         let start_data = self.pointer.grab_start_data().unwrap();
 
         let Some(element) = self
@@ -320,7 +320,7 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
     }
 }
 
-impl<BackendData: Backend> AnvilState<BackendData> {
+impl<BackendData: Backend> dreemurrState<BackendData> {
     pub fn maximize_request_x11(&mut self, window: &X11Surface) {
         let Some(elem) = self
             .space
@@ -387,7 +387,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             }
         }
 
-        // luckily anvil only supports one seat anyway...
+        // luckily dreemurr only supports one seat anyway...
         let Some(start_data) = self.pointer.grab_start_data() else {
             return;
         };

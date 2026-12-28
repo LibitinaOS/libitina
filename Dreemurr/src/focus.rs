@@ -34,7 +34,7 @@ use smithay::{
 
 use crate::{
     shell::{SSD, WindowElement},
-    state::{AnvilState, Backend},
+    state::{dreemurrState, Backend},
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -85,7 +85,7 @@ impl From<PointerFocusTarget> for WlSurface {
 }
 
 impl KeyboardFocusTarget {
-    fn inner_keyboard_target<BackendData: Backend>(&self) -> &dyn KeyboardTarget<AnvilState<BackendData>> {
+    fn inner_keyboard_target<BackendData: Backend>(&self) -> &dyn KeyboardTarget<dreemurrState<BackendData>> {
         match self {
             Self::Window(w) => match w.underlying_surface() {
                 WindowSurface::Wayland(w) => w.wl_surface(),
@@ -99,7 +99,7 @@ impl KeyboardFocusTarget {
 }
 
 impl PointerFocusTarget {
-    fn inner_pointer_target<BackendData: Backend>(&self) -> &dyn PointerTarget<AnvilState<BackendData>> {
+    fn inner_pointer_target<BackendData: Backend>(&self) -> &dyn PointerTarget<dreemurrState<BackendData>> {
         match self {
             Self::WlSurface(w) => w,
             #[cfg(feature = "xwayland")]
@@ -108,7 +108,7 @@ impl PointerFocusTarget {
         }
     }
 
-    fn inner_touch_target<BackendData: Backend>(&self) -> &dyn TouchTarget<AnvilState<BackendData>> {
+    fn inner_touch_target<BackendData: Backend>(&self) -> &dyn TouchTarget<dreemurrState<BackendData>> {
         match self {
             Self::WlSurface(w) => w,
             #[cfg(feature = "xwayland")]
@@ -119,7 +119,7 @@ impl PointerFocusTarget {
 
     fn inner_tablet_tool_target<BackendData: Backend>(
         &self,
-    ) -> &dyn TabletToolTarget<AnvilState<BackendData>> {
+    ) -> &dyn TabletToolTarget<dreemurrState<BackendData>> {
         match self {
             Self::WlSurface(w) => w,
             #[cfg(feature = "xwayland")]
@@ -129,54 +129,54 @@ impl PointerFocusTarget {
     }
 }
 
-impl<BackendData: Backend> PointerTarget<AnvilState<BackendData>> for PointerFocusTarget {
+impl<BackendData: Backend> PointerTarget<dreemurrState<BackendData>> for PointerFocusTarget {
     fn enter(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         event: &MotionEvent,
     ) {
         self.inner_pointer_target().enter(seat, data, event)
     }
     fn motion(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         event: &MotionEvent,
     ) {
         self.inner_pointer_target().motion(seat, data, event)
     }
     fn relative_motion(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         event: &RelativeMotionEvent,
     ) {
         self.inner_pointer_target().relative_motion(seat, data, event)
     }
     fn button(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         event: &ButtonEvent,
     ) {
         self.inner_pointer_target().button(seat, data, event)
     }
     fn axis(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         frame: AxisFrame,
     ) {
         self.inner_pointer_target().axis(seat, data, frame)
     }
-    fn frame(&self, seat: &Seat<AnvilState<BackendData>>, data: &mut AnvilState<BackendData>) {
+    fn frame(&self, seat: &Seat<dreemurrState<BackendData>>, data: &mut dreemurrState<BackendData>) {
         self.inner_pointer_target().frame(seat, data)
     }
     fn leave(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         serial: Serial,
         time: InputTime,
     ) {
@@ -184,16 +184,16 @@ impl<BackendData: Backend> PointerTarget<AnvilState<BackendData>> for PointerFoc
     }
     fn gesture_swipe_begin(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         event: &GestureSwipeBeginEvent,
     ) {
         self.inner_pointer_target().gesture_swipe_begin(seat, data, event)
     }
     fn gesture_swipe_update(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         event: &GestureSwipeUpdateEvent,
     ) {
         self.inner_pointer_target()
@@ -201,24 +201,24 @@ impl<BackendData: Backend> PointerTarget<AnvilState<BackendData>> for PointerFoc
     }
     fn gesture_swipe_end(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         event: &GestureSwipeEndEvent,
     ) {
         self.inner_pointer_target().gesture_swipe_end(seat, data, event)
     }
     fn gesture_pinch_begin(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         event: &GesturePinchBeginEvent,
     ) {
         self.inner_pointer_target().gesture_pinch_begin(seat, data, event)
     }
     fn gesture_pinch_update(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         event: &GesturePinchUpdateEvent,
     ) {
         self.inner_pointer_target()
@@ -226,35 +226,35 @@ impl<BackendData: Backend> PointerTarget<AnvilState<BackendData>> for PointerFoc
     }
     fn gesture_pinch_end(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         event: &GesturePinchEndEvent,
     ) {
         self.inner_pointer_target().gesture_pinch_end(seat, data, event)
     }
     fn gesture_hold_begin(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         event: &GestureHoldBeginEvent,
     ) {
         self.inner_pointer_target().gesture_hold_begin(seat, data, event)
     }
     fn gesture_hold_end(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         event: &GestureHoldEndEvent,
     ) {
         self.inner_pointer_target().gesture_hold_end(seat, data, event)
     }
 }
 
-impl<BackendData: Backend> KeyboardTarget<AnvilState<BackendData>> for KeyboardFocusTarget {
+impl<BackendData: Backend> KeyboardTarget<dreemurrState<BackendData>> for KeyboardFocusTarget {
     fn enter(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         keys: Vec<KeysymHandle<'_>>,
         serial: Serial,
     ) {
@@ -262,16 +262,16 @@ impl<BackendData: Backend> KeyboardTarget<AnvilState<BackendData>> for KeyboardF
     }
     fn leave(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         serial: Serial,
     ) {
         self.inner_keyboard_target().leave(seat, data, serial)
     }
     fn key(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         key: KeysymHandle<'_>,
         state: KeyState,
         serial: Serial,
@@ -282,8 +282,8 @@ impl<BackendData: Backend> KeyboardTarget<AnvilState<BackendData>> for KeyboardF
     }
     fn key_repeat(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         key: KeysymHandle<'_>,
         serial: Serial,
         time: InputTime,
@@ -293,8 +293,8 @@ impl<BackendData: Backend> KeyboardTarget<AnvilState<BackendData>> for KeyboardF
     }
     fn modifiers(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         modifiers: ModifiersState,
         serial: Serial,
     ) {
@@ -303,11 +303,11 @@ impl<BackendData: Backend> KeyboardTarget<AnvilState<BackendData>> for KeyboardF
     }
 }
 
-impl<BackendData: Backend> TouchTarget<AnvilState<BackendData>> for PointerFocusTarget {
+impl<BackendData: Backend> TouchTarget<dreemurrState<BackendData>> for PointerFocusTarget {
     fn down(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         event: &smithay::input::touch::DownEvent,
     ) {
         self.inner_touch_target().down(seat, data, event)
@@ -315,8 +315,8 @@ impl<BackendData: Backend> TouchTarget<AnvilState<BackendData>> for PointerFocus
 
     fn up(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         event: &smithay::input::touch::UpEvent,
     ) {
         self.inner_touch_target().up(seat, data, event)
@@ -324,8 +324,8 @@ impl<BackendData: Backend> TouchTarget<AnvilState<BackendData>> for PointerFocus
 
     fn motion(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         event: &smithay::input::touch::MotionEvent,
     ) {
         self.inner_touch_target().motion(seat, data, event)
@@ -333,8 +333,8 @@ impl<BackendData: Backend> TouchTarget<AnvilState<BackendData>> for PointerFocus
 
     fn frame(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         marker: FrameMarker,
     ) {
         self.inner_touch_target().frame(seat, data, marker)
@@ -342,8 +342,8 @@ impl<BackendData: Backend> TouchTarget<AnvilState<BackendData>> for PointerFocus
 
     fn cancel(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         marker: FrameMarker,
     ) {
         self.inner_touch_target().cancel(seat, data, marker)
@@ -351,8 +351,8 @@ impl<BackendData: Backend> TouchTarget<AnvilState<BackendData>> for PointerFocus
 
     fn shape(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         event: &smithay::input::touch::ShapeEvent,
     ) {
         self.inner_touch_target().shape(seat, data, event)
@@ -360,8 +360,8 @@ impl<BackendData: Backend> TouchTarget<AnvilState<BackendData>> for PointerFocus
 
     fn orientation(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         event: &smithay::input::touch::OrientationEvent,
     ) {
         self.inner_touch_target().orientation(seat, data, event)
@@ -369,18 +369,18 @@ impl<BackendData: Backend> TouchTarget<AnvilState<BackendData>> for PointerFocus
 
     fn last_frame(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
     ) -> Option<FrameMarker> {
         self.inner_touch_target().last_frame(seat, data)
     }
 }
 
-impl<BackendData: Backend> TabletToolTarget<AnvilState<BackendData>> for PointerFocusTarget {
+impl<BackendData: Backend> TabletToolTarget<dreemurrState<BackendData>> for PointerFocusTarget {
     fn proximity_in(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         tool_descriptor: &smithay::backend::input::TabletToolDescriptor,
         tablet: &smithay::input::tablet::Tablet,
         serial: Serial,
@@ -391,8 +391,8 @@ impl<BackendData: Backend> TabletToolTarget<AnvilState<BackendData>> for Pointer
 
     fn proximity_out(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         tool_descriptor: &smithay::backend::input::TabletToolDescriptor,
     ) {
         self.inner_tablet_tool_target()
@@ -401,8 +401,8 @@ impl<BackendData: Backend> TabletToolTarget<AnvilState<BackendData>> for Pointer
 
     fn down(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         tool_descriptor: &smithay::backend::input::TabletToolDescriptor,
         event: &smithay::input::tablet::tool::DownEvent,
     ) {
@@ -412,8 +412,8 @@ impl<BackendData: Backend> TabletToolTarget<AnvilState<BackendData>> for Pointer
 
     fn up(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         tool_descriptor: &smithay::backend::input::TabletToolDescriptor,
         event: &smithay::input::tablet::tool::UpEvent,
     ) {
@@ -423,8 +423,8 @@ impl<BackendData: Backend> TabletToolTarget<AnvilState<BackendData>> for Pointer
 
     fn motion(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         tool_descriptor: &smithay::backend::input::TabletToolDescriptor,
         event: &smithay::input::tablet::tool::MotionEvent,
     ) {
@@ -434,8 +434,8 @@ impl<BackendData: Backend> TabletToolTarget<AnvilState<BackendData>> for Pointer
 
     fn button(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         tool_descriptor: &smithay::backend::input::TabletToolDescriptor,
         event: &smithay::input::tablet::tool::ButtonEvent,
     ) {
@@ -445,8 +445,8 @@ impl<BackendData: Backend> TabletToolTarget<AnvilState<BackendData>> for Pointer
 
     fn axis(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         tool_descriptor: &smithay::backend::input::TabletToolDescriptor,
         frame: smithay::input::tablet::tool::AxisFrame,
     ) {
@@ -456,8 +456,8 @@ impl<BackendData: Backend> TabletToolTarget<AnvilState<BackendData>> for Pointer
 
     fn frame(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         tool_descriptor: &smithay::backend::input::TabletToolDescriptor,
         time: InputTime,
     ) {
@@ -501,62 +501,62 @@ impl WaylandFocus for KeyboardFocusTarget {
     }
 }
 
-pub enum AnvilOfferData<S: Source> {
+pub enum dreemurrOfferData<S: Source> {
     Wayland(WlOfferData<S>),
     #[cfg(feature = "xwayland")]
     X11(XwmOfferData<S>),
 }
 
-impl<S: Source> OfferData for AnvilOfferData<S> {
+impl<S: Source> OfferData for dreemurrOfferData<S> {
     fn disable(&self) {
         match self {
-            AnvilOfferData::Wayland(data) => data.disable(),
+            dreemurrOfferData::Wayland(data) => data.disable(),
             #[cfg(feature = "xwayland")]
-            AnvilOfferData::X11(data) => data.disable(),
+            dreemurrOfferData::X11(data) => data.disable(),
         }
     }
 
     fn drop(&self) {
         match self {
-            AnvilOfferData::Wayland(data) => data.drop(),
+            dreemurrOfferData::Wayland(data) => data.drop(),
             #[cfg(feature = "xwayland")]
-            AnvilOfferData::X11(data) => data.drop(),
+            dreemurrOfferData::X11(data) => data.drop(),
         }
     }
 
     fn validated(&self) -> bool {
         match self {
-            AnvilOfferData::Wayland(data) => data.validated(),
+            dreemurrOfferData::Wayland(data) => data.validated(),
             #[cfg(feature = "xwayland")]
-            AnvilOfferData::X11(data) => data.validated(),
+            dreemurrOfferData::X11(data) => data.validated(),
         }
     }
 }
 
 #[allow(unreachable_patterns)]
-impl<BackendData: Backend> DndFocus<AnvilState<BackendData>> for PointerFocusTarget {
+impl<BackendData: Backend> DndFocus<dreemurrState<BackendData>> for PointerFocusTarget {
     type OfferData<S>
-        = AnvilOfferData<S>
+        = dreemurrOfferData<S>
     where
         S: Source;
 
     fn enter<S: Source>(
         &self,
-        data: &mut AnvilState<BackendData>,
+        data: &mut dreemurrState<BackendData>,
         dh: &DisplayHandle,
         source: Arc<S>,
-        seat: &Seat<AnvilState<BackendData>>,
+        seat: &Seat<dreemurrState<BackendData>>,
         location: Point<f64, Logical>,
         serial: &Serial,
-    ) -> Option<AnvilOfferData<S>> {
+    ) -> Option<dreemurrOfferData<S>> {
         match self {
             PointerFocusTarget::WlSurface(surface) => {
                 DndFocus::enter(surface, data, dh, source, seat, location, serial)
-                    .map(AnvilOfferData::Wayland)
+                    .map(dreemurrOfferData::Wayland)
             }
             #[cfg(feature = "xwayland")]
             PointerFocusTarget::X11Surface(surface) => {
-                DndFocus::enter(surface, data, dh, source, seat, location, serial).map(AnvilOfferData::X11)
+                DndFocus::enter(surface, data, dh, source, seat, location, serial).map(dreemurrOfferData::X11)
             }
             _ => None,
         }
@@ -564,16 +564,16 @@ impl<BackendData: Backend> DndFocus<AnvilState<BackendData>> for PointerFocusTar
 
     fn motion<S: Source>(
         &self,
-        data: &mut AnvilState<BackendData>,
-        offer: Option<&mut AnvilOfferData<S>>,
-        seat: &Seat<AnvilState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
+        offer: Option<&mut dreemurrOfferData<S>>,
+        seat: &Seat<dreemurrState<BackendData>>,
         location: Point<f64, Logical>,
         time: InputTime,
     ) {
         match self {
             PointerFocusTarget::WlSurface(surface) => {
                 let offer = match offer {
-                    Some(AnvilOfferData::Wayland(offer)) => Some(offer),
+                    Some(dreemurrOfferData::Wayland(offer)) => Some(offer),
                     None => None,
                     _ => return,
                 };
@@ -582,7 +582,7 @@ impl<BackendData: Backend> DndFocus<AnvilState<BackendData>> for PointerFocusTar
             #[cfg(feature = "xwayland")]
             PointerFocusTarget::X11Surface(surface) => {
                 let offer = match offer {
-                    Some(AnvilOfferData::X11(offer)) => Some(offer),
+                    Some(dreemurrOfferData::X11(offer)) => Some(offer),
                     None => None,
                     _ => return,
                 };
@@ -594,14 +594,14 @@ impl<BackendData: Backend> DndFocus<AnvilState<BackendData>> for PointerFocusTar
 
     fn leave<S: Source>(
         &self,
-        data: &mut AnvilState<BackendData>,
-        offer: Option<&mut AnvilOfferData<S>>,
-        seat: &Seat<AnvilState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
+        offer: Option<&mut dreemurrOfferData<S>>,
+        seat: &Seat<dreemurrState<BackendData>>,
     ) {
         match self {
             PointerFocusTarget::WlSurface(surface) => {
                 let offer = match offer {
-                    Some(AnvilOfferData::Wayland(offer)) => Some(offer),
+                    Some(dreemurrOfferData::Wayland(offer)) => Some(offer),
                     None => None,
                     _ => return,
                 };
@@ -610,7 +610,7 @@ impl<BackendData: Backend> DndFocus<AnvilState<BackendData>> for PointerFocusTar
             #[cfg(feature = "xwayland")]
             PointerFocusTarget::X11Surface(surface) => {
                 let offer = match offer {
-                    Some(AnvilOfferData::X11(offer)) => Some(offer),
+                    Some(dreemurrOfferData::X11(offer)) => Some(offer),
                     None => None,
                     _ => return,
                 };
@@ -622,14 +622,14 @@ impl<BackendData: Backend> DndFocus<AnvilState<BackendData>> for PointerFocusTar
 
     fn drop<S: Source>(
         &self,
-        data: &mut AnvilState<BackendData>,
-        offer: Option<&mut AnvilOfferData<S>>,
-        seat: &Seat<AnvilState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
+        offer: Option<&mut dreemurrOfferData<S>>,
+        seat: &Seat<dreemurrState<BackendData>>,
     ) {
         match self {
             PointerFocusTarget::WlSurface(surface) => {
                 let offer = match offer {
-                    Some(AnvilOfferData::Wayland(offer)) => Some(offer),
+                    Some(dreemurrOfferData::Wayland(offer)) => Some(offer),
                     None => None,
                     _ => return,
                 };
@@ -638,7 +638,7 @@ impl<BackendData: Backend> DndFocus<AnvilState<BackendData>> for PointerFocusTar
             #[cfg(feature = "xwayland")]
             PointerFocusTarget::X11Surface(surface) => {
                 let offer = match offer {
-                    Some(AnvilOfferData::X11(offer)) => Some(offer),
+                    Some(dreemurrOfferData::X11(offer)) => Some(offer),
                     None => None,
                     _ => return,
                 };

@@ -58,27 +58,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "anvil"
-version = "0.0.1"
-dependencies = [
- "bitflags 2.13.2",
- "fps_ticker",
- "image",
- "profiling",
- "puffin_http",
- "rand",
- "renderdoc",
- "smithay",
- "smithay-drm-extras",
- "thiserror 2.0.27",
- "tracing",
- "tracing-subscriber",
- "x11rb",
- "xcursor",
- "xkbcommon",
-]
-
-[[package]]
 name = "anyhow"
 version = "1.0.105"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -360,6 +339,27 @@ name = "dpi"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
+
+[[package]]
+name = "dreemurr"
+version = "0.0.1"
+dependencies = [
+ "bitflags 2.13.2",
+ "fps_ticker",
+ "image",
+ "profiling",
+ "puffin_http",
+ "rand",
+ "renderdoc",
+ "smithay",
+ "smithay-drm-extras",
+ "thiserror 2.0.27",
+ "tracing",
+ "tracing-subscriber",
+ "x11rb",
+ "xcursor",
+ "xkbcommon",
+]
 
 [[package]]
 name = "drm"

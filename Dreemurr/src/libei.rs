@@ -10,9 +10,9 @@ use smithay::{
     },
 };
 
-use crate::{state::AnvilState, udev::UdevData};
+use crate::{state::dreemurrState, udev::UdevData};
 
-pub fn listen_eis(handle: &calloop::LoopHandle<'static, AnvilState<UdevData>>) {
+pub fn listen_eis(handle: &calloop::LoopHandle<'static, dreemurrState<UdevData>>) {
     let listener = match eis::Listener::bind_auto() {
         Ok(listener) => listener,
         Err(err) => {
@@ -38,7 +38,7 @@ pub fn listen_eis(handle: &calloop::LoopHandle<'static, AnvilState<UdevData>>) {
                         seat.add_touch("virtual touch", &[]);
                     }
                     EiInputEvent::Disconnected => {}
-                    // Anvil doesn't add a text device to the libei seat
+                    // dreemurr doesn't add a text device to the libei seat
                     EiInputEvent::Event(InputEvent::Special(SpecialEvent::TextKeysym { .. })) => {}
                     EiInputEvent::Event(InputEvent::Special(SpecialEvent::TextUtf8 { .. })) => {}
                     EiInputEvent::Event(event) => {

@@ -1,10 +1,10 @@
 static POSSIBLE_BACKENDS: &[&str] = &[
     #[cfg(feature = "winit")]
-    "--winit : Run anvil as a X11 or Wayland client using winit.",
+    "--winit : Run dreemurr as a X11 or Wayland client using winit.",
     #[cfg(feature = "udev")]
-    "--tty-udev : Run anvil as a tty udev client (requires root if without logind).",
+    "--tty-udev : Run dreemurr as a tty udev client (requires root if without logind).",
     #[cfg(feature = "x11")]
-    "--x11 : Run anvil as an X11 client.",
+    "--x11 : Run dreemurr as an X11 client.",
 ];
 
 #[cfg(feature = "profile-with-tracy-mem")]
@@ -38,18 +38,18 @@ fn main() {
     match arg.as_ref().map(|s| &s[..]) {
         #[cfg(feature = "winit")]
         Some("--winit") => {
-            tracing::info!("Starting anvil with winit backend");
-            anvil::winit::run_winit();
+            tracing::info!("Starting dreemurr with winit backend");
+            dreemurr::winit::run_winit();
         }
         #[cfg(feature = "udev")]
         Some("--tty-udev") => {
-            tracing::info!("Starting anvil on a tty using udev");
-            anvil::udev::run_udev();
+            tracing::info!("Starting dreemurr on a tty using udev");
+            dreemurr::udev::run_udev();
         }
         #[cfg(feature = "x11")]
         Some("--x11") => {
-            tracing::info!("Starting anvil with x11 backend");
-            anvil::x11::run_x11();
+            tracing::info!("Starting dreemurr with x11 backend");
+            dreemurr::x11::run_x11();
         }
         Some(other) => {
             tracing::error!("Unknown backend: {}", other);
@@ -57,7 +57,7 @@ fn main() {
         None => {
             #[allow(clippy::disallowed_macros)]
             {
-                println!("USAGE: anvil --backend");
+                println!("USAGE: dreemurr --backend");
                 println!();
                 println!("Possible backends are:");
                 for b in POSSIBLE_BACKENDS {

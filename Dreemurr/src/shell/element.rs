@@ -34,7 +34,7 @@ use smithay::{
 };
 
 use super::ssd::HEADER_BAR_HEIGHT;
-use crate::{AnvilState, focus::PointerFocusTarget, state::Backend};
+use crate::{dreemurrState, focus::PointerFocusTarget, state::Backend};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct WindowElement(pub Window);
@@ -163,11 +163,11 @@ impl WaylandFocus for SSD {
     }
 }
 
-impl<BackendData: Backend> PointerTarget<AnvilState<BackendData>> for SSD {
+impl<BackendData: Backend> PointerTarget<dreemurrState<BackendData>> for SSD {
     fn enter(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         event: &MotionEvent,
     ) {
         let mut state = self.0.decoration_state();
@@ -177,8 +177,8 @@ impl<BackendData: Backend> PointerTarget<AnvilState<BackendData>> for SSD {
     }
     fn motion(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         event: &MotionEvent,
     ) {
         let mut state = self.0.decoration_state();
@@ -188,15 +188,15 @@ impl<BackendData: Backend> PointerTarget<AnvilState<BackendData>> for SSD {
     }
     fn relative_motion(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         _event: &RelativeMotionEvent,
     ) {
     }
     fn button(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         event: &ButtonEvent,
     ) {
         let mut state = self.0.decoration_state();
@@ -206,16 +206,16 @@ impl<BackendData: Backend> PointerTarget<AnvilState<BackendData>> for SSD {
     }
     fn axis(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         _frame: AxisFrame,
     ) {
     }
-    fn frame(&self, _seat: &Seat<AnvilState<BackendData>>, _data: &mut AnvilState<BackendData>) {}
+    fn frame(&self, _seat: &Seat<dreemurrState<BackendData>>, _data: &mut dreemurrState<BackendData>) {}
     fn leave(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         _serial: Serial,
         _time: InputTime,
     ) {
@@ -226,67 +226,67 @@ impl<BackendData: Backend> PointerTarget<AnvilState<BackendData>> for SSD {
     }
     fn gesture_swipe_begin(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         _event: &GestureSwipeBeginEvent,
     ) {
     }
     fn gesture_swipe_update(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         _event: &GestureSwipeUpdateEvent,
     ) {
     }
     fn gesture_swipe_end(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         _event: &GestureSwipeEndEvent,
     ) {
     }
     fn gesture_pinch_begin(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         _event: &GesturePinchBeginEvent,
     ) {
     }
     fn gesture_pinch_update(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         _event: &GesturePinchUpdateEvent,
     ) {
     }
     fn gesture_pinch_end(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         _event: &GesturePinchEndEvent,
     ) {
     }
     fn gesture_hold_begin(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         _event: &GestureHoldBeginEvent,
     ) {
     }
     fn gesture_hold_end(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         _event: &GestureHoldEndEvent,
     ) {
     }
 }
 
-impl<BackendData: Backend> TouchTarget<AnvilState<BackendData>> for SSD {
+impl<BackendData: Backend> TouchTarget<dreemurrState<BackendData>> for SSD {
     fn down(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         event: &smithay::input::touch::DownEvent,
     ) {
         let mut state = self.0.decoration_state();
@@ -298,8 +298,8 @@ impl<BackendData: Backend> TouchTarget<AnvilState<BackendData>> for SSD {
 
     fn up(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         _event: &smithay::input::touch::UpEvent,
     ) {
         let mut state = self.0.decoration_state();
@@ -310,8 +310,8 @@ impl<BackendData: Backend> TouchTarget<AnvilState<BackendData>> for SSD {
 
     fn motion(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         event: &smithay::input::touch::MotionEvent,
     ) {
         let mut state = self.0.decoration_state();
@@ -322,40 +322,40 @@ impl<BackendData: Backend> TouchTarget<AnvilState<BackendData>> for SSD {
 
     fn frame(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         _marker: FrameMarker,
     ) {
     }
 
     fn cancel(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         _marker: FrameMarker,
     ) {
     }
 
     fn shape(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         _event: &smithay::input::touch::ShapeEvent,
     ) {
     }
 
     fn orientation(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         _event: &smithay::input::touch::OrientationEvent,
     ) {
     }
 
     fn last_frame(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
     ) -> Option<FrameMarker> {
         // It would be more correct to store the marker on frame and cancel,
         // but since we're ignoring those anyway, no need for the added complexity.
@@ -363,11 +363,11 @@ impl<BackendData: Backend> TouchTarget<AnvilState<BackendData>> for SSD {
     }
 }
 
-impl<BackendData: Backend> TabletToolTarget<AnvilState<BackendData>> for SSD {
+impl<BackendData: Backend> TabletToolTarget<dreemurrState<BackendData>> for SSD {
     fn proximity_in(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         _tool_descriptor: &smithay::backend::input::TabletToolDescriptor,
         _tablet: &smithay::input::tablet::Tablet,
         _serial: Serial,
@@ -376,8 +376,8 @@ impl<BackendData: Backend> TabletToolTarget<AnvilState<BackendData>> for SSD {
 
     fn proximity_out(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         _tool_descriptor: &smithay::backend::input::TabletToolDescriptor,
     ) {
         let mut state = self.0.decoration_state();
@@ -388,8 +388,8 @@ impl<BackendData: Backend> TabletToolTarget<AnvilState<BackendData>> for SSD {
 
     fn down(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         _tool_descriptor: &smithay::backend::input::TabletToolDescriptor,
         event: &smithay::input::tablet::tool::DownEvent,
     ) {
@@ -401,8 +401,8 @@ impl<BackendData: Backend> TabletToolTarget<AnvilState<BackendData>> for SSD {
 
     fn up(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         _tool_descriptor: &smithay::backend::input::TabletToolDescriptor,
         _event: &smithay::input::tablet::tool::UpEvent,
     ) {
@@ -414,8 +414,8 @@ impl<BackendData: Backend> TabletToolTarget<AnvilState<BackendData>> for SSD {
 
     fn motion(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         _tool_descriptor: &smithay::backend::input::TabletToolDescriptor,
         event: &smithay::input::tablet::tool::MotionEvent,
     ) {
@@ -427,8 +427,8 @@ impl<BackendData: Backend> TabletToolTarget<AnvilState<BackendData>> for SSD {
 
     fn button(
         &self,
-        seat: &Seat<AnvilState<BackendData>>,
-        data: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        data: &mut dreemurrState<BackendData>,
         _tool_descriptor: &smithay::backend::input::TabletToolDescriptor,
         event: &smithay::input::tablet::tool::ButtonEvent,
     ) {
@@ -440,8 +440,8 @@ impl<BackendData: Backend> TabletToolTarget<AnvilState<BackendData>> for SSD {
 
     fn axis(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         _tool_descriptor: &smithay::backend::input::TabletToolDescriptor,
         _frame: smithay::input::tablet::tool::AxisFrame,
     ) {
@@ -449,8 +449,8 @@ impl<BackendData: Backend> TabletToolTarget<AnvilState<BackendData>> for SSD {
 
     fn frame(
         &self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        _data: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        _data: &mut dreemurrState<BackendData>,
         _tool_descriptor: &smithay::backend::input::TabletToolDescriptor,
         _time: InputTime,
     ) {

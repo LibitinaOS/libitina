@@ -1,6 +1,6 @@
 use std::{convert::TryInto, process::Command, sync::atomic::Ordering};
 
-use crate::{AnvilState, focus::PointerFocusTarget, shell::FullscreenSurface};
+use crate::{dreemurrState, focus::PointerFocusTarget, shell::FullscreenSurface};
 
 #[cfg(feature = "udev")]
 use crate::udev::UdevData;
@@ -62,7 +62,7 @@ use smithay::{
     },
 };
 
-impl<BackendData: Backend> AnvilState<BackendData> {
+impl<BackendData: Backend> dreemurrState<BackendData> {
     // Allow in this method because of existing usage
     #[allow(clippy::uninlined_format_args)]
     fn process_common_key_action(&mut self, action: KeyAction) {
@@ -673,7 +673,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 }
 
 #[cfg(any(feature = "winit", feature = "x11"))]
-impl<BackendData: Backend> AnvilState<BackendData> {
+impl<BackendData: Backend> dreemurrState<BackendData> {
     pub fn process_input_event_windowed<B: InputBackend>(&mut self, event: InputEvent<B>, output_name: &str) {
         match event {
             InputEvent::Keyboard { event } => match self.keyboard_key_to_action::<B>(event) {
@@ -777,7 +777,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             InputEvent::TouchCancel { event } => self.on_touch_cancel::<B>(event),
             InputEvent::DeviceAdded { device } => self.on_device_added::<B>(device),
             InputEvent::DeviceRemoved { device } => self.on_device_removed::<B>(device),
-            _ => (), // other events are not handled in anvil (yet)
+            _ => (), // other events are not handled in dreemurr (yet)
         }
     }
 
@@ -822,7 +822,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 }
 
 #[cfg(feature = "udev")]
-impl AnvilState<UdevData> {
+impl dreemurrState<UdevData> {
     pub fn process_input_event<B: InputBackend>(&mut self, dh: &DisplayHandle, event: InputEvent<B>) {
         match event {
             InputEvent::Keyboard { event, .. } => match self.keyboard_key_to_action::<B>(event) {
@@ -1003,7 +1003,7 @@ impl AnvilState<UdevData> {
             InputEvent::DeviceAdded { device } => self.on_device_added::<B>(device),
             InputEvent::DeviceRemoved { device } => self.on_device_removed::<B>(device),
             _ => {
-                // other events are not handled in anvil (yet)
+                // other events are not handled in dreemurr (yet)
             }
         }
     }
@@ -1422,13 +1422,13 @@ fn process_keyboard_shortcut(modifiers: ModifiersState, keysym: Keysym) -> Optio
     }
 }
 
-impl<BackendData: Backend> VirtualKeyboardHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> VirtualKeyboardHandler for dreemurrState<BackendData> {
     fn process_virtual_keyboard_event(&mut self, event: InputEvent<VirtualKeyboardBackend>) {
         let keyboard = self.seat.get_keyboard().unwrap();
 
         match event {
             // The device's keycodes only mean anything under its own keymap, so
-            // activate it before processing events. Anvil never switches back;
+            // activate it before processing events. dreemurr never switches back;
             // a real compositor should track which device the seat keymap came
             // from and restore its configured one when a physical key arrives.
             InputEvent::DeviceAdded { device }

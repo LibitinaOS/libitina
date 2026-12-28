@@ -131,12 +131,12 @@ impl ClientData for ClientState {
 }
 
 #[derive(Debug)]
-pub struct AnvilState<BackendData: Backend + 'static> {
+pub struct dreemurrState<BackendData: Backend + 'static> {
     pub backend_data: BackendData,
     pub socket_name: Option<String>,
     pub display_handle: DisplayHandle,
     pub running: Arc<AtomicBool>,
-    pub handle: LoopHandle<'static, AnvilState<BackendData>>,
+    pub handle: LoopHandle<'static, dreemurrState<BackendData>>,
 
     // desktop
     pub space: Space<WindowElement>,
@@ -149,7 +149,7 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub output_manager_state: OutputManagerState,
     pub primary_selection_state: PrimarySelectionState,
     pub data_control_state: DataControlState,
-    pub seat_state: SeatState<AnvilState<BackendData>>,
+    pub seat_state: SeatState<dreemurrState<BackendData>>,
     pub keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState,
     pub shm_state: ShmState,
     pub viewporter_state: ViewporterState,
@@ -172,12 +172,12 @@ pub struct AnvilState<BackendData: Backend + 'static> {
 
     // input-related fields
     pub suppressed_keys: Vec<Keysym>,
-    pub key_repeat: KeyRepeat<AnvilState<BackendData>>,
+    pub key_repeat: KeyRepeat<dreemurrState<BackendData>>,
     pub cursor_status: CursorImageStatus,
     pub seat_name: String,
-    pub seat: Seat<AnvilState<BackendData>>,
+    pub seat: Seat<dreemurrState<BackendData>>,
     pub clock: Clock<Monotonic>,
-    pub pointer: PointerHandle<AnvilState<BackendData>>,
+    pub pointer: PointerHandle<dreemurrState<BackendData>>,
     pub cursor_position_hint: Option<(WlSurface, Point<f64, Logical>)>,
 
     #[cfg(feature = "xwayland")]
@@ -197,13 +197,13 @@ pub struct DndIcon {
     pub offset: Point<i32, Logical>,
 }
 
-impl<BackendData: Backend> DataDeviceHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> DataDeviceHandler for dreemurrState<BackendData> {
     fn data_device_state(&mut self) -> &mut DataDeviceState {
         &mut self.data_device_state
     }
 }
 
-impl<BackendData: Backend> WaylandDndGrabHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> WaylandDndGrabHandler for dreemurrState<BackendData> {
     fn dnd_requested<S: Source>(
         &mut self,
         source: S,
@@ -241,7 +241,7 @@ impl<BackendData: Backend> WaylandDndGrabHandler for AnvilState<BackendData> {
     }
 }
 
-impl<BackendData: Backend> DndGrabHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> DndGrabHandler for dreemurrState<BackendData> {
     fn dropped(
         &mut self,
         _target: Option<DndTarget<'_, Self>>,
@@ -253,9 +253,9 @@ impl<BackendData: Backend> DndGrabHandler for AnvilState<BackendData> {
     }
 }
 
-impl<BackendData: Backend> OutputHandler for AnvilState<BackendData> {}
+impl<BackendData: Backend> OutputHandler for dreemurrState<BackendData> {}
 
-impl<BackendData: Backend> SelectionHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> SelectionHandler for dreemurrState<BackendData> {
     type SelectionUserData = ();
 
     #[cfg(feature = "xwayland")]
@@ -284,30 +284,30 @@ impl<BackendData: Backend> SelectionHandler for AnvilState<BackendData> {
     }
 }
 
-impl<BackendData: Backend> PrimarySelectionHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> PrimarySelectionHandler for dreemurrState<BackendData> {
     fn primary_selection_state(&mut self) -> &mut PrimarySelectionState {
         &mut self.primary_selection_state
     }
 }
 
-impl<BackendData: Backend> DataControlHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> DataControlHandler for dreemurrState<BackendData> {
     fn data_control_state(&mut self) -> &mut DataControlState {
         &mut self.data_control_state
     }
 }
 
-impl<BackendData: Backend> ShmHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> ShmHandler for dreemurrState<BackendData> {
     fn shm_state(&self) -> &ShmState {
         &self.shm_state
     }
 }
 
-impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> SeatHandler for dreemurrState<BackendData> {
     type KeyboardFocus = KeyboardFocusTarget;
     type PointerFocus = PointerFocusTarget;
     type TouchFocus = PointerFocusTarget;
 
-    fn seat_state(&mut self) -> &mut SeatState<AnvilState<BackendData>> {
+    fn seat_state(&mut self) -> &mut SeatState<dreemurrState<BackendData>> {
         &mut self.seat_state
     }
 
@@ -329,7 +329,7 @@ impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
     }
 }
 
-impl<BackendData: Backend> TabletSeatHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> TabletSeatHandler for dreemurrState<BackendData> {
     type ToolFocus = PointerFocusTarget;
 
     fn tablet_tool_image(&mut self, _tool: &TabletToolDescriptor, image: CursorImageStatus) {
@@ -338,7 +338,7 @@ impl<BackendData: Backend> TabletSeatHandler for AnvilState<BackendData> {
     }
 }
 
-impl<BackendData: Backend> InputMethodHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> InputMethodHandler for dreemurrState<BackendData> {
     fn new_popup(&mut self, surface: PopupSurface) {
         if let Err(err) = self.popups.track_popup(PopupKind::from(surface)) {
             warn!("Failed to track popup: {}", err);
@@ -361,7 +361,7 @@ impl<BackendData: Backend> InputMethodHandler for AnvilState<BackendData> {
     }
 }
 
-impl<BackendData: Backend> KeyboardShortcutsInhibitHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> KeyboardShortcutsInhibitHandler for dreemurrState<BackendData> {
     fn keyboard_shortcuts_inhibit_state(&mut self) -> &mut KeyboardShortcutsInhibitState {
         &mut self.keyboard_shortcuts_inhibit_state
     }
@@ -372,7 +372,7 @@ impl<BackendData: Backend> KeyboardShortcutsInhibitHandler for AnvilState<Backen
     }
 }
 
-impl<BackendData: Backend> PointerConstraintsHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> PointerConstraintsHandler for dreemurrState<BackendData> {
     fn new_constraint(&mut self, surface: &WlSurface, pointer: &PointerHandle<Self>) {
         // XXX region
         let Some(current_focus) = pointer.current_focus() else {
@@ -440,9 +440,9 @@ impl<BackendData: Backend> PointerConstraintsHandler for AnvilState<BackendData>
     }
 }
 
-impl<BackendData: Backend> TextInputActivation for AnvilState<BackendData> {}
+impl<BackendData: Backend> TextInputActivation for dreemurrState<BackendData> {}
 
-impl<BackendData: Backend> XdgActivationHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> XdgActivationHandler for dreemurrState<BackendData> {
     fn activation_state(&mut self) -> &mut XdgActivationState {
         &mut self.xdg_activation_state
     }
@@ -486,7 +486,7 @@ impl<BackendData: Backend> XdgActivationHandler for AnvilState<BackendData> {
     }
 }
 
-impl<BackendData: Backend> XdgDecorationHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> XdgDecorationHandler for dreemurrState<BackendData> {
     fn new_decoration(&mut self, toplevel: ToplevelSurface) {
         use xdg_decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
         // Set the default to client side
@@ -530,7 +530,7 @@ impl<BackendData: Backend> XdgDecorationHandler for AnvilState<BackendData> {
     }
 }
 
-impl<BackendData: Backend> FractionalScaleHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> FractionalScaleHandler for dreemurrState<BackendData> {
     fn new_fractional_scale(
         &mut self,
         surface: smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
@@ -544,7 +544,7 @@ impl<BackendData: Backend> FractionalScaleHandler for AnvilState<BackendData> {
         // If the surface is the root we also try to use the first output of the toplevel.
         //
         // If all the above tests do not lead to a output we just use the first output
-        // of the space (which in case of anvil will also be the output a toplevel will
+        // of the space (which in case of dreemurr will also be the output a toplevel will
         // initially be placed on)
         #[allow(clippy::redundant_clone)]
         let mut root = surface.clone();
@@ -578,7 +578,7 @@ impl<BackendData: Backend> FractionalScaleHandler for AnvilState<BackendData> {
     }
 }
 
-impl<BackendData: Backend + 'static> SecurityContextHandler for AnvilState<BackendData> {
+impl<BackendData: Backend + 'static> SecurityContextHandler for dreemurrState<BackendData> {
     fn context_created(&mut self, source: SecurityContextListenerSource, security_context: SecurityContext) {
         self.handle
             .insert_source(source, move |client_stream, _, data| {
@@ -598,7 +598,7 @@ impl<BackendData: Backend + 'static> SecurityContextHandler for AnvilState<Backe
 }
 
 #[cfg(feature = "xwayland")]
-impl<BackendData: Backend + 'static> XWaylandKeyboardGrabHandler for AnvilState<BackendData> {
+impl<BackendData: Backend + 'static> XWaylandKeyboardGrabHandler for dreemurrState<BackendData> {
     fn keyboard_focus_for_xsurface(&self, surface: &WlSurface) -> Option<KeyboardFocusTarget> {
         let elem = self
             .space
@@ -608,19 +608,19 @@ impl<BackendData: Backend + 'static> XWaylandKeyboardGrabHandler for AnvilState<
     }
 }
 
-impl<BackendData: Backend> XdgForeignHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> XdgForeignHandler for dreemurrState<BackendData> {
     fn xdg_foreign_state(&mut self) -> &mut XdgForeignState {
         &mut self.xdg_foreign_state
     }
 }
 
-impl<BackendData: Backend> ImageCaptureSourceHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> ImageCaptureSourceHandler for dreemurrState<BackendData> {
     fn source_destroyed(&mut self, _source: ImageCaptureSource) {
-        // Anvil doesn't track sources
+        // dreemurr doesn't track sources
     }
 }
 
-impl<BackendData: Backend> OutputCaptureSourceHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> OutputCaptureSourceHandler for dreemurrState<BackendData> {
     fn output_capture_source_state(&mut self) -> &mut OutputCaptureSourceState {
         &mut self.output_capture_source_state
     }
@@ -630,7 +630,7 @@ impl<BackendData: Backend> OutputCaptureSourceHandler for AnvilState<BackendData
     }
 }
 
-impl<BackendData: Backend> ImageCopyCaptureHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> ImageCopyCaptureHandler for dreemurrState<BackendData> {
     fn image_copy_capture_state(&mut self) -> &mut ImageCopyCaptureState {
         &mut self.image_copy_capture_state
     }
@@ -656,24 +656,24 @@ impl<BackendData: Backend> ImageCopyCaptureHandler for AnvilState<BackendData> {
     }
 
     fn new_session(&mut self, _session: Session) {
-        // Anvil doesn't track sessions; they clean up on drop
+        // dreemurr doesn't track sessions; they clean up on drop
     }
 
     fn frame(&mut self, _session: &SessionRef, frame: Frame) {
-        // Anvil doesn't implement actual capture
+        // dreemurr doesn't implement actual capture
         frame.fail(smithay::wayland::image_copy_capture::CaptureFailureReason::Unknown);
     }
 }
 
-delegate_dispatch2!(@<BackendData: Backend + 'static> AnvilState<BackendData>);
+delegate_dispatch2!(@<BackendData: Backend + 'static> dreemurrState<BackendData>);
 
-impl<BackendData: Backend + 'static> AnvilState<BackendData> {
+impl<BackendData: Backend + 'static> dreemurrState<BackendData> {
     pub fn init(
-        display: Display<AnvilState<BackendData>>,
-        handle: LoopHandle<'static, AnvilState<BackendData>>,
+        display: Display<dreemurrState<BackendData>>,
+        handle: LoopHandle<'static, dreemurrState<BackendData>>,
         backend_data: BackendData,
         listen_on_socket: bool,
-    ) -> AnvilState<BackendData> {
+    ) -> dreemurrState<BackendData> {
         let dh = display.handle();
 
         let clock = Clock::new();
@@ -772,7 +772,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         #[cfg(feature = "xwayland")]
         XWaylandKeyboardGrabState::new::<Self>(&dh.clone());
 
-        AnvilState {
+        dreemurrState {
             backend_data,
             display_handle: dh,
             socket_name,
@@ -850,7 +850,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     x11_socket,
                     display_number,
                 } => {
-                    let xwayland_scale = std::env::var("ANVIL_XWAYLAND_SCALE")
+                    let xwayland_scale = std::env::var("dreemurr_XWAYLAND_SCALE")
                         .ok()
                         .and_then(|s| s.parse::<f64>().ok())
                         .unwrap_or(1.);
@@ -881,7 +881,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
     }
 }
 
-impl<BackendData: Backend + 'static> AnvilState<BackendData> {
+impl<BackendData: Backend + 'static> dreemurrState<BackendData> {
     pub fn pre_repaint(&mut self, output: &Output, frame_target: impl Into<Time<Monotonic>>) {
         let frame_target = frame_target.into();
 

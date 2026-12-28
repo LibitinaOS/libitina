@@ -30,7 +30,7 @@ use tracing::{trace, warn};
 use crate::{
     focus::KeyboardFocusTarget,
     shell::{TouchMoveSurfaceGrab, TouchResizeSurfaceGrab},
-    state::{AnvilState, Backend},
+    state::{dreemurrState, Backend},
 };
 
 use super::{
@@ -38,7 +38,7 @@ use super::{
     SurfaceData, WindowElement, fullscreen_output_geometry, place_new_window,
 };
 
-impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
+impl<BackendData: Backend> XdgShellHandler for dreemurrState<BackendData> {
     fn xdg_shell_state(&mut self) -> &mut XdgShellState {
         &mut self.xdg_shell_state
     }
@@ -78,7 +78,7 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
     }
 
     fn move_request(&mut self, surface: ToplevelSurface, seat: wl_seat::WlSeat, serial: Serial) {
-        let seat: Seat<AnvilState<BackendData>> = Seat::from_resource(&seat).unwrap();
+        let seat: Seat<dreemurrState<BackendData>> = Seat::from_resource(&seat).unwrap();
         self.move_request_xdg(&surface, &seat, serial)
     }
 
@@ -89,7 +89,7 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
         serial: Serial,
         edges: xdg_toplevel::ResizeEdge,
     ) {
-        let seat: Seat<AnvilState<BackendData>> = Seat::from_resource(&seat).unwrap();
+        let seat: Seat<dreemurrState<BackendData>> = Seat::from_resource(&seat).unwrap();
 
         if let Some(touch) = seat.get_touch()
             && touch.has_grab(serial)
@@ -378,7 +378,7 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
     }
 
     fn grab(&mut self, surface: PopupSurface, seat: wl_seat::WlSeat, serial: Serial) {
-        let seat: Seat<AnvilState<BackendData>> = Seat::from_resource(&seat).unwrap();
+        let seat: Seat<dreemurrState<BackendData>> = Seat::from_resource(&seat).unwrap();
         let kind = PopupKind::Xdg(surface);
         if let Some(root) = find_popup_root_surface(&kind).ok().and_then(|root| {
             self.space
@@ -425,7 +425,7 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
     }
 }
 
-impl<BackendData: Backend> AnvilState<BackendData> {
+impl<BackendData: Backend> dreemurrState<BackendData> {
     pub fn move_request_xdg(&mut self, surface: &ToplevelSurface, seat: &Seat<Self>, serial: Serial) {
         if let Some(touch) = seat.get_touch()
             && touch.has_grab(serial)
@@ -474,7 +474,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 // 3) multiply the percentage by new window width
                 // 4) by doing that, drag will look a lot more natural
                 //
-                // but for anvil needs setting location to pointer location is fine
+                // but for dreemurr needs setting location to pointer location is fine
                 initial_window_location = start_data.location.to_i32_round();
             }
 
@@ -539,7 +539,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             // 3) multiply the percentage by new window width
             // 4) by doing that, drag will look a lot more natural
             //
-            // but for anvil needs setting location to pointer location is fine
+            // but for dreemurr needs setting location to pointer location is fine
             let pos = pointer.current_location();
             initial_window_location = (pos.x as i32, pos.y as i32).into();
         }

@@ -14,7 +14,7 @@ use smithay::{
 
 use std::cell::{RefCell, RefMut};
 
-use crate::{AnvilState, state::Backend};
+use crate::{dreemurrState, state::Backend};
 
 use super::WindowElement;
 
@@ -55,8 +55,8 @@ impl HeaderBar {
 
     pub fn clicked<BackendData: Backend>(
         &mut self,
-        seat: &Seat<AnvilState<BackendData>>,
-        state: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        state: &mut dreemurrState<BackendData>,
         window: &WindowElement,
         serial: Serial,
     ) {
@@ -106,8 +106,8 @@ impl HeaderBar {
 
     pub fn touch_down<BackendData: Backend>(
         &mut self,
-        seat: &Seat<AnvilState<BackendData>>,
-        state: &mut AnvilState<BackendData>,
+        seat: &Seat<dreemurrState<BackendData>>,
+        state: &mut dreemurrState<BackendData>,
         window: &WindowElement,
         serial: Serial,
     ) {
@@ -138,8 +138,8 @@ impl HeaderBar {
 
     pub fn touch_up<BackendData: Backend>(
         &mut self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        state: &mut AnvilState<BackendData>,
+        _seat: &Seat<dreemurrState<BackendData>>,
+        state: &mut dreemurrState<BackendData>,
         window: &WindowElement,
     ) {
         match self.pointer_loc.as_ref() {
