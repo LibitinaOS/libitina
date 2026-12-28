@@ -1348,7 +1348,8 @@ impl dreemurrState<UdevData> {
             //
             // A more complete solution could work on a sliding window analyzing past repaints
             // and do some prediction for the next repaint.
-            let repaint_delay = Duration::from_secs_f64(frame_duration.as_secs_f64() * 0.6f64);
+            let repaint_delay = frame_duration.mul_f64(0.6)
+                .saturating_sub(Time::elapsed(&clock, self.clock.now()));
 
             let timer = if surface
                 .render_node
@@ -1526,9 +1527,13 @@ impl dreemurrState<UdevData> {
             // If reschedule is true we either hit a temporary failure or more likely rendering
             // did not cause any damage on the output. In this case we just re-schedule a repaint
             // after approx. one frame to re-test for damage.
-            let next_frame_target = frame_target + Duration::from_millis(1_000_000 / output_refresh as u64);
-            let reschedule_timeout =
-                Duration::from(next_frame_target).saturating_sub(self.clock.now().into());
+            let frame_duration = Duration::from_secs_f64(1_000.0 / f64::from(output_refresh));
+            let now = self.clock.now();
+            let mut next_frame_target = frame_target + frame_duration;
+            if next_frame_target <= now {
+                next_frame_target = now + frame_duration;
+            }
+            let reschedule_timeout = Time::elapsed(&now, next_frame_target);
             trace!(
                 "reschedule repaint timer with delay {:?} on {:?}",
                 reschedule_timeout, crtc,

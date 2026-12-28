@@ -1,6 +1,6 @@
 use std::{
     sync::{Mutex, atomic::Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[cfg(feature = "egl")]
@@ -33,7 +33,6 @@ use smithay::{
         calloop::EventLoop,
         wayland_protocols::wp::presentation_time::server::wp_presentation_feedback,
         wayland_server::{Display, protocol::wl_surface},
-        winit::event_loop::pump_events::PumpStatus,
     },
     utils::{IsAlive, Scale, Transform},
     wayland::{
@@ -99,7 +98,7 @@ pub fn run_winit() {
     let mut display_handle = display.handle();
 
     #[cfg_attr(not(feature = "egl"), allow(unused_mut))]
-    let (mut backend, mut winit) = match winit::init::<GlesRenderer>() {
+    let (mut backend, winit) = match winit::init::<GlesRenderer>() {
         Ok(ret) => ret,
         Err(err) => {
             error!("Failed to initialize Winit backend: {}", err);
@@ -213,37 +212,45 @@ pub fn run_winit() {
 
     let mut pointer_element = PointerElement::default();
 
-    while state.running.load(Ordering::SeqCst) {
-        let status = winit.dispatch_new_events(|event| match event {
-            WinitEvent::Resized { size, .. } => {
-                // We only have one output
-                let output = state.space.outputs().next().unwrap().clone();
-                state.space.map_output(&output, (0, 0));
-                let mode = Mode {
-                    size,
-                    refresh: 60_000,
-                };
-                output.change_current_state(Some(mode), None, None, None);
-                output.set_preferred(mode);
-                crate::shell::fixup_positions(&mut state.space, state.pointer.current_location());
-            }
-            WinitEvent::Input(event) => state.process_input_event_windowed(event, OUTPUT_NAME),
-            _ => (),
-        });
+    event_loop.handle().insert_source(winit, |event, _, state| match event {
+        WinitEvent::Resized { size, .. } if !size.is_empty() => {
+            // We only have one output.
+            let output = state.space.outputs().next().unwrap().clone();
+            let mode = Mode { size, refresh: 60_000 };
+            output.change_current_state(Some(mode), None, None, None);
+            output.set_preferred(mode);
+            crate::shell::fixup_positions(&mut state.space, state.pointer.current_location());
+            state.backend_data.reset_buffers(&output);
+        }
+        WinitEvent::Input(event) => state.process_input_event_windowed(event, OUTPUT_NAME),
+        WinitEvent::Focus(false) => state.release_all_keys(),
+        WinitEvent::CloseRequested => state.running.store(false, Ordering::SeqCst),
+        _ => (),
+    }).expect("Failed to register Winit events");
 
-        if let PumpStatus::Exit(_) = status {
-            state.running.store(false, Ordering::SeqCst);
+    let mut next_frame = Instant::now();
+    while state.running.load(Ordering::SeqCst) {
+        let timeout = next_frame.saturating_duration_since(Instant::now());
+        if let Err(err) = event_loop.dispatch(Some(timeout), &mut state) {
+            error!(%err, "Failed to dispatch compositor events");
             break;
         }
 
-        // drawing logic
-        {
-            let now = state.clock.now();
-            let frame_target = now
-                + output
-                    .current_mode()
-                    .map(|mode| Duration::from_secs_f64(1_000f64 / mode.refresh as f64))
-                    .unwrap_or_default();
+        let now = Instant::now();
+        if now >= next_frame && state.running.load(Ordering::SeqCst) {
+            let interval = output
+                .current_mode()
+                .map(|mode| Duration::from_secs_f64(1_000.0 / f64::from(mode.refresh)))
+                .unwrap_or(Duration::from_secs_f64(1.0 / 60.0));
+            // Advance the deadline without rendering a burst of overdue frames after a stall.
+            next_frame += interval;
+            if next_frame <= now {
+                next_frame = now + interval;
+            }
+            state.space.refresh();
+            state.refresh_protocols();
+            state.popups.cleanup();
+            let frame_target = state.clock.now() + next_frame.saturating_duration_since(now);
             state.pre_repaint(&output, frame_target);
 
             let backend = &mut state.backend_data.backend;
@@ -446,19 +453,11 @@ pub fn run_winit() {
                 }
                 Err(err) => warn!("Rendering error: {}", err),
             }
+
+            #[cfg(feature = "debug")]
+            state.backend_data.fps.tick();
         }
 
-        let result = event_loop.dispatch(Some(Duration::from_millis(1)), &mut state);
-        if result.is_err() {
-            state.running.store(false, Ordering::SeqCst);
-        } else {
-            state.space.refresh();
-            state.refresh_protocols();
-            state.popups.cleanup();
-            display_handle.flush_clients().unwrap();
-        }
-
-        #[cfg(feature = "debug")]
-        state.backend_data.fps.tick();
+        display_handle.flush_clients().unwrap();
     }
 }
