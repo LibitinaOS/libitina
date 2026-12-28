@@ -44,11 +44,14 @@ MOBILE_LAYOUT_DEFAULTS = {
     "safe_inset_right": 0,
 }
 MAX_NUMBERED_WORKSPACES = 9
+LAUNCHER_LAYOUTS = ("grid", "list")
 NANA_WORDMARKS = ("nana", "libitina", "custom", "custom_medium")
 DEFAULT_CONFIG: dict[str, Any] = {
     "mobile_layout": MOBILE_LAYOUT_DEFAULTS.copy(),
     "wallpaper": "zohran", "wallpaper_enabled": True, "shell": "desktop", "software_rendering_apps": [],
     "lock_wallpaper": "zohran",
+    "launcher_layout": "grid",
+    "launcher_track_usage": True,
     "clock_format": "24h",
     "clock_show_seconds": False,
     "needed_workspaces": 4,
@@ -210,10 +213,16 @@ def load_config() -> dict[str, Any]:
         app_ids = validate_software_rendering_apps(app_ids)
     except ValueError:
         app_ids = []
+    launcher_layout = data.get("launcher_layout")
+    launcher_track_usage = data.get("launcher_track_usage")
     return {
         **data,
         **lille_values,
         "mobile_layout": validate_mobile_layout(data.get("mobile_layout", {}), strict=False),
+        "launcher_layout": launcher_layout if launcher_layout in LAUNCHER_LAYOUTS
+        else DEFAULT_CONFIG["launcher_layout"],
+        "launcher_track_usage": launcher_track_usage if isinstance(launcher_track_usage, bool)
+        else DEFAULT_CONFIG["launcher_track_usage"],
         "wallpaper": wallpaper,
         "lock_wallpaper": lock_wallpaper,
         "wallpaper_enabled": value
@@ -247,6 +256,10 @@ def save_config(config: Mapping[str, Any]) -> None:
     )
     if not isinstance(wallpaper_enabled_value, bool):
         raise ValueError("wallpaper_enabled must be a boolean")
+    if config.get("launcher_layout", DEFAULT_CONFIG["launcher_layout"]) not in LAUNCHER_LAYOUTS:
+        raise ValueError("Invalid launcher layout")
+    if not isinstance(config.get("launcher_track_usage", DEFAULT_CONFIG["launcher_track_usage"]), bool):
+        raise ValueError("launcher_track_usage must be a boolean")
     if not isinstance(config.get("clock_show_seconds", False), bool):
         raise ValueError("clock_show_seconds must be a boolean")
     if config.get("nana_wordmark", DEFAULT_CONFIG["nana_wordmark"]) not in NANA_WORDMARKS:

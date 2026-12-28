@@ -1,7 +1,11 @@
 {
   "Power options": "電源オプション",
   "Launch": "起動",
+  "Applications": "アプリ",
+  "All apps": "すべてのアプリ",
+  "Frequently used": "よく使うアプリ",
   "Search": "検索",
+  "Search apps": "アプリを検索",
   "Search apps and files": "アプリとファイルを検索",
   "Searching…": "検索中…",
   "Sherlock is unavailable. Try searching again.": "Sherlock に接続できません。もう一度検索してください。",

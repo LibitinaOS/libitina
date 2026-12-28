@@ -40,6 +40,7 @@ from backend import (
 from control_center import StatusControls
 from power_menu import create_power_menu
 from launcher_control import LauncherControl
+from launcher_usage import launch_counts, record_launch
 from lock_state import LockStateMonitor
 from user_display import display_name
 from settings import load_config, save_config
@@ -161,10 +162,10 @@ class SearchPane(LauncherPane):
     BUS_NAME = "org.sherlock.Search"
     OBJECT_PATH = "/org/sherlock/Search"
 
-    def __init__(self):
+    def __init__(self, title=None, namespace="sherlock-search"):
         self._search_timeout = 0
         self._request = None
-        super().__init__(tr("Search"), "sherlock-search")
+        super().__init__(title or tr("Search"), namespace)
         self.connect("hide", self._cancel_search)
         self.connect("destroy", self._cancel_search)
 
@@ -183,6 +184,7 @@ class SearchPane(LauncherPane):
         self._results = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         self._results.get_style_context().add_class("application-list")
         scroller.add(self._results)
+        self._results_scroller = scroller
         outer.pack_start(scroller, True, True, 0)
         return outer
 
@@ -255,36 +257,39 @@ class SearchPane(LauncherPane):
         button = Gtk.Button()
         button.get_style_context().add_class("application-button")
         button.get_style_context().add_class("search-result")
-        content = Gtk.Box(spacing=9)
         icon_name = match["icon"]
         icon = (Gio.FileIcon.new(Gio.File.new_for_path(icon_name)) if os.path.isabs(icon_name)
                 else Gio.ThemedIcon.new(icon_name))
         image = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.MENU)
+        button.add(self._result_content(image, match["name"], match["description"]))
+        button.set_tooltip_text(match["path"])
+        button.connect("clicked", self._open_result, match)
+        return button
+
+    @staticmethod
+    def _result_content(image, name, description):
+        content = Gtk.Box(spacing=9)
         image.set_pixel_size(28)
         content.pack_start(image, False, False, 0)
         labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
-        for key, style in (("name", "search-result-title"), ("description", "search-result-subtitle")):
-            value = match[key]
+        for value, style in ((name, "search-result-title"), (description, "search-result-subtitle")):
             if value:
                 label = Gtk.Label(label=value, xalign=0, ellipsize=Pango.EllipsizeMode.END)
                 label.get_style_context().add_class(style)
                 labels.pack_start(label, False, False, 0)
         content.pack_start(labels, True, True, 0)
-        button.add(content)
-        button.set_tooltip_text(match["path"])
-        button.connect("clicked", self._open_result, match)
-        return button
+        return content
 
     def _activate_first(self, _entry):
         row = self._results.get_row_at_index(0)
         if row is not None:
             row.get_child().clicked()
 
-    def _open_result(self, _button, match):
+    def _open_result(self, button, match):
         if match["type"] == "application":
             app = Gio.DesktopAppInfo.new_from_filename(match["path"])
             if app is not None:
-                launch_from_launcher(self, app, lambda: close_animated_panel(self))
+                self._launch_app(button, app)
                 return
         elif match["type"] == "file":
             try:
@@ -295,6 +300,134 @@ class SearchPane(LauncherPane):
                 close_animated_panel(self)
                 return
         self._set_status(tr("Could not open the result."))
+
+    def _launch_app(self, _button, app):
+        launch_from_launcher(self, app, lambda: close_animated_panel(self))
+
+
+class UnifiedLauncher(SearchPane, ApplicationCatalog):
+    WIDTH = 580
+    HEIGHT = 610
+    FREQUENT_LIMIT = 5
+
+    def __init__(self, sherlock_enabled):
+        self._sherlock_enabled = sherlock_enabled
+        self._apps = []
+        super().__init__(tr("Applications"), "application-launcher")
+
+    def _build_content(self):
+        outer = super()._build_content()
+        outer.get_style_context().add_class("unified-launcher")
+        self._entry.set_placeholder_text(tr(
+            "Search apps and files" if self._sherlock_enabled else "Search apps"
+        ))
+
+        header = Gtk.Box(spacing=8)
+        user = Gtk.Label(label=display_name(getpass.getuser()), xalign=0)
+        user.get_style_context().add_class("launcher-user")
+        header.pack_start(user, True, True, 0)
+        power = Gtk.MenuButton()
+        power.set_tooltip_text(tr("Power options"))
+        power.add(Gtk.Image.new_from_icon_name("system-shutdown-symbolic", Gtk.IconSize.BUTTON))
+        power.set_popup(create_power_menu(self, lambda: close_animated_panel(self)))
+        header.pack_end(power, False, False, 0)
+        outer.pack_start(header, False, False, 0)
+        outer.reorder_child(header, 0)
+
+        self._browse_scroller = Gtk.ScrolledWindow(no_show_all=True)
+        self._browse_scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        outer.pack_start(self._browse_scroller, True, True, 0)
+        self._results_scroller.set_no_show_all(True)
+        return outer
+
+    def open(self):
+        self._apps = self._applications()
+        config = load_config()
+        grid = config["launcher_layout"] == "grid"
+        counts = launch_counts() if config["launcher_track_usage"] else {}
+        frequent = sorted((app for app in self._apps if counts.get(app.get_id(), 0) > 0),
+                          key=lambda app: -counts[app.get_id()])[:self.FREQUENT_LIMIT]
+
+        previous = self._browse_scroller.get_child()
+        if previous is not None:
+            previous.destroy()
+        sections = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        if frequent:
+            self._add_section(sections, tr("Frequently used"), frequent, grid)
+        self._add_section(sections, tr("All apps"), self._apps, grid)
+        self._browse_scroller.add(sections)
+        self._browse_scroller.get_child().show_all()
+        # Reveal the results scroller's children even though this pane controls its visibility.
+        self._results_scroller.get_child().show_all()
+        self._entry.set_text("")
+        super().open()
+
+    def _add_section(self, sections, title, apps, grid):
+        heading = Gtk.Label(label=title, xalign=0)
+        heading.get_style_context().add_class("launcher-section")
+        sections.pack_start(heading, False, False, 0)
+        if grid:
+            items = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                                min_children_per_line=5, max_children_per_line=5,
+                                row_spacing=6, column_spacing=6)
+        else:
+            items = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+            items.get_style_context().add_class("application-list")
+        for app in apps:
+            items.add(self._app_button(app, grid))
+        sections.pack_start(items, False, False, 0)
+
+    def _app_button(self, app, grid=False):
+        button = Gtk.Button()
+        icon = application_icon(app, Gtk.IconSize.MENU)
+        name = app.get_display_name()
+        if grid:
+            button.get_style_context().add_class("launcher-tile")
+            content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            icon.set_pixel_size(36)
+            content.pack_start(icon, False, False, 0)
+            content.pack_start(Gtk.Label(label=name, ellipsize=Pango.EllipsizeMode.END),
+                               False, False, 0)
+        else:
+            button.get_style_context().add_class("application-button")
+            button.get_style_context().add_class("search-result")
+            content = self._result_content(icon, name, app.get_description())
+        button.add(content)
+        button.set_tooltip_text(name)
+        button.connect("clicked", self._launch_app, app)
+        attach_application_menu(button, self, app, self._launch_app)
+        return button
+
+    def _queue_search(self, *_args):
+        query = self._entry.get_text().strip()
+        self._browse_scroller.set_visible(not query)
+        self._results_scroller.set_visible(bool(query))
+        if self._sherlock_enabled or not query:
+            super()._queue_search()
+            return
+        for row in self._results.get_children():
+            row.destroy()
+        query = query.casefold()
+        terms = query.split()
+        matches = []
+        for app in self._apps:
+            name = app.get_display_name().casefold()
+            description = (app.get_description() or "").casefold()
+            if all(term in name or term in description for term in terms):
+                matches.append(app)
+        matches.sort(key=lambda app: query not in app.get_display_name().casefold())
+        self._set_status("" if matches else tr("No results"))
+        for app in matches:
+            self._results.add(self._app_button(app))
+        self._results.show_all()
+
+    def _launch_app(self, _button, app):
+        def started():
+            if load_config()["launcher_track_usage"]:
+                record_launch(app.get_id())
+            close_animated_panel(self)
+
+        launch_from_launcher(self, app, started)
 
 
 class Taskbar(Gtk.Window, ApplicationCatalog):
@@ -311,7 +444,10 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         self._groups: dict[str, list[WindowInfo]] = {}
         self._buttons: dict[str, Gtk.Button] = {}
         self._desktop_icon_cache: dict[tuple[str, str], tuple[str, str]] = {}
-        self._launcher = ApplicationLauncher()
+        unified = get_choice("yui_rejuv_applaunch") == "enabled"
+        sherlock = get_choice("yui_integrate_sherlock") == "enabled"
+        self._launcher = UnifiedLauncher(sherlock) if unified else ApplicationLauncher()
+        self.connect("destroy", lambda *_: self._launcher.destroy())
 
         self.set_decorated(False)
         self.connect("destroy", lambda *_: Gtk.main_quit())
@@ -335,7 +471,7 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         launch_button.connect("clicked", lambda *_: self._launcher.toggle())
         bar.pack_start(launch_button, False, False, 0)
         self._search_pane = None
-        if get_choice("yui_integrate_sherlock") == "enabled":
+        if sherlock and not unified:
             self._search_pane = SearchPane()
             self._search_pane.connect("show", lambda *_: self._launcher.hide())
             self._launcher.connect("show", lambda *_: self._search_pane.hide())
@@ -655,6 +791,23 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
 
         .search-result-subtitle {
             font-size: 0.9em;
+        }
+
+        .unified-launcher {
+            padding: 13px;
+        }
+
+        .unified-launcher entry {
+            margin-bottom: 5px;
+        }
+
+        .launcher-section {
+            font-weight: 600;
+            margin: 5px 2px 0;
+        }
+
+        button.launcher-tile {
+            padding: 10px 6px;
         }
         """)
         Gtk.StyleContext.add_provider_for_screen(

@@ -79,9 +79,20 @@
       ]
     },
     {
+      "id": "yui_rejuv_applaunch",
+      "name": "Redesigned Yui app launcher",
+      "description": "Adds a larger desktop launcher with grid and list layouts, frequently used apps, and built-in search.",
+      "default": "disabled",
+      "choices": [
+        {"id": "default", "name": "Default"},
+        {"id": "enabled", "name": "Enabled"},
+        {"id": "disabled", "name": "Disabled"}
+      ]
+    },
+    {
       "id": "yui_integrate_sherlock",
       "name": "Integrate Sherlock with Yui",
-      "description": "Starts Sherlock at session startup and adds a desktop taskbar button to search apps and files.",
+      "description": "Starts Sherlock at session startup and enables app and file search in Yui.",
       "default": "disabled",
       "choices": [
         {"id": "default", "name": "Default"},
