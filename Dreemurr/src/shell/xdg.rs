@@ -14,7 +14,7 @@ use smithay::{
             protocol::{wl_output, wl_seat, wl_surface::WlSurface},
         },
     },
-    utils::{Logical, Point, Serial},
+    utils::{Logical, Point, Rectangle, Serial},
     wayland::{
         compositor::with_states,
         seat::WaylandFocus,
@@ -554,42 +554,52 @@ impl<BackendData: Backend> dreemurrState<BackendData> {
         pointer.set_grab(self, grab, serial, Focus::Clear);
     }
 
-    fn unconstrain_popup(&self, popup: &PopupSurface) {
-        let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(popup.clone())) else {
+    pub(super) fn unconstrain_popup(&self, popup: &PopupSurface) {
+        let kind = PopupKind::Xdg(popup.clone());
+        let Ok(root) = find_popup_root_surface(&kind) else {
             return;
         };
-        let Some(window) = self.window_for_surface(&root) else {
-            return;
-        };
-
-        let Some(window_geo) = self.space.element_geometry(&window) else {
-            return;
-        };
-        let outputs = self.space.outputs_for_element(&window);
-        let Some(output) = outputs.iter()
-            .max_by_key(|output| {
-                self.space.output_geometry(output)
-                    .and_then(|geometry| geometry.intersection(window_geo))
-                    .map_or(0, |overlap| i64::from(overlap.size.w) * i64::from(overlap.size.h))
-            })
-            .or_else(|| self.space.output_under(window_geo.loc.to_f64()).next())
-            .or_else(|| self.space.outputs().next())
-        else {
-            return;
-        };
-        let Some(outputs_geo) = self.space.output_geometry(output) else {
+        let Some(mut target) = self.popup_output_bounds(&root) else {
             return;
         };
 
-        // The target geometry for the positioner should be relative to its parent's geometry, so
-        // we will compute that here.
-        let mut target = outputs_geo;
-        target.loc -= get_popup_toplevel_coords(&PopupKind::Xdg(popup.clone()));
-        target.loc -= window_geo.loc;
-
+        // The positioner is relative to the immediate parent's geometry.
+        target.loc -= get_popup_toplevel_coords(&kind);
         popup.with_pending_state(|state| {
             state.geometry = state.positioner.get_unconstrained_geometry(target);
         });
+    }
+
+    fn popup_output_bounds(&self, root: &WlSurface) -> Option<Rectangle<i32, Logical>> {
+        if let Some(window) = self.window_for_surface(root) {
+            let window_geo = self.space.element_geometry(&window)?;
+            let outputs = self.space.outputs_for_element(&window);
+            let output = outputs
+                .iter()
+                .max_by_key(|output| {
+                    self.space.output_geometry(output)
+                        .and_then(|geometry| geometry.intersection(window_geo))
+                        .map_or(0, |overlap| i64::from(overlap.size.w) * i64::from(overlap.size.h))
+                })
+                .or_else(|| self.space.output_under(window_geo.loc.to_f64()).next())
+                .or_else(|| self.space.outputs().next())?;
+            let mut bounds = self.space.output_geometry(output)?;
+            bounds.loc -= window_geo.loc;
+            if window.decoration_state().is_ssd {
+                bounds.loc.y -= super::ssd::HEADER_BAR_HEIGHT;
+            }
+            return Some(bounds);
+        }
+
+        self.space.outputs().find_map(|output| {
+            let map = layer_map_for_output(output);
+            let layer = map.layer_for_surface(root, WindowSurfaceType::TOPLEVEL)?;
+            let geometry = map.layer_geometry(layer)?;
+            // Layer positions are already output-local, including on secondary displays.
+            let mut bounds = Rectangle::from_size(self.space.output_geometry(output)?.size);
+            bounds.loc -= geometry.loc;
+            Some(bounds)
+        })
     }
 }
 
