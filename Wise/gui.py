@@ -75,14 +75,12 @@ class InstallWizard(Gtk.Window):
         self.next = Gtk.Button(label='Next')
         self.next.connect('clicked', self.go_next)
         nav.pack_start(self.next, False, False, 0)
+        self.show_all()
         if ota:
             self.show_page('install')
-            self.show_all()
-            self.update_navigation()
             self.toggle_details()
             self.start_ota()
             return
-        self.show_all()
         bundled = wise.bundled_image()
         if bundled is not None:
             self.file.set_filename(str(bundled))
@@ -294,7 +292,7 @@ class InstallWizard(Gtk.Window):
         page = self.stack.get_visible_child_name()
         self.confirm_field.set_visible(self.decision is not None)
         self.footer.set_visible(page != 'install')
-        if page == 'install':
+        if page is None or page == 'install':
             return
         if page == 'source':
             label, step = 'Next', 'Step 1 of 4'

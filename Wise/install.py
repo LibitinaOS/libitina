@@ -209,7 +209,7 @@ def identifier(device, key):
 
 def block_devices():
     columns = 'PATH,TYPE,SIZE,MODEL,TRAN,RO,RM,MOUNTPOINTS,MAJ:MIN'
-    return json.loads(command('lsblk', '--json', '--bytes', '--output', columns,
+    return json.loads(command('lsblk', '--json', '--bytes', '--tree', '--output', columns,
                               capture=True).stdout)['blockdevices']
 
 
