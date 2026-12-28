@@ -46,6 +46,44 @@ class WiseTests(unittest.TestCase):
                         self.assertEqual(getattr(args, flag), variant == 'wise_full')
                     self.assertEqual(args.splash_hold, 5 if variant == 'wise_full' else 0)
 
+    def test_bundle_only_writes_payload_archive_without_live_media(self):
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            output = work / 'bundle.tar.gz'
+            argv = ['BuildTool/main.py', '--_mount-namespace', 'tar.gz', str(output),
+                    '--variant', 'wise_bundle', '--rootless', '--recovery', '--splash-hold', '5']
+            members = ('libitina-info', 'system.tar.gz', 'recovery.tar.gz')
+
+            def export(payload, destination, args):
+                self.assertEqual(payload, work / 'payload')
+                self.assertTrue(args.rootless and args.recovery)
+                self.assertEqual(args.splash_hold, 5)
+                bundle = destination / 'wise'
+                bundle.mkdir(parents=True)
+                for member in members:
+                    (bundle / member).touch()
+
+            with patch.object(sys, 'argv', argv), \
+                    patch.object(builder.os, 'geteuid', return_value=0), \
+                    patch.multiple(builder, require=Mock(), require_cross_emulation=Mock(),
+                                   check_build_storage=Mock(), finalize_output=Mock(),
+                                   build_wise_media=Mock()), \
+                    patch.object(builder, 'build_directory', return_value=contextlib.nullcontext(work)), \
+                    patch.object(builder, 'export_wise_bundle', side_effect=export):
+                builder.main()
+                builder.build_wise_media.assert_not_called()
+                for command in ('losetup', 'blkid', 'blockdev', 'mksquashfs'):
+                    builder.require.assert_any_call(command)
+            with tarfile.open(output) as archive:
+                self.assertEqual(set(archive.getnames()) - {'.'}, {f'./{name}' for name in members})
+
+            for disk_format in ('iso', 'img', 'qcow2'):
+                with self.subTest(format=disk_format), \
+                        patch.object(sys, 'argv', argv[:2] + [disk_format] + argv[3:]), \
+                        self.assertRaises(SystemExit) as error:
+                    builder.main()
+                self.assertEqual(error.exception.code, 2)
+
     def test_wise_live_environment_inherits_debug_settings(self):
         for variant in ('wise', 'wise_full'):
             with self.subTest(variant=variant), tempfile.TemporaryDirectory() as temp:

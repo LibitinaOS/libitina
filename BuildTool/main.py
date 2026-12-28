@@ -1315,8 +1315,8 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('format', choices=['tar.gz', 'img', 'qcow2', 'iso'])
     parser.add_argument('output', type=Path)
-    parser.add_argument('--variant', choices=('wise', 'wise_full'),
-                        help='build bootable Wise media, optionally including a LibitinaOS payload')
+    parser.add_argument('--variant', choices=('wise', 'wise_full', 'wise_bundle'),
+                        help='build Wise media, Wise media with a payload, or a payload tar.gz')
     parser.add_argument('--arch', choices=TARGETS, default='amd64',
                         help='guest architecture (default amd64); supports cross builds')
     parser.add_argument('--release', default='trixie')
@@ -1347,10 +1347,15 @@ def main():
     parser.add_argument('--_mount-namespace', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     is_archive = args.format == 'tar.gz'
-    is_wise = args.variant is not None
-    if args.format == 'iso' and not is_wise:
+    is_wise_media = args.variant in ('wise', 'wise_full')
+    bundle_only = args.variant == 'wise_bundle'
+    has_bundle = bundle_only or args.variant == 'wise_full'
+    standalone_archive = is_archive and not bundle_only
+    if bundle_only and not is_archive:
+        parser.error('--variant wise_bundle requires tar.gz')
+    if args.format == 'iso' and not is_wise_media:
         parser.error('iso requires --variant wise or --variant wise_full')
-    if is_wise and is_archive:
+    if is_wise_media and is_archive:
         parser.error('Wise media requires iso, img or qcow2')
     if args.variant == 'wise':
         args.rootless = args.recovery = args.holo = args.holo_autologin = False
@@ -1359,13 +1364,13 @@ def main():
             args.root_password = None
     if args.holo_autologin and not args.holo:
         parser.error('--holo-autologin requires --holo')
-    if args.rootless and is_archive:
+    if args.rootless and standalone_archive:
         parser.error('--rootless requires an img or qcow2 disk image')
     if args.splash_hold < 0:
         parser.error('--splash-hold must be zero or a positive number of seconds')
-    if args.splash_hold and is_archive:
+    if args.splash_hold and standalone_archive:
         parser.error('--splash-hold requires an img or qcow2 disk image')
-    if args.holo and args.recovery and is_archive:
+    if args.holo and args.recovery and standalone_archive:
         parser.error('--holo requires a main system image. tar.gz with --recovery contains RecoveryOS only')
     if os.geteuid() != 0:
         parser.error('must run as root on Linux')
@@ -1380,27 +1385,28 @@ def main():
     if args.size is None:
         args.size = 20 if args.format == 'qcow2' else 16
     recovery_mib = RECOVERY_MIB if args.recovery else 0
-    if not is_archive and args.variant != 'wise' and args.size * 1024 <= 513 + args.root_size * 1024 + recovery_mib + 512:
+    builds_system_disk = has_bundle or args.format in ('img', 'qcow2') and args.variant != 'wise'
+    if builds_system_disk and args.size * 1024 <= 513 + args.root_size * 1024 + recovery_mib + 512:
         extra = ' + 2 GiB for RecoveryOS' if args.recovery else ''
         parser.error(f'image too small: need ESP + root{extra} + at least 512 MiB for /home')
     commands = ['debootstrap', 'chroot', 'mount', 'umount', 'git', 'findmnt']
-    if is_archive or args.variant == 'wise_full':
+    if is_archive or has_bundle:
         commands += ['tar', 'gzip']
-    if not is_archive and (args.format != 'iso' or args.variant == 'wise_full'):
+    if builds_system_disk or (is_wise_media and args.format != 'iso'):
         commands += ['parted', 'losetup', 'udevadm', 'mkfs.vfat', 'mkfs.ext4']
-    if args.variant == 'wise_full':
-        commands += ['blockdev']
-    if is_wise and args.format != 'iso':
+    if has_bundle:
+        commands.append('blockdev')
+    if is_wise_media and args.format != 'iso':
         commands += ['du', 'cp']
     if args.rootless:
         commands.append('sfdisk')
-    if args.variant == 'wise_full' or (not is_archive and (args.rootless or args.recovery)):
+    if has_bundle or (builds_system_disk and (args.rootless or args.recovery)):
         commands.append('blkid')
     if args.format == 'qcow2':
         commands.append('qemu-img')
-    if args.recovery or is_wise:
+    if args.recovery or is_wise_media:
         commands.append('mksquashfs')
-        if not is_archive:
+        if not standalone_archive:
             commands += ['cp', 'dd']
     for command in commands:
         require(command)
@@ -1416,7 +1422,11 @@ def main():
     check_build_storage(args.output.parent, args.force_tmp)
     print(f'Build storage: {work_dir.resolve()}', flush=True)
     with build_directory(work_dir) as temp:
-        if is_wise:
+        if bundle_only:
+            bundle_root = temp / 'bundle'
+            export_wise_bundle(temp / 'payload', bundle_root, args)
+            make_tarball(bundle_root / 'wise', args.output)
+        elif is_wise_media:
             build_wise_media(temp, args)
         else:
             build_standard_output(temp, args, is_archive)

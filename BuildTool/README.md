@@ -192,8 +192,9 @@ select **Libitina RecoveryOS** from the GRUB menu. RecoveryOS includes the Wise
 GTK installer and opens Foot on a normal boot.
 
 For an unattended update of a rootless installation, copy the contents of the
-`wise/` directory from a matching `wise_full` build with `--rootless --recovery`
-into `ota/` at the root of the home partition. The directory must contain
+`wise/` directory from matching `wise_full` media into `ota/` at the root of the
+home partition, or extract a matching `wise_bundle` archive directly there.
+Build either variant with `--rootless --recovery`. The directory must contain
 `libitina-info`, `system.tar.gz`, and `recovery.tar.gz`. Run
 `sudo libitina-recovery ota` to reboot into Wise's fullscreen update screen.
 Wise checks the bundle and updates the installed system automatically. The update
@@ -246,7 +247,16 @@ sudo python3 BuildTool/main.py iso ./wise-full-amd64.iso --variant wise_full --r
 sudo python3 BuildTool/main.py img ./wise-full-arm64.img --variant wise_full --arch arm64
 ```
 
-Only Wise variants support `iso`. The ISO is a hybrid disk image produced by
+Use `--variant wise_bundle` with `tar.gz` to export just the offline payload.
+The archive contains `libitina-info`, `system.tar.gz`, and, with `--recovery`,
+`recovery.tar.gz` at its top level. BuildTool still stages the system disk to
+produce the bundle's partition metadata.
+
+```sh
+sudo python3 BuildTool/main.py tar.gz ./wise-bundle.tar.gz --variant wise_bundle --rootless --recovery
+```
+
+The `wise` and `wise_full` variants support `iso`. The ISO is a hybrid disk image produced by
 GRUB and xorriso. On amd64 it supports legacy BIOS and 64-bit UEFI. On arm64 it
 supports UEFI. Use a raw image writer such as balenaEtcher, Rufus in DD mode, or
 `dd` to write the ISO to a USB drive. The resulting USB replaces the drive's
