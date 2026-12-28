@@ -13,7 +13,7 @@ case ${1:-} in
 esac
 
 dreemurr_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-yui_main="$dreemurr_dir/../YuiHirasawa/main.py"
+yui_main="$dreemurr_dir/../YuiHirasawa/launcher.py"
 
 if [[ -z ${XDG_RUNTIME_DIR:-} || ! -d $XDG_RUNTIME_DIR ]]; then
     printf 'XDG_RUNTIME_DIR must point to your session runtime directory.\n' >&2

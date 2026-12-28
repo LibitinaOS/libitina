@@ -6,12 +6,13 @@ use smithay::{
         renderer::{
             ImportAll, ImportMem, Renderer, Texture,
             element::{
-                AsRenderElements, solid::SolidColorRenderElement, surface::WaylandSurfaceRenderElement,
+                AsRenderElements, Kind, solid::SolidColorRenderElement,
+                surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
             },
         },
     },
     desktop::{
-        Window, WindowSurface, WindowSurfaceType, space::SpaceElement, utils::OutputPresentationFeedback,
+        PopupManager, Window, WindowSurface, WindowSurfaceType, space::SpaceElement, utils::OutputPresentationFeedback,
     },
     input::{
         Seat,
@@ -33,29 +34,60 @@ use smithay::{
     wayland::{compositor::SurfaceData as WlSurfaceData, dmabuf::DmabufFeedback, seat::WaylandFocus},
 };
 
-use super::ssd::HEADER_BAR_HEIGHT;
+use super::{
+    corners::{CornerHistory, RoundedElement, RoundedRect},
+    ssd::HEADER_BAR_HEIGHT,
+};
 use crate::{dreemurrState, focus::PointerFocusTarget, state::Backend};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct WindowElement(pub Window);
 
 impl WindowElement {
+    fn round_corners(&self) -> bool {
+        use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State;
+
+        match self.0.underlying_surface() {
+            WindowSurface::Wayland(surface) => surface.with_committed_state(|state| {
+                state.is_none_or(|state| {
+                    !state.states.contains(State::Maximized) && !state.states.contains(State::Fullscreen)
+                })
+            }),
+            #[cfg(feature = "xwayland")]
+            WindowSurface::X11(surface) => {
+                !surface.is_override_redirect() && !surface.is_maximized() && !surface.is_fullscreen()
+            }
+        }
+    }
+
     pub fn surface_under(
         &self,
         location: Point<f64, Logical>,
         window_type: WindowSurfaceType,
     ) -> Option<(PointerFocusTarget, Point<i32, Logical>)> {
-        let state = self.decoration_state();
-        if state.is_ssd && location.y < HEADER_BAR_HEIGHT as f64 {
-            return Some((PointerFocusTarget::SSD(SSD(self.clone())), Point::default()));
-        }
-        let offset = if state.is_ssd {
-            Point::from((0, HEADER_BAR_HEIGHT))
-        } else {
-            Point::default()
-        };
+        let decorated = self.decoration_state().is_ssd;
+        let offset: Point<i32, Logical> = if decorated { (0, HEADER_BAR_HEIGHT).into() } else { Point::default() };
+        let client_location = location - offset.to_f64();
 
-        let surface_under = self.0.surface_under(location - offset.to_f64(), window_type);
+        let popup_types = window_type & (WindowSurfaceType::POPUP | WindowSurfaceType::SUBSURFACE);
+        if popup_types.contains(WindowSurfaceType::POPUP)
+            && let WindowSurface::Wayland(_) = self.0.underlying_surface()
+            && let Some((surface, loc)) = self.0.surface_under(client_location, popup_types)
+        {
+            return Some((PointerFocusTarget::WlSurface(surface), loc + offset));
+        }
+        let bounds = SpaceElement::geometry(self);
+        if self.round_corners() && !RoundedRect::contains(bounds, location) {
+            return None;
+        }
+        if decorated && window_type.contains(WindowSurfaceType::TOPLEVEL)
+            && Rectangle::new(bounds.loc, (bounds.size.w, HEADER_BAR_HEIGHT).into())
+                .to_f64().contains(location)
+        {
+            return Some((PointerFocusTarget::SSD(SSD(self.clone())), bounds.loc));
+        }
+
+        let surface_under = self.0.surface_under(client_location, window_type - WindowSurfaceType::POPUP);
         let (under, loc) = match self.0.underlying_surface() {
             WindowSurface::Wayland(_) => {
                 surface_under.map(|(surface, loc)| (PointerFocusTarget::WlSurface(surface), loc))
@@ -476,15 +508,7 @@ impl SpaceElement for WindowElement {
         bbox
     }
     fn is_in_input_region(&self, point: &Point<f64, Logical>) -> bool {
-        if self.decoration_state().is_ssd {
-            point.y < HEADER_BAR_HEIGHT as f64
-                || SpaceElement::is_in_input_region(
-                    &self.0,
-                    &(*point - Point::from((0.0, HEADER_BAR_HEIGHT as f64))),
-                )
-        } else {
-            SpaceElement::is_in_input_region(&self.0, point)
-        }
+        self.surface_under(*point, WindowSurfaceType::ALL).is_some()
     }
     fn z_index(&self) -> u8 {
         SpaceElement::z_index(&self.0)
@@ -507,15 +531,17 @@ impl SpaceElement for WindowElement {
 
 render_elements!(
     pub WindowRenderElement<R> where R: ImportAll + ImportMem;
-    Window=WaylandSurfaceRenderElement<R>,
-    Decoration=SolidColorRenderElement,
+    Popup=WaylandSurfaceRenderElement<R>,
+    Window=RoundedElement<WaylandSurfaceRenderElement<R>>,
+    Decoration=RoundedElement<SolidColorRenderElement>,
 );
 
 impl<R: Renderer> std::fmt::Debug for WindowRenderElement<R> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Window(arg0) => f.debug_tuple("Window").field(arg0).finish(),
-            Self::Decoration(arg0) => f.debug_tuple("Decoration").field(arg0).finish(),
+            Self::Popup(element) => f.debug_tuple("Popup").field(element).finish(),
+            Self::Window(_) => f.write_str("Window"),
+            Self::Decoration(_) => f.write_str("Decoration"),
             Self::_GenericCatcher(arg0) => f.debug_tuple("_GenericCatcher").field(arg0).finish(),
         }
     }
@@ -531,37 +557,77 @@ where
     fn render_elements<C: From<Self::RenderElement>>(
         &self,
         renderer: &mut R,
-        mut location: Point<i32, Physical>,
+        location: Point<i32, Physical>,
         scale: Scale<f64>,
         alpha: f32,
     ) -> Vec<C> {
-        let window_bbox = SpaceElement::bbox(&self.0);
+        self.render_window(renderer, location, scale, alpha, self.round_corners())
+            .into_iter()
+            .map(C::from)
+            .collect()
+    }
+}
 
-        if self.decoration_state().is_ssd && !window_bbox.is_empty() {
-            let window_geo = SpaceElement::geometry(&self.0);
+impl WindowElement {
+    pub(crate) fn render_window<R>(
+        &self,
+        renderer: &mut R,
+        location: Point<i32, Physical>,
+        scale: Scale<f64>,
+        alpha: f32,
+        round_corners: bool,
+    ) -> Vec<WindowRenderElement<R>>
+    where
+        R: Renderer + ImportAll + ImportMem,
+        R::TextureId: Clone + 'static,
+    {
+        let geometry = self.0.geometry();
+        let mut bounds = SpaceElement::geometry(self).to_physical_precise_round(scale);
+        bounds.loc += location;
+        let rounded = (round_corners && !bounds.is_empty()).then(|| RoundedRect::new(bounds, scale));
+        self.user_data().insert_if_missing(|| std::cell::RefCell::new(CornerHistory::default()));
+        let mut history = self.user_data().get::<std::cell::RefCell<CornerHistory>>().unwrap().borrow_mut();
+        let mut frame = history.for_scale(scale);
 
-            let mut state = self.decoration_state();
-            let width = window_geo.size.w;
-            state.header_bar.redraw(width);
-            let mut vec = AsRenderElements::<R>::render_elements::<WindowRenderElement<R>>(
-                &state.header_bar,
-                renderer,
-                location,
-                scale,
-                alpha,
-            );
-
-            location.y += (scale.y * HEADER_BAR_HEIGHT as f64) as i32;
-
-            let window_elements =
-                AsRenderElements::render_elements(&self.0, renderer, location, scale, alpha);
-            vec.extend(window_elements);
-            vec.into_iter().map(C::from).collect()
+        let mut decoration = self.decoration_state();
+        let offset: Point<i32, Logical> = if decoration.is_ssd {
+            (0, HEADER_BAR_HEIGHT).into()
         } else {
-            AsRenderElements::render_elements(&self.0, renderer, location, scale, alpha)
-                .into_iter()
-                .map(C::from)
-                .collect()
+            Point::default()
+        };
+        let content_location = location + offset.to_physical_precise_round(scale);
+        let mut elements = Vec::new();
+        let content: Vec<WaylandSurfaceRenderElement<R>> = match self.0.underlying_surface() {
+            WindowSurface::Wayland(surface) => {
+                let surface = surface.wl_surface();
+                for (popup, offset) in PopupManager::popups_for_surface(surface) {
+                    let popup_location =
+                        (geometry.loc + offset - popup.geometry().loc).to_physical_precise_round(scale);
+                    elements.extend(render_elements_from_surface_tree(
+                        renderer, popup.wl_surface(), content_location + popup_location,
+                        scale, alpha, Kind::Unspecified,
+                    ).into_iter().map(WindowRenderElement::Popup));
+                }
+                render_elements_from_surface_tree(
+                    renderer, surface, content_location, scale, alpha, Kind::Unspecified,
+                )
+            }
+            #[cfg(feature = "xwayland")]
+            WindowSurface::X11(surface) => surface.render_elements(renderer, content_location, scale, alpha),
+        };
+
+        if decoration.is_ssd && !content.is_empty() && !bounds.is_empty() {
+            decoration.header_bar.redraw(geometry.size.w);
+            let header: Vec<SolidColorRenderElement> = decoration.header_bar.render_elements(
+                renderer, bounds.loc, scale, alpha,
+            );
+            elements.extend(header.into_iter().map(|element| {
+                WindowRenderElement::Decoration(frame.wrap(element, rounded.as_ref(), scale))
+            }));
         }
+        elements.extend(content.into_iter().map(|element| {
+            WindowRenderElement::Window(frame.wrap(element, rounded.as_ref(), scale))
+        }));
+        elements
     }
 }
