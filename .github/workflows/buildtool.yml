@@ -42,7 +42,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-26.04-arm
         format: [img, qcow2, tar.gz, iso]
-        variant: [main, main-recovery, recovery, wise, wise_full]
+        variant: [main, main-recovery, recovery, wise, wise_full, wise_bundle]
         debug: [false, true]
         rootless: [false, true]
         exclude:
@@ -53,6 +53,10 @@ jobs:
           - format: tar.gz
             variant: main-recovery
           - format: tar.gz
+            variant: main
+            rootless: true
+          - format: tar.gz
+            variant: recovery
             rootless: true
           - format: iso
             variant: main
@@ -66,6 +70,12 @@ jobs:
             variant: wise_full
           - variant: wise
             rootless: true
+          - format: img
+            variant: wise_bundle
+          - format: qcow2
+            variant: wise_bundle
+          - format: iso
+            variant: wise_bundle
 
     env:
       ARTIFACT: libitina-${{ matrix.release }}-${{ matrix.target.arch }}-${{ matrix.variant }}${{ matrix.rootless && '-rootless' || '' }}${{ matrix.debug && '-debug' || '' }}.${{ matrix.format }}
@@ -96,10 +106,10 @@ jobs:
           if [[ "$VARIANT" == holo* ]]; then
             flags+=(--holo)
           fi
-          if [[ "$VARIANT" == wise || "$VARIANT" == wise_full ]]; then
+          if [[ "$VARIANT" == wise || "$VARIANT" == wise_full || "$VARIANT" == wise_bundle ]]; then
             flags+=(--variant "$VARIANT")
           fi
-          if [[ "$VARIANT" == *recovery || "$VARIANT" == wise_full ]]; then
+          if [[ "$VARIANT" == *recovery || "$VARIANT" == wise_full || "$VARIANT" == wise_bundle ]]; then
             flags+=(--recovery)
           fi
           if [[ "$ROOTLESS" == true ]]; then
