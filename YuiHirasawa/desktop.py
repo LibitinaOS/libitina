@@ -716,6 +716,22 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         provider.load_from_data(b"""
         window.yui-taskbar { font-size: 12px; }
 
+        window.yui-taskbar button.taskbar-button,
+        window.yui-taskbar button.launch-button,
+        button.tray-button,
+        button.system-status-button {
+            background: transparent;
+            border: 0;
+            box-shadow: none;
+        }
+
+        window.yui-taskbar button.taskbar-button:hover,
+        window.yui-taskbar button.launch-button:hover,
+        window.yui-taskbar button.tray-button:hover,
+        window.yui-taskbar button.system-status-button:hover {
+            box-shadow: inset 0 0 0 1px @theme_selected_bg_color;
+        }
+
         button.taskbar-button,
         button.launch-button.taskbar-icon {
             border-radius: 0;
@@ -725,8 +741,6 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         }
 
         button.tray-button {
-            background: transparent;
-            border: 0;
             border-radius: 0;
             min-width: 32px;
             min-height: 32px;
@@ -734,8 +748,6 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         }
 
         button.system-status-button {
-            background: transparent;
-            border: 0;
             border-radius: 0;
             min-width: 24px;
             min-height: 32px;
