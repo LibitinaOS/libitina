@@ -453,6 +453,7 @@ pub fn run_winit() {
             state.running.store(false, Ordering::SeqCst);
         } else {
             state.space.refresh();
+            state.refresh_protocols();
             state.popups.cleanup();
             display_handle.flush_clients().unwrap();
         }

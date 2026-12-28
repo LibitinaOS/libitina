@@ -487,6 +487,7 @@ pub fn run_x11() {
             state.running.store(false, Ordering::SeqCst);
         } else {
             state.space.refresh();
+            state.refresh_protocols();
             state.popups.cleanup();
             display_handle.flush_clients().unwrap();
         }

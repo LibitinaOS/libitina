@@ -41,6 +41,20 @@ The currently available backends are:
   compositor. Note that this requires you to start dreemurr as root if your system does not have logind
   available.
 
+### Run Dreemurr with YuiHirasawa
+
+From the repository root, run:
+
+```sh
+./Dreemurr/run-yui.sh
+```
+
+The launcher builds Dreemurr, starts it with the nested Winit backend, and opens
+YuiHirasawa on the new Wayland socket. Closing either program stops the other.
+Pass `--x11` for the nested X11 backend or `--tty-udev` from a TTY for the native
+DRM backend. Set `DREEMURR_BIN` to an existing Dreemurr executable to skip the
+build.
+
 ### Supported Environment Variables
 
 | Variable                      | Example         | Backends  |

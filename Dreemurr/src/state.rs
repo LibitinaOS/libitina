@@ -147,6 +147,8 @@ pub struct dreemurrState<BackendData: Backend + 'static> {
     pub data_device_state: DataDeviceState,
     pub layer_shell_state: WlrLayerShellState,
     pub output_manager_state: OutputManagerState,
+    pub(crate) output_management: crate::protocols::OutputManagement,
+    pub(crate) foreign_toplevel: crate::protocols::ForeignToplevel,
     pub primary_selection_state: PrimarySelectionState,
     pub data_control_state: DataControlState,
     pub seat_state: SeatState<dreemurrState<BackendData>>,
@@ -680,7 +682,11 @@ impl<BackendData: Backend + 'static> dreemurrState<BackendData> {
 
         // init wayland clients
         let socket_name = if listen_on_socket {
-            let source = ListeningSocketSource::new_auto().unwrap();
+            let source = match std::env::var_os("DREEMURR_WAYLAND_SOCKET") {
+                Some(name) => ListeningSocketSource::with_name(name),
+                None => ListeningSocketSource::new_auto(),
+            }
+            .expect("Failed to bind the Dreemurr Wayland socket");
             let socket_name = source.socket_name().to_string_lossy().into_owned();
             handle
                 .insert_source(source, |client_stream, _, data| {
@@ -772,6 +778,8 @@ impl<BackendData: Backend + 'static> dreemurrState<BackendData> {
         #[cfg(feature = "xwayland")]
         XWaylandKeyboardGrabState::new::<Self>(&dh.clone());
 
+        let output_management = crate::protocols::OutputManagement::new::<BackendData>(&dh);
+        let foreign_toplevel = crate::protocols::ForeignToplevel::new::<BackendData>(&dh);
         dreemurrState {
             backend_data,
             display_handle: dh,
@@ -784,6 +792,8 @@ impl<BackendData: Backend + 'static> dreemurrState<BackendData> {
             data_device_state,
             layer_shell_state,
             output_manager_state,
+            output_management,
+            foreign_toplevel,
             primary_selection_state,
             data_control_state,
             seat_state,
