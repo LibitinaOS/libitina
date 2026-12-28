@@ -105,6 +105,8 @@ WLR_PROTOCOL_XML = """
 
 # Wire-compatible subset of wayland-protocols/staging/ext-workspace.
 # Older PyWayland packages need bindings generated at runtime.
+# The unused assign request keeps its object argument but omits its type
+# metadata to avoid a circular import between the generated handle classes.
 WORKSPACE_PROTOCOL_XML = """
 <protocol name="ext_workspace_v1">
   <interface name="ext_workspace_manager_v1" version="1">
@@ -138,7 +140,7 @@ WORKSPACE_PROTOCOL_XML = """
     <request name="activate"/>
     <request name="deactivate"/>
     <request name="assign">
-      <arg name="group" type="object" interface="ext_workspace_group_handle_v1"/>
+      <arg name="group" type="object"/>
     </request>
     <request name="remove"/>
     <event name="id"><arg name="id" type="string"/></event>
