@@ -256,6 +256,19 @@ produce the bundle's partition metadata.
 sudo python3 BuildTool/main.py tar.gz ./wise-bundle.tar.gz --variant wise_bundle --rootless --recovery
 ```
 
+Run `python3 Misc/download_bundle.py` to download the latest amd64 Trixie
+rootless debug bundle from GitHub Actions into your home directory.
+Use `--arch`, `--release`, `--no-rootless`, or `--no-debug` to select another
+artifact. GitHub Actions downloads require an authenticated GitHub CLI (`gh`).
+
+On a rootless LibitinaOS installation with OTA-capable RecoveryOS, run
+`python3 Misc/install_ota.py` to stage and install an update from the terminal.
+Choose a GitHub Actions bundle matching the installed release, architecture,
+and debug setting, or enter a trusted HTTPS URL for a bundle tarball. After
+Polkit authentication, the utility downloads with `aria2c` if available or
+`curl` otherwise, verifies and stages the bundle on the home partition, then
+reboots into RecoveryOS. Use only bundles from sources you trust.
+
 The `wise` and `wise_full` variants support `iso`. The ISO is a hybrid disk image produced by
 GRUB and xorriso. On amd64 it supports legacy BIOS and 64-bit UEFI. On arm64 it
 supports UEFI. Use a raw image writer such as balenaEtcher, Rufus in DD mode, or

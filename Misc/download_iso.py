@@ -24,19 +24,19 @@ def log(message):
     print(f'[INFO] {message}', flush=True)
 
 
-def latest_artifact():
-    log('Searching for the latest LibitinaOS ISO artifact...')
-    query = urlencode({'name': ISO_NAME, 'per_page': 100})
+def latest_artifact(name=ISO_NAME):
+    log(f'Searching for the latest GitHub Actions artifact named {name}...')
+    query = urlencode({'name': name, 'per_page': 100})
     result = subprocess.run(
         ['gh', 'api', '--hostname', 'github.com', '--paginate', '--slurp',
          f'repos/{REPO}/actions/artifacts?{query}'],
         check=True, capture_output=True, text=True,
     )
     artifacts = (artifact for page in json.loads(result.stdout) for artifact in page['artifacts']
-                 if artifact['name'] == ISO_NAME and not artifact['expired'])
+                 if artifact['name'] == name and not artifact['expired'])
     latest = max(artifacts, key=lambda item: (item['created_at'], item['id']), default=None)
     if latest is None:
-        raise RuntimeError(f'No unexpired artifact named {ISO_NAME} was found in {REPO}.')
+        raise RuntimeError(f'No unexpired artifact named {name} was found in {REPO}.')
     digest = re.fullmatch(r'sha256:([0-9a-fA-F]{64})', latest.get('digest') or '')
     if digest is None:
         raise RuntimeError('GitHub did not provide a valid SHA-256 digest for the artifact.')
