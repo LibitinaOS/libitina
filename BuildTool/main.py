@@ -408,25 +408,31 @@ def verify_guest_commands(root, bootable):
         'verify-guest-commands', *commands)
 
 
+INTERFACE_FONT = 'Inclusive Sans 11'
+
+
+def install_inclusive_sans(root, source):
+    fonts = '/usr/share/fonts/truetype/inclusive-sans'
+    shutil.copytree(source / 'Fonts/InclusiveSans', root / fonts.lstrip('/'), dirs_exist_ok=True)
+    run('chroot', root, 'fc-cache', fonts)
+
+
 def install_desktop_appearance(root):
     bundled = root / 'usr/share/libitina'
     source = bundled / 'Applications/Internal/Global/DeletescapeUiThemeInstall/themes'
     for name in ('DeletescapeUi', 'DeletescapeUi-Dark'):
         shutil.copytree(source / name, root / 'usr/share/themes' / name, dirs_exist_ok=True)
-    fonts = '/usr/share/fonts/truetype/inclusive-sans'
-    shutil.copytree(bundled / 'Fonts/InclusiveSans', root / fonts.lstrip('/'), dirs_exist_ok=True)
-    run('chroot', root, 'fc-cache', fonts)
+    install_inclusive_sans(root, bundled)
 
-    interface_font = 'Inclusive Sans 11'
     settings = ('[Settings]\ngtk-theme-name=DeletescapeUi\n'
                 'gtk-application-prefer-dark-theme=false\n')
     # Keep the GTK font fallback system-wide so provisioning can rewrite user theme settings.
     for toolkit in ('gtk-3.0', 'gtk-4.0'):
-        write(root, f'/etc/{toolkit}/settings.ini', settings + f'gtk-font-name={interface_font}\n')
+        write(root, f'/etc/{toolkit}/settings.ini', settings + f'gtk-font-name={INTERFACE_FONT}\n')
         write(root, f'/etc/skel/.config/{toolkit}/settings.ini', settings)
     write(root, '/usr/share/glib-2.0/schemas/99_libitina.gschema.override',
           "[org.gnome.desktop.interface]\ngtk-theme='DeletescapeUi'\ncolor-scheme='default'\n"
-          f"font-name='{interface_font}'\n")
+          f"font-name='{INTERFACE_FONT}'\n")
     run('chroot', root, 'glib-compile-schemas', '/usr/share/glib-2.0/schemas')
 
 
@@ -815,6 +821,7 @@ WantedBy=graphical.target
     themes = repository / 'Applications/Internal/Global/DeletescapeUiThemeInstall/themes'
     shutil.copytree(themes / 'DeletescapeUi-Dark',
                     root / 'usr/share/themes/DeletescapeUi-Dark', dirs_exist_ok=True)
+    write(root, '/etc/gtk-3.0/settings.ini', f'[Settings]\ngtk-font-name={INTERFACE_FONT}\n')
     for script in ('gui.py', 'gui_worker.py', 'install.py'):
         write(root, f'/usr/lib/wise/{script}', (wise / script).read_text(encoding='utf-8'))
     write(root, '/usr/local/bin/wise',
@@ -822,9 +829,10 @@ WantedBy=graphical.target
     with chroot_mounts(root), inhibit_services(root):
         run('chroot', root, 'apt-get', 'update')
         run('chroot', root, 'apt-get', 'install', '-y', '--no-install-recommends',
-            'systemd-sysv', 'udev', 'dbus', 'seatd', 'labwc', 'foot', 'fonts-dejavu',
+            'systemd-sysv', 'udev', 'dbus', 'seatd', 'labwc', 'foot', 'fontconfig', 'fonts-dejavu',
             'libgl1-mesa-dri', 'initramfs-tools', 'python3', f'linux-image-{args.arch}', *NETWORK_PACKAGES,
             *(['openssh-server'] if debug else []), *wise_packages)
+        install_inclusive_sans(root, repository)
         if wise_media:
             run('chroot', root, 'update-initramfs', '-u', '-k', 'all')
         if debug:
