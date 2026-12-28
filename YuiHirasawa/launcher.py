@@ -207,6 +207,8 @@ def main():
             commands["EbenEvergarden"] = [sys.executable, str(ROOT / "EbenEvergarden" / "main.py")]
         if config["squeekboard_enabled"]:
             commands["squeekboard"] = ["squeekboard"]
+        if get_choice("yui_integrate_sherlock") == "enabled":
+            commands["Sherlock"] = [sys.executable, str(ROOT.parent / "Sherlock" / "main.py")]
         if get_choice("yui_integrate_openwidgets") == "enabled":
             commands["OpenWidgets"] = [sys.executable, str(ROOT.parent / "OpenWidgets" / "server_only.py")]
         if config["shell"] == "tv" and get_choice("nana_launch_cookiezi") == "enabled":

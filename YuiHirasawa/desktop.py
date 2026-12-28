@@ -28,7 +28,8 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("GtkLayerShell", "0.1")
-from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, GtkLayerShell
+gi.require_version("Pango", "1.0")
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, GtkLayerShell, Pango
 
 from yui_i18n import translator
 from backend import (
@@ -52,12 +53,12 @@ from shell_widgets import (
 tr = translator("yuihirasawa")
 
 
-class ApplicationLauncher(Gtk.Window, ApplicationCatalog):
+class LauncherPane(Gtk.Window):
     WIDTH = 340
     HEIGHT = 440
 
-    def __init__(self):
-        super().__init__(title="Applications")
+    def __init__(self, title, namespace):
+        super().__init__(title=title)
         self.set_decorated(False)
         round_window_corners(self)
         self.set_resizable(False)
@@ -73,11 +74,35 @@ class ApplicationLauncher(Gtk.Window, ApplicationCatalog):
         GtkLayerShell.set_margin(self, GtkLayerShell.Edge.BOTTOM, 8)
         GtkLayerShell.set_exclusive_zone(self, 0)
         GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.ON_DEMAND)
-        GtkLayerShell.set_namespace(self, "application-launcher")
+        GtkLayerShell.set_namespace(self, namespace)
 
         self.set_size_request(self.WIDTH, self.HEIGHT)
         self.add(self._build_content())
         animate_window_from_edge(self, GtkLayerShell.Edge.BOTTOM)
+
+    def _on_key_press(self, _window: Gtk.Window, event: Gdk.EventKey) -> bool:
+        if event.keyval == Gdk.KEY_Escape:
+            close_animated_panel(self)
+            return True
+        return False
+
+    def _on_delete(self, *_args) -> bool:
+        close_animated_panel(self)
+        return True
+
+    def open(self) -> None:
+        open_animated_panel(self)
+
+    def toggle(self) -> None:
+        if self.get_visible() and not getattr(self, "_shell_panel_closing", False):
+            close_animated_panel(self)
+        else:
+            self.open()
+
+
+class ApplicationLauncher(LauncherPane, ApplicationCatalog):
+    def __init__(self):
+        super().__init__("Applications", "application-launcher")
 
     def _build_content(self) -> Gtk.Widget:
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -129,24 +154,137 @@ class ApplicationLauncher(Gtk.Window, ApplicationCatalog):
     def _power_menu(self) -> Gtk.Menu:
         return create_power_menu(self, lambda: close_animated_panel(self))
 
-    def _on_key_press(self, _window: Gtk.Window, event: Gdk.EventKey) -> bool:
-        if event.keyval == Gdk.KEY_Escape:
-            close_animated_panel(self)
-            return True
-        return False
 
-    def _on_delete(self, *_args) -> bool:
-        close_animated_panel(self)
-        return True
+class SearchPane(LauncherPane):
+    BUS_NAME = "org.sherlock.Search"
+    OBJECT_PATH = "/org/sherlock/Search"
 
-    def open(self) -> None:
-        open_animated_panel(self)
+    def __init__(self):
+        self._search_timeout = 0
+        self._request = None
+        super().__init__(tr("Search"), "sherlock-search")
+        self.connect("hide", self._cancel_search)
+        self.connect("destroy", self._cancel_search)
 
-    def toggle(self) -> None:
-        if self.get_visible() and not getattr(self, "_shell_panel_closing", False):
-            close_animated_panel(self)
-        else:
-            self.open()
+    def _build_content(self):
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        outer.get_style_context().add_class("launcher")
+        self._entry = Gtk.SearchEntry(placeholder_text=tr("Search apps and files"))
+        self._entry.connect("changed", self._queue_search)
+        self._entry.connect("activate", self._activate_first)
+        outer.pack_start(self._entry, False, False, 0)
+
+        self._status = Gtk.Label(xalign=0, wrap=True)
+        outer.pack_start(self._status, False, False, 0)
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self._results = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self._results.get_style_context().add_class("application-list")
+        scroller.add(self._results)
+        outer.pack_start(scroller, True, True, 0)
+        return outer
+
+    def open(self):
+        super().open()
+        self._entry.grab_focus()
+        self._queue_search()
+
+    def _cancel_search(self, *_args):
+        if self._search_timeout:
+            GLib.source_remove(self._search_timeout)
+            self._search_timeout = 0
+        if self._request is not None:
+            self._request.cancel()
+            self._request = None
+
+    def _queue_search(self, *_args):
+        self._cancel_search()
+        for row in self._results.get_children():
+            row.destroy()
+        query = self._entry.get_text().strip()
+        self._status.set_text(tr("Searching…") if query else "")
+        if query:
+            self._search_timeout = GLib.timeout_add(200, self._search, query)
+
+    def _search(self, query):
+        self._search_timeout = 0
+        self._request = Gio.Cancellable()
+        Gio.bus_get(Gio.BusType.SESSION, self._request, self._bus_ready, (query, self._request))
+        return GLib.SOURCE_REMOVE
+
+    def _bus_ready(self, _source, result, data):
+        query, request = data
+        if request is not self._request:
+            return
+        try:
+            connection = Gio.bus_get_finish(result)
+        except GLib.Error:
+            self._search_unavailable()
+            return
+        connection.call(
+            self.BUS_NAME, self.OBJECT_PATH, self.BUS_NAME, "Search",
+            GLib.Variant("(s)", (query,)), GLib.VariantType.new("(aa{sv})"),
+            Gio.DBusCallFlags.NO_AUTO_START, 3000, request, self._results_ready, request,
+        )
+
+    def _search_unavailable(self):
+        self._request = None
+        self._status.set_text(tr("Sherlock is unavailable. Try searching again."))
+
+    def _results_ready(self, connection, result, request):
+        if request is not self._request:
+            return
+        try:
+            (matches,) = connection.call_finish(result).unpack()
+        except GLib.Error:
+            self._search_unavailable()
+            return
+        self._request = None
+        self._status.set_text("" if matches else tr("No results"))
+        for match in matches:
+            self._results.add(self._result_button(match))
+        self._results.show_all()
+
+    def _result_button(self, match):
+        button = Gtk.Button()
+        button.get_style_context().add_class("application-button")
+        content = Gtk.Box(spacing=7)
+        icon_name = match["icon"]
+        icon = (Gio.FileIcon.new(Gio.File.new_for_path(icon_name)) if os.path.isabs(icon_name)
+                else Gio.ThemedIcon.new(icon_name))
+        image = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.MENU)
+        content.pack_start(image, False, False, 0)
+        labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        for value in (match["name"], match["description"]):
+            if value:
+                label = Gtk.Label(label=value, xalign=0, ellipsize=Pango.EllipsizeMode.END)
+                labels.pack_start(label, False, False, 0)
+        content.pack_start(labels, True, True, 0)
+        button.add(content)
+        button.set_tooltip_text(match["path"])
+        button.connect("clicked", self._open_result, match)
+        return button
+
+    def _activate_first(self, _entry):
+        row = self._results.get_row_at_index(0)
+        if row is not None:
+            row.get_child().clicked()
+
+    def _open_result(self, _button, match):
+        if match["type"] == "application":
+            app = Gio.DesktopAppInfo.new_from_filename(match["path"])
+            if app is not None:
+                launch_from_launcher(self, app, lambda: close_animated_panel(self))
+                return
+        elif match["type"] == "file":
+            try:
+                Gtk.show_uri_on_window(self, match["uri"], Gtk.get_current_event_time())
+            except GLib.Error:
+                pass
+            else:
+                close_animated_panel(self)
+                return
+        self._status.set_text(tr("Could not open the result."))
 
 
 class Taskbar(Gtk.Window, ApplicationCatalog):
@@ -186,6 +324,18 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         launch_button.get_style_context().add_class("launch-button")
         launch_button.connect("clicked", lambda *_: self._launcher.toggle())
         bar.pack_start(launch_button, False, False, 0)
+        self._search_pane = None
+        if get_choice("yui_integrate_sherlock") == "enabled":
+            self._search_pane = SearchPane()
+            self._search_pane.connect("show", lambda *_: self._launcher.hide())
+            self._launcher.connect("show", lambda *_: self._search_pane.hide())
+            self.connect("destroy", lambda *_: self._search_pane.destroy())
+            search_button = Gtk.Button(label=tr("Search"))
+            search_button.get_style_context().add_class("launch-button")
+            if self._use_icons:
+                self._set_button_icon(search_button, "convergance/search.svg", tr("Search"))
+            search_button.connect("clicked", lambda *_: self._search_pane.toggle())
+            bar.pack_start(search_button, False, False, 0)
         workspace = self._workspace_button()
         bar.pack_start(workspace, False, False, 0)
         self._openwidgets_pane = None
@@ -295,6 +445,8 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
             self._workspace_picker.popdown()
             self.hide()
             self._launcher.hide()
+            if self._search_pane is not None:
+                self._search_pane.hide()
         else:
             self.show_all()
 

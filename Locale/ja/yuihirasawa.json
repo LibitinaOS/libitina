@@ -1,6 +1,12 @@
 {
   "Power options": "電源オプション",
   "Launch": "起動",
+  "Search": "検索",
+  "Search apps and files": "アプリとファイルを検索",
+  "Searching…": "検索中…",
+  "Sherlock is unavailable. Try searching again.": "Sherlock に接続できません。もう一度検索してください。",
+  "No results": "検索結果がありません",
+  "Could not open the result.": "検索結果を開けませんでした。",
   "Workspaces": "ワークスペース",
   "Work In Progress!": "開発中です！",
   "Lock": "ロック",

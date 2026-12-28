@@ -159,6 +159,11 @@ when it cannot be read from the checkout, such as in built images without `.git`
 It defaults to enabled. Run `sudo velocity set show_internal_watermark disabled`
 to hide it. Changes take effect within a second.
 
+Run `sudo velocity set yui_integrate_sherlock enabled` and restart the Yui
+session to start Sherlock and add **Search** before the desktop workspace
+button. Type an app or file name and click a result to open it, or press Enter
+to open the first result. The integration defaults to disabled.
+
 Run `sudo velocity set yui_integrate_openwidgets enabled` and restart the Yui
 session to start the OpenWidgets server and add the **OpWidg** taskbar button.
 The integration defaults to disabled. The pane uses WebKitGTK 4.1 when opened

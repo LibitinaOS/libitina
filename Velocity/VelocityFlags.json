@@ -70,12 +70,23 @@
     {
       "id": "use_icons_desktop_yui",
       "name": "Use icons on the YuiHirasawa desktop taskbar",
-      "description": "Replaces the Launch, WS and OpenWidgets taskbar labels with icons.",
+      "description": "Replaces the Launch, Search, WS and OpenWidgets taskbar labels with icons.",
       "default": "disabled",
       "choices": [
         {"id": "default", "name": "Default"},
         {"id": "enabled", "name": "Use icons"},
         {"id": "disabled", "name": "Use text"}
+      ]
+    },
+    {
+      "id": "yui_integrate_sherlock",
+      "name": "Integrate Sherlock with Yui",
+      "description": "Starts Sherlock at session startup and adds a desktop taskbar button to search apps and files.",
+      "default": "disabled",
+      "choices": [
+        {"id": "default", "name": "Default"},
+        {"id": "enabled", "name": "Enabled"},
+        {"id": "disabled", "name": "Disabled"}
       ]
     },
     {
