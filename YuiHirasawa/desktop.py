@@ -156,6 +156,8 @@ class ApplicationLauncher(LauncherPane, ApplicationCatalog):
 
 
 class SearchPane(LauncherPane):
+    WIDTH = 400
+    HEIGHT = 500
     BUS_NAME = "org.sherlock.Search"
     OBJECT_PATH = "/org/sherlock/Search"
 
@@ -174,7 +176,7 @@ class SearchPane(LauncherPane):
         self._entry.connect("activate", self._activate_first)
         outer.pack_start(self._entry, False, False, 0)
 
-        self._status = Gtk.Label(xalign=0, wrap=True)
+        self._status = Gtk.Label(xalign=0, wrap=True, no_show_all=True)
         outer.pack_start(self._status, False, False, 0)
         scroller = Gtk.ScrolledWindow()
         scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -202,7 +204,7 @@ class SearchPane(LauncherPane):
         for row in self._results.get_children():
             row.destroy()
         query = self._entry.get_text().strip()
-        self._status.set_text(tr("Searching…") if query else "")
+        self._set_status(tr("Searching…") if query else "")
         if query:
             self._search_timeout = GLib.timeout_add(200, self._search, query)
 
@@ -227,9 +229,13 @@ class SearchPane(LauncherPane):
             Gio.DBusCallFlags.NO_AUTO_START, 3000, request, self._results_ready, request,
         )
 
+    def _set_status(self, message):
+        self._status.set_text(message)
+        self._status.set_visible(bool(message))
+
     def _search_unavailable(self):
         self._request = None
-        self._status.set_text(tr("Sherlock is unavailable. Try searching again."))
+        self._set_status(tr("Sherlock is unavailable. Try searching again."))
 
     def _results_ready(self, connection, result, request):
         if request is not self._request:
@@ -240,7 +246,7 @@ class SearchPane(LauncherPane):
             self._search_unavailable()
             return
         self._request = None
-        self._status.set_text("" if matches else tr("No results"))
+        self._set_status("" if matches else tr("No results"))
         for match in matches:
             self._results.add(self._result_button(match))
         self._results.show_all()
@@ -248,16 +254,20 @@ class SearchPane(LauncherPane):
     def _result_button(self, match):
         button = Gtk.Button()
         button.get_style_context().add_class("application-button")
-        content = Gtk.Box(spacing=7)
+        button.get_style_context().add_class("search-result")
+        content = Gtk.Box(spacing=9)
         icon_name = match["icon"]
         icon = (Gio.FileIcon.new(Gio.File.new_for_path(icon_name)) if os.path.isabs(icon_name)
                 else Gio.ThemedIcon.new(icon_name))
         image = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.MENU)
+        image.set_pixel_size(28)
         content.pack_start(image, False, False, 0)
-        labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        for value in (match["name"], match["description"]):
+        labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        for key, style in (("name", "search-result-title"), ("description", "search-result-subtitle")):
+            value = match[key]
             if value:
                 label = Gtk.Label(label=value, xalign=0, ellipsize=Pango.EllipsizeMode.END)
+                label.get_style_context().add_class(style)
                 labels.pack_start(label, False, False, 0)
         content.pack_start(labels, True, True, 0)
         button.add(content)
@@ -284,7 +294,7 @@ class SearchPane(LauncherPane):
             else:
                 close_animated_panel(self)
                 return
-        self._status.set_text(tr("Could not open the result."))
+        self._set_status(tr("Could not open the result."))
 
 
 class Taskbar(Gtk.Window, ApplicationCatalog):
@@ -632,6 +642,19 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
             border-radius: 0;
             min-height: 22px;
             padding: 1px 5px;
+        }
+
+        button.search-result {
+            padding: 4px 5px;
+        }
+
+        .search-result-title {
+            font-size: 1.15em;
+            font-weight: 600;
+        }
+
+        .search-result-subtitle {
+            font-size: 0.9em;
         }
         """)
         Gtk.StyleContext.add_provider_for_screen(
