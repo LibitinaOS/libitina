@@ -259,7 +259,9 @@ sudo python3 BuildTool/main.py tar.gz ./wise-bundle.tar.gz --variant wise_bundle
 Run `python3 Misc/download_bundle.py` to download the latest amd64 Trixie
 rootless debug bundle from GitHub Actions into your home directory.
 Use `--arch`, `--release`, `--no-rootless`, or `--no-debug` to select another
-artifact. GitHub Actions downloads require an authenticated GitHub CLI (`gh`).
+artifact. For GitHub Actions downloads, export `GH_AUTH` with a GitHub token
+that can read Actions artifacts, or sign in with `gh auth login`. All three
+utilities use `GH_AUTH` when it is set.
 
 On a rootless LibitinaOS installation with OTA-capable RecoveryOS, run
 `python3 Misc/install_ota.py` to stage and install an update from the terminal.

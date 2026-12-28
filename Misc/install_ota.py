@@ -150,7 +150,10 @@ def main():
             install(request)
         else:
             command = ['pkexec', sys.executable, str(Path(__file__).resolve()), '--authorized']
-            status = subprocess.run(command, input=json.dumps(request), text=True).returncode
+            environment = os.environ.copy()
+            environment.pop('GH_AUTH', None)
+            status = subprocess.run(command, input=json.dumps(request), text=True,
+                                    env=environment).returncode
             if status == 126:
                 sys.exit('Polkit authentication was cancelled.')
             if status == 127:
@@ -159,6 +162,8 @@ def main():
     except subprocess.CalledProcessError as error:
         if error.cmd[0] == 'gh':
             sys.exit('GitHub CLI request failed. Check your login with gh auth status.')
+        if error.cmd[0] == 'curl':
+            sys.exit(f'GitHub artifact request failed.\n{(error.stderr or "").strip()}')
         sys.exit(f'{Path(error.cmd[0]).name} failed with status {error.returncode}.')
     except (BadZipFile, tarfile.TarError, OSError, RuntimeError, ValueError, TypeError, KeyError) as error:
         sys.exit(str(error))

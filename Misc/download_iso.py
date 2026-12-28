@@ -5,6 +5,7 @@
 import fcntl
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -24,15 +25,42 @@ def log(message):
     print(f'[INFO] {message}', flush=True)
 
 
+def github_request(endpoint, token, *options):
+    if not re.fullmatch(r'[A-Za-z0-9._~+/-]+=*', token):
+        raise RuntimeError('The GitHub authentication token has an invalid format.')
+    return subprocess.run(
+        ['curl', '-q', '--config', '-', '--fail', '--silent', '--show-error', '--max-time', '30',
+         *options, f'https://api.github.com/{endpoint}'],
+        input=f'header = "Authorization: Bearer {token}"\n',
+        check=True, capture_output=True, text=True,
+    ).stdout
+
+
+def artifact_pages(name):
+    query = urlencode({'name': name, 'per_page': 100})
+    endpoint = f'repos/{REPO}/actions/artifacts?{query}'
+    token = os.environ.get('GH_AUTH')
+    if token is None:
+        if not shutil.which('gh'):
+            raise RuntimeError('Set GH_AUTH to a GitHub token or install and authenticate gh.')
+        result = subprocess.run(
+            ['gh', 'api', '--hostname', 'github.com', '--paginate', '--slurp', endpoint],
+            check=True, capture_output=True, text=True,
+        )
+        yield from json.loads(result.stdout)
+        return
+    page = 1
+    while True:
+        result = json.loads(github_request(f'{endpoint}&page={page}', token))
+        yield result
+        if len(result['artifacts']) < 100:
+            return
+        page += 1
+
+
 def latest_artifact(name=ISO_NAME):
     log(f'Searching for the latest GitHub Actions artifact named {name}...')
-    query = urlencode({'name': name, 'per_page': 100})
-    result = subprocess.run(
-        ['gh', 'api', '--hostname', 'github.com', '--paginate', '--slurp',
-         f'repos/{REPO}/actions/artifacts?{query}'],
-        check=True, capture_output=True, text=True,
-    )
-    artifacts = (artifact for page in json.loads(result.stdout) for artifact in page['artifacts']
+    artifacts = (artifact for page in artifact_pages(name) for artifact in page['artifacts']
                  if artifact['name'] == name and not artifact['expired'])
     latest = max(artifacts, key=lambda item: (item['created_at'], item['id']), default=None)
     if latest is None:
@@ -44,16 +72,13 @@ def latest_artifact(name=ISO_NAME):
 
 
 def signed_url(artifact_id):
-    token = subprocess.run(['gh', 'auth', 'token', '--hostname', 'github.com'],
-                           check=True, capture_output=True, text=True).stdout.strip()
-    endpoint = f'https://api.github.com/repos/{REPO}/actions/artifacts/{artifact_id}/zip'
-    result = subprocess.run(
-        ['curl', '-q', '--config', '-', '--fail', '--silent', '--show-error', '--max-time', '30',
-         '--output', '/dev/null', '--write-out', '%{redirect_url}', endpoint],
-        input=f'header = "Authorization: Bearer {token}"\n',
-        check=True, capture_output=True, text=True,
-    )
-    url = result.stdout.strip()
+    token = os.environ.get('GH_AUTH')
+    if token is None:
+        token = subprocess.run(['gh', 'auth', 'token', '--hostname', 'github.com'],
+                               check=True, capture_output=True, text=True).stdout.strip()
+    endpoint = f'repos/{REPO}/actions/artifacts/{artifact_id}/zip'
+    url = github_request(endpoint, token, '--output', '/dev/null',
+                         '--write-out', '%{redirect_url}').strip()
     parsed = urlsplit(url)
     if parsed.scheme != 'https' or not parsed.hostname or any(
             character.isspace() for character in url):
@@ -143,7 +168,7 @@ def download(home):
 
 
 def main():
-    missing = [tool for tool in ('gh', 'curl', 'aria2c') if shutil.which(tool) is None]
+    missing = [tool for tool in ('curl', 'aria2c') if shutil.which(tool) is None]
     if missing:
         sys.exit(f'Missing required tools: {", ".join(missing)}')
     home = Path.home()
