@@ -36,6 +36,31 @@ struct Snapshot {
 }
 
 impl<B: Backend> dreemurrState<B> {
+    pub(crate) fn minimize_window(&mut self, window: &WindowElement) {
+        if !eligible(window) {
+            return;
+        }
+        if let Some(location) = self.space.element_location(window) {
+            for output in self.space.outputs() {
+                if let Some(fullscreen) = output.user_data().get::<FullscreenSurface>()
+                    && fullscreen.get().as_ref() == Some(window) {
+                    fullscreen.clear();
+                }
+            }
+            window.0.set_activated(false);
+            if let Some(toplevel) = window.0.toplevel() {
+                toplevel.send_pending_configure();
+            }
+            self.space.unmap_elem(window);
+            self.foreign_toplevel.minimized.push((window.clone(), location));
+            if let Some(keyboard) = self.seat.get_keyboard()
+                && keyboard.current_focus() == Some(window.clone().into()) {
+                let next = self.space.elements().next_back().cloned().map(Into::into);
+                keyboard.set_focus(self, next, SERIAL_COUNTER.next_serial());
+            }
+        }
+    }
+
     pub(crate) fn refresh_foreign_toplevels(&mut self) {
         let foreign = &mut self.foreign_toplevel;
         foreign.minimized.retain(|(window, _)| eligible(window));
@@ -157,32 +182,11 @@ impl<B: Backend> Dispatch<ZwlrForeignToplevelHandleV1, WindowElement> for dreemu
         match request {
             handle::Request::Activate { seat } if state.seat.owns(&seat) => {
                 ForeignToplevel::restore(state, window);
-                state.space.raise_element(window, true);
-                #[cfg(feature = "xwayland")]
-                if let Some(surface) = window.0.x11_surface() && let Some(xwm) = &mut state.xwm {
-                    let _ = xwm.raise_window(surface);
-                }
-                if let Some(keyboard) = state.seat.get_keyboard() && !keyboard.is_grabbed() {
-                    keyboard.set_focus(state, Some(window.clone().into()), SERIAL_COUNTER.next_serial());
+                if state.seat.get_keyboard().is_some_and(|keyboard| !keyboard.is_grabbed()) {
+                    state.focus_window(window, SERIAL_COUNTER.next_serial());
                 }
             }
-            handle::Request::SetMinimized => {
-                if let Some(location) = state.space.element_location(window) {
-                    for output in state.space.outputs() {
-                        if let Some(fullscreen) = output.user_data().get::<FullscreenSurface>()
-                            && fullscreen.get().as_ref() == Some(window) {
-                            fullscreen.clear();
-                        }
-                    }
-                    state.space.unmap_elem(window);
-                    state.foreign_toplevel.minimized.push((window.clone(), location));
-                    if let Some(keyboard) = state.seat.get_keyboard()
-                        && keyboard.current_focus() == Some(window.clone().into()) {
-                        let next = state.space.elements().next_back().cloned().map(Into::into);
-                        keyboard.set_focus(state, next, SERIAL_COUNTER.next_serial());
-                    }
-                }
-            }
+            handle::Request::SetMinimized => state.minimize_window(window),
             handle::Request::UnsetMinimized => ForeignToplevel::restore(state, window),
             handle::Request::Close => match window.0.underlying_surface() {
                 WindowSurface::Wayland(surface) => surface.send_close(),

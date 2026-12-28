@@ -1,7 +1,10 @@
+#[cfg(feature = "xwayland")]
+use smithay::desktop::space::SpaceElement;
+
 use std::cell::RefCell;
 
 use smithay::{
-    desktop::{WindowSurface, space::SpaceElement},
+    desktop::WindowSurface,
     input::{
         pointer::{
             AxisFrame, ButtonEvent, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
@@ -45,7 +48,7 @@ impl<BackendData: Backend> PointerGrab<dreemurrState<BackendData>> for PointerMo
         let new_location = self.initial_window_location.to_f64() + delta;
 
         data.space
-            .map_element(self.window.clone(), new_location.to_i32_round(), true);
+            .map_element(self.window.clone(), new_location.to_i32_round(), false);
     }
 
     fn relative_motion(
@@ -217,7 +220,7 @@ impl<BackendData: Backend> TouchGrab<dreemurrState<BackendData>> for TouchMoveSu
         let delta = event.location - self.start_data.location;
         let new_location = self.initial_window_location.to_f64() + delta;
         data.space
-            .map_element(self.window.clone(), new_location.to_i32_round(), true);
+            .map_element(self.window.clone(), new_location.to_i32_round(), false);
     }
 
     fn frame(
@@ -451,22 +454,7 @@ impl<BackendData: Backend> PointerGrab<dreemurrState<BackendData>> for PointerRe
                         state.states.unset(xdg_toplevel::State::Resizing);
                         state.size = Some(self.last_window_size);
                     });
-                    xdg.send_pending_configure();
-                    if self.edges.intersects(ResizeEdge::TOP_LEFT) {
-                        let geometry = self.window.geometry();
-                        let mut location = data.space.element_location(&self.window).unwrap();
-
-                        if self.edges.intersects(ResizeEdge::LEFT) {
-                            location.x = self.initial_window_location.x
-                                + (self.initial_window_size.w - geometry.size.w);
-                        }
-                        if self.edges.intersects(ResizeEdge::TOP) {
-                            location.y = self.initial_window_location.y
-                                + (self.initial_window_size.h - geometry.size.h);
-                        }
-
-                        data.space.map_element(self.window.clone(), location, true);
-                    }
+                    let serial = xdg.send_configure();
 
                     with_states(&self.window.wl_surface().unwrap(), |states| {
                         let mut data = states
@@ -475,7 +463,7 @@ impl<BackendData: Backend> PointerGrab<dreemurrState<BackendData>> for PointerRe
                             .unwrap()
                             .borrow_mut();
                         if let ResizeState::Resizing(resize_data) = data.resize_state {
-                            data.resize_state = ResizeState::WaitingForFinalAck(resize_data, event.serial);
+                            data.resize_state = ResizeState::WaitingForFinalAck(resize_data, serial);
                         } else {
                             panic!("invalid resize state: {:?}", data.resize_state);
                         }
@@ -496,7 +484,7 @@ impl<BackendData: Backend> PointerGrab<dreemurrState<BackendData>> for PointerRe
                                 + (self.initial_window_size.h - geometry.size.h);
                         }
 
-                        data.space.map_element(self.window.clone(), location, true);
+                        data.space.map_element(self.window.clone(), location, false);
                     }
                     x11.configure_with_sync(Rectangle::new(location, self.last_window_size), None)
                         .unwrap();
@@ -662,22 +650,7 @@ impl<BackendData: Backend> TouchGrab<dreemurrState<BackendData>> for TouchResize
                     state.states.unset(xdg_toplevel::State::Resizing);
                     state.size = Some(self.last_window_size);
                 });
-                xdg.send_pending_configure();
-                if self.edges.intersects(ResizeEdge::TOP_LEFT) {
-                    let geometry = self.window.geometry();
-                    let mut location = data.space.element_location(&self.window).unwrap();
-
-                    if self.edges.intersects(ResizeEdge::LEFT) {
-                        location.x =
-                            self.initial_window_location.x + (self.initial_window_size.w - geometry.size.w);
-                    }
-                    if self.edges.intersects(ResizeEdge::TOP) {
-                        location.y =
-                            self.initial_window_location.y + (self.initial_window_size.h - geometry.size.h);
-                    }
-
-                    data.space.map_element(self.window.clone(), location, true);
-                }
+                let serial = xdg.send_configure();
 
                 with_states(&self.window.wl_surface().unwrap(), |states| {
                     let mut data = states
@@ -686,7 +659,7 @@ impl<BackendData: Backend> TouchGrab<dreemurrState<BackendData>> for TouchResize
                         .unwrap()
                         .borrow_mut();
                     if let ResizeState::Resizing(resize_data) = data.resize_state {
-                        data.resize_state = ResizeState::WaitingForFinalAck(resize_data, event.serial);
+                        data.resize_state = ResizeState::WaitingForFinalAck(resize_data, serial);
                     } else {
                         panic!("invalid resize state: {:?}", data.resize_state);
                     }
@@ -707,7 +680,7 @@ impl<BackendData: Backend> TouchGrab<dreemurrState<BackendData>> for TouchResize
                             self.initial_window_location.y + (self.initial_window_size.h - geometry.size.h);
                     }
 
-                    data.space.map_element(self.window.clone(), location, true);
+                    data.space.map_element(self.window.clone(), location, false);
                 }
                 x11.configure_with_sync(Rectangle::new(location, self.last_window_size), None)
                     .unwrap();

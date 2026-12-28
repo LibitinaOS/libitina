@@ -21,7 +21,7 @@ use smithay::{
             protocol::{wl_buffer::WlBuffer, wl_output, wl_surface::WlSurface},
         },
     },
-    utils::{IsAlive, Logical, Point, Rectangle, Size},
+    utils::{IsAlive, Logical, Point, Rectangle, Serial, Size},
     wayland::{
         buffer::BufferHandler,
         compositor::{
@@ -199,6 +199,7 @@ impl<BackendData: Backend> CompositorHandler for dreemurrState<BackendData> {
                 }
             }
         }
+        xdg::handle_toplevel_commit(&mut self.space, surface);
         self.popups.commit(surface);
 
         if matches!(&self.cursor_status, CursorImageStatus::Surface(cursor_surface) if cursor_surface == surface)
@@ -324,6 +325,7 @@ fn ensure_initial_configure(surface: &WlSurface, space: &Space<WindowElement>, p
             if !initial_configure_sent {
                 toplevel.send_configure();
             }
+            return;
         }
 
         with_states(surface, |states| {
@@ -391,11 +393,25 @@ fn ensure_initial_configure(surface: &WlSurface, space: &Space<WindowElement>, p
     };
 }
 
+impl<B: Backend> dreemurrState<B> {
+    pub(crate) fn focus_window(&mut self, window: &WindowElement, serial: Serial) {
+        self.space.raise_element(window, false);
+        #[cfg(feature = "xwayland")]
+        if let Some(surface) = window.0.x11_surface()
+            && let Some(xwm) = &mut self.xwm
+        {
+            let _ = xwm.raise_window(surface);
+        }
+        if let Some(keyboard) = self.seat.get_keyboard() {
+            keyboard.set_focus(self, Some(window.clone().into()), serial);
+        }
+    }
+}
+
 fn place_new_window(
     space: &mut Space<WindowElement>,
     pointer_location: Point<f64, Logical>,
     window: &WindowElement,
-    activate: bool,
 ) {
     // place the window at a random location on same output as pointer
     // or if there is not output in a [0;800]x[0;800] square
@@ -431,7 +447,7 @@ fn place_new_window(
     let x = x_range.sample(&mut rng);
     let y = y_range.sample(&mut rng);
 
-    space.map_element(window.clone(), (x, y), activate);
+    space.map_element(window.clone(), (x, y), false);
 }
 
 pub fn fixup_positions(space: &mut Space<WindowElement>, pointer_location: Point<f64, Logical>) {
@@ -470,6 +486,6 @@ pub fn fixup_positions(space: &mut Space<WindowElement>, pointer_location: Point
         }
     }
     for window in orphaned_windows.into_iter() {
-        place_new_window(space, pointer_location, &window, false);
+        place_new_window(space, pointer_location, &window);
     }
 }

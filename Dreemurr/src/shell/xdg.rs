@@ -17,10 +17,10 @@ use smithay::{
     },
     utils::{Logical, Point, Serial},
     wayland::{
-        compositor::{self, with_states},
+        compositor::with_states,
         seat::WaylandFocus,
         shell::xdg::{
-            Configure, PopupSurface, PositionerState, ToplevelCachedState, ToplevelSurface, XdgShellHandler,
+            Configure, PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler,
             XdgShellState,
         },
     },
@@ -38,6 +38,9 @@ use super::{
     SurfaceData, WindowElement, fullscreen_output_geometry, place_new_window,
 };
 
+#[derive(Default)]
+struct MaximizedLocation(RefCell<Option<Point<i32, Logical>>>);
+
 impl<BackendData: Backend> XdgShellHandler for dreemurrState<BackendData> {
     fn xdg_shell_state(&mut self) -> &mut XdgShellState {
         &mut self.xdg_shell_state
@@ -48,11 +51,8 @@ impl<BackendData: Backend> XdgShellHandler for dreemurrState<BackendData> {
         // of a xdg_surface has to be sent during the commit if
         // the surface is not already configured
         let window = WindowElement(Window::new_wayland_window(surface.clone()));
-        place_new_window(&mut self.space, self.pointer.current_location(), &window, true);
+        place_new_window(&mut self.space, self.pointer.current_location(), &window);
 
-        compositor::add_post_commit_hook(surface.wl_surface(), |state: &mut Self, _, surface| {
-            handle_toplevel_commit(&mut state.space, surface);
-        });
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
@@ -78,7 +78,9 @@ impl<BackendData: Backend> XdgShellHandler for dreemurrState<BackendData> {
     }
 
     fn move_request(&mut self, surface: ToplevelSurface, seat: wl_seat::WlSeat, serial: Serial) {
-        let seat: Seat<dreemurrState<BackendData>> = Seat::from_resource(&seat).unwrap();
+        let Some(seat) = Seat::<Self>::from_resource(&seat) else {
+            return;
+        };
         self.move_request_xdg(&surface, &seat, serial)
     }
 
@@ -89,7 +91,12 @@ impl<BackendData: Backend> XdgShellHandler for dreemurrState<BackendData> {
         serial: Serial,
         edges: xdg_toplevel::ResizeEdge,
     ) {
-        let seat: Seat<dreemurrState<BackendData>> = Seat::from_resource(&seat).unwrap();
+        let Some(seat) = Seat::<Self>::from_resource(&seat) else {
+            return;
+        };
+        if edges == xdg_toplevel::ResizeEdge::None {
+            return;
+        }
 
         if let Some(touch) = seat.get_touch()
             && touch.has_grab(serial)
@@ -133,6 +140,11 @@ impl<BackendData: Backend> XdgShellHandler for dreemurrState<BackendData> {
                 });
             });
 
+            surface.with_pending_state(|state| {
+                state.states.set(xdg_toplevel::State::Resizing);
+            });
+            surface.send_pending_configure();
+
             let grab = TouchResizeSurfaceGrab {
                 start_data,
                 window,
@@ -146,7 +158,9 @@ impl<BackendData: Backend> XdgShellHandler for dreemurrState<BackendData> {
             return;
         }
 
-        let pointer = seat.get_pointer().unwrap();
+        let Some(pointer) = seat.get_pointer() else {
+            return;
+        };
 
         // Check that this surface has a click grab.
         if !pointer.has_grab(serial) {
@@ -155,7 +169,9 @@ impl<BackendData: Backend> XdgShellHandler for dreemurrState<BackendData> {
 
         let start_data = pointer.grab_start_data().unwrap();
 
-        let window = self.window_for_surface(surface.wl_surface()).unwrap();
+        let Some(window) = self.window_for_surface(surface.wl_surface()) else {
+            return;
+        };
 
         // If the focus was for a different surface, ignore the request.
         if start_data.focus.is_none()
@@ -186,6 +202,11 @@ impl<BackendData: Backend> XdgShellHandler for dreemurrState<BackendData> {
             });
         });
 
+        surface.with_pending_state(|state| {
+            state.states.set(xdg_toplevel::State::Resizing);
+        });
+        surface.send_pending_configure();
+
         let grab = PointerResizeSurfaceGrab {
             start_data,
             window,
@@ -200,50 +221,17 @@ impl<BackendData: Backend> XdgShellHandler for dreemurrState<BackendData> {
 
     fn ack_configure(&mut self, surface: WlSurface, configure: Configure) {
         if let Configure::Toplevel(configure) = configure {
-            if let Some(serial) = with_states(&surface, |states| {
-                if let Some(data) = states.data_map.get::<RefCell<SurfaceData>>()
-                    && let ResizeState::WaitingForFinalAck(_, serial) = data.borrow().resize_state
+            with_states(&surface, |states| {
+                let Some(data) = states.data_map.get::<RefCell<SurfaceData>>() else {
+                    return;
+                };
+                let mut data = data.borrow_mut();
+                if let ResizeState::WaitingForFinalAck(resize_data, serial) = data.resize_state
+                    && configure.serial.is_no_older_than(&serial)
                 {
-                    return Some(serial);
+                    data.resize_state = ResizeState::WaitingForCommit(resize_data);
                 }
-
-                None
-            }) {
-                // When the resize grab is released the surface
-                // resize state will be set to WaitingForFinalAck
-                // and the client will receive a configure request
-                // without the resize state to inform the client
-                // resizing has finished. Here we will wait for
-                // the client to acknowledge the end of the
-                // resizing. To check if the surface was resizing
-                // before sending the configure we need to use
-                // the current state as the received acknowledge
-                // will no longer have the resize state set
-                let is_resizing = with_states(&surface, |states| {
-                    states
-                        .cached_state
-                        .get::<ToplevelCachedState>()
-                        .current()
-                        .last_acked
-                        .as_ref()
-                        .is_some_and(|c| c.state.states.contains(xdg_toplevel::State::Resizing))
-                });
-
-                if configure.serial >= serial && is_resizing {
-                    with_states(&surface, |states| {
-                        let mut data = states
-                            .data_map
-                            .get::<RefCell<SurfaceData>>()
-                            .unwrap()
-                            .borrow_mut();
-                        if let ResizeState::WaitingForFinalAck(resize_data, _) = data.resize_state {
-                            data.resize_state = ResizeState::WaitingForCommit(resize_data);
-                        } else {
-                            unreachable!()
-                        }
-                    });
-                }
-            }
+            });
 
             let window = self
                 .space
@@ -334,46 +322,58 @@ impl<BackendData: Backend> XdgShellHandler for dreemurrState<BackendData> {
         }
     }
 
+    fn minimize_request(&mut self, surface: ToplevelSurface) {
+        if let Some(window) = self.window_for_surface(surface.wl_surface()) {
+            self.minimize_window(&window);
+        }
+    }
+
     fn maximize_request(&mut self, surface: ToplevelSurface) {
-        // NOTE: This should use layer-shell when it is implemented to
-        // get the correct maximum size
-        let window = self.window_for_surface(surface.wl_surface()).unwrap();
-        let outputs_for_window = self.space.outputs_for_element(&window);
-        let output = outputs_for_window
-            .first()
-            // The window hasn't been mapped yet, use the primary output instead
-            .or_else(|| self.space.outputs().next())
-            // Assumes that at least one output exists
-            .expect("No outputs found");
-        let geometry = self.space.output_geometry(output).unwrap();
-
-        surface.with_pending_state(|state| {
-            state.states.set(xdg_toplevel::State::Maximized);
-            state.size = Some(geometry.size);
-        });
-        self.space.map_element(window, geometry.loc, true);
-
-        // The protocol demands us to always reply with a configure,
-        // regardless of we fulfilled the request or not
+        if let Some(window) = self.window_for_surface(surface.wl_surface()) {
+            let outputs = self.space.outputs_for_element(&window);
+            if let Some(output) = outputs.first().or_else(|| self.space.outputs().next())
+                && let Some(geometry) = self.space.output_geometry(output)
+                && let Some(location) = self.space.element_location(&window)
+            {
+                let zone = layer_map_for_output(output).non_exclusive_zone();
+                let mut size = zone.size;
+                let changed = surface.with_pending_state(|state| {
+                    use xdg_decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
+                    if state.decoration_mode == Some(Mode::ServerSide) {
+                        size.h = (size.h - super::ssd::HEADER_BAR_HEIGHT).max(1);
+                    }
+                    state.size = Some(size);
+                    state.states.set(xdg_toplevel::State::Maximized)
+                });
+                if changed {
+                    window.user_data().insert_if_missing(MaximizedLocation::default);
+                    window.user_data().get::<MaximizedLocation>().unwrap().0.replace(Some(location));
+                }
+                self.space.map_element(window, geometry.loc + zone.loc, false);
+            }
+        }
         if surface.is_initial_configure_sent() {
             surface.send_configure();
-        } else {
-            // Will be sent during initial configure
         }
     }
 
     fn unmaximize_request(&mut self, surface: ToplevelSurface) {
-        surface.with_pending_state(|state| {
-            state.states.unset(xdg_toplevel::State::Maximized);
-            state.size = None;
+        let changed = surface.with_pending_state(|state| {
+            if state.states.unset(xdg_toplevel::State::Maximized) {
+                state.size = None;
+                true
+            } else {
+                false
+            }
         });
-
-        // The protocol demands us to always reply with a configure,
-        // regardless of we fulfilled the request or not
+        if changed
+            && let Some(window) = self.window_for_surface(surface.wl_surface())
+            && let Some(location) = window.user_data().get::<MaximizedLocation>().and_then(|data| data.0.take())
+        {
+            self.space.map_element(window, location, false);
+        }
         if surface.is_initial_configure_sent() {
             surface.send_configure();
-        } else {
-            // Will be sent during initial configure
         }
     }
 
@@ -488,7 +488,9 @@ impl<BackendData: Backend> dreemurrState<BackendData> {
             return;
         }
 
-        let pointer = seat.get_pointer().unwrap();
+        let Some(pointer) = seat.get_pointer() else {
+            return;
+        };
 
         // Check that this surface has a click grab.
         if !pointer.has_grab(serial) {
@@ -561,21 +563,24 @@ impl<BackendData: Backend> dreemurrState<BackendData> {
             return;
         };
 
-        let mut outputs_for_window = self.space.outputs_for_element(&window);
-        if outputs_for_window.is_empty() {
+        let Some(window_geo) = self.space.element_geometry(&window) else {
             return;
-        }
-
-        // Get a union of all outputs' geometries.
-        let mut outputs_geo = self
-            .space
-            .output_geometry(&outputs_for_window.pop().unwrap())
-            .unwrap();
-        for output in outputs_for_window {
-            outputs_geo = outputs_geo.merge(self.space.output_geometry(&output).unwrap());
-        }
-
-        let window_geo = self.space.element_geometry(&window).unwrap();
+        };
+        let outputs = self.space.outputs_for_element(&window);
+        let Some(output) = outputs.iter()
+            .max_by_key(|output| {
+                self.space.output_geometry(output)
+                    .and_then(|geometry| geometry.intersection(window_geo))
+                    .map_or(0, |overlap| i64::from(overlap.size.w) * i64::from(overlap.size.h))
+            })
+            .or_else(|| self.space.output_under(window_geo.loc.to_f64()).next())
+            .or_else(|| self.space.outputs().next())
+        else {
+            return;
+        };
+        let Some(outputs_geo) = self.space.output_geometry(output) else {
+            return;
+        };
 
         // The target geometry for the positioner should be relative to its parent's geometry, so
         // we will compute that here.
@@ -590,39 +595,43 @@ impl<BackendData: Backend> dreemurrState<BackendData> {
 }
 
 /// Should be called on `WlSurface::commit` of xdg toplevel
-fn handle_toplevel_commit(space: &mut Space<WindowElement>, surface: &WlSurface) -> Option<()> {
+pub(super) fn handle_toplevel_commit(space: &mut Space<WindowElement>, surface: &WlSurface) -> Option<()> {
     let window = space
         .elements()
-        .find(|w| w.wl_surface().as_deref() == Some(surface))
+        .find(|window| window.0.toplevel().is_some_and(|toplevel| toplevel.wl_surface() == surface))
         .cloned()?;
 
     let mut window_loc = space.element_location(&window)?;
     let geometry = window.geometry();
 
-    let new_loc: Point<Option<i32>, Logical> = with_states(window.wl_surface().as_deref()?, |states| {
-        let data = states.data_map.get::<RefCell<SurfaceData>>()?.borrow_mut();
+    let new_loc: Point<Option<i32>, Logical> = with_states(surface, |states| {
+        let mut data = states.data_map.get::<RefCell<SurfaceData>>()?.borrow_mut();
+        let resize_data = match data.resize_state {
+            ResizeState::Resizing(resize_data) | ResizeState::WaitingForFinalAck(resize_data, _) => resize_data,
+            ResizeState::WaitingForCommit(resize_data) => {
+                data.resize_state = ResizeState::NotResizing;
+                resize_data
+            }
+            ResizeState::NotResizing => return None,
+        };
 
-        if let ResizeState::Resizing(resize_data) = data.resize_state {
-            let edges = resize_data.edges;
-            let loc = resize_data.initial_window_location;
-            let size = resize_data.initial_window_size;
+        let edges = resize_data.edges;
+        let loc = resize_data.initial_window_location;
+        let size = resize_data.initial_window_size;
 
-            // If the window is being resized by top or left, its location must be adjusted
-            // accordingly.
-            edges.intersects(ResizeEdge::TOP_LEFT).then(|| {
-                let new_x = edges
-                    .intersects(ResizeEdge::LEFT)
-                    .then_some(loc.x + (size.w - geometry.size.w));
+        // If the window is being resized by top or left, its location must be adjusted
+        // accordingly.
+        edges.intersects(ResizeEdge::TOP_LEFT).then(|| {
+            let new_x = edges
+                .intersects(ResizeEdge::LEFT)
+                .then_some(loc.x + (size.w - geometry.size.w));
 
-                let new_y = edges
-                    .intersects(ResizeEdge::TOP)
-                    .then_some(loc.y + (size.h - geometry.size.h));
+            let new_y = edges
+                .intersects(ResizeEdge::TOP)
+                .then_some(loc.y + (size.h - geometry.size.h));
 
-                (new_x, new_y).into()
-            })
-        } else {
-            None
-        }
+            (new_x, new_y).into()
+        })
     })?;
 
     if let Some(new_x) = new_loc.x {

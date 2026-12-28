@@ -17,7 +17,7 @@ use smithay::{
     },
     delegate_dispatch2,
     desktop::{
-        PopupKind, PopupManager, Space,
+        PopupKind, PopupManager, Space, find_popup_root_surface,
         space::SpaceElement,
         utils::{
             OutputPresentationFeedback, surface_presentation_feedback_flags_from_states,
@@ -45,7 +45,7 @@ use smithay::{
             protocol::wl_surface::WlSurface,
         },
     },
-    utils::{Clock, Logical, Monotonic, Point, Rectangle, Serial, Time},
+    utils::{Clock, Logical, Monotonic, Point, Rectangle, SERIAL_COUNTER, Serial, Time},
     wayland::{
         commit_timing::{CommitTimerBarrierStateUserData, CommitTimingManagerState},
         compositor::{CompositorClientState, CompositorHandler, CompositorState, get_parent, with_states},
@@ -314,6 +314,34 @@ impl<BackendData: Backend> SeatHandler for dreemurrState<BackendData> {
     }
 
     fn focus_changed(&mut self, seat: &Seat<Self>, target: Option<&KeyboardFocusTarget>) {
+        let popup_root = match target {
+            Some(KeyboardFocusTarget::Popup(popup)) => find_popup_root_surface(popup).ok(),
+            _ => None,
+        };
+        for window in self.space.elements() {
+            let active = match target {
+                Some(KeyboardFocusTarget::Window(focused)) => window.0 == *focused,
+                Some(KeyboardFocusTarget::Popup(_)) => {
+                    popup_root.as_ref().is_some_and(|root| window.wl_surface().as_deref() == Some(root))
+                }
+                _ => false,
+            };
+
+            #[cfg(feature = "xwayland")]
+            if window.0.x11_surface().is_some_and(|surface| {
+                surface.is_override_redirect() || surface.is_activated() == active
+            }) {
+                continue;
+            }
+
+            if window.0.set_activated(active)
+                && let Some(toplevel) = window.0.toplevel()
+                && toplevel.is_initial_configure_sent()
+            {
+                toplevel.send_pending_configure();
+            }
+        }
+
         let dh = &self.display_handle;
 
         let wl_surface = target.and_then(WaylandFocus::wl_surface);
@@ -474,7 +502,9 @@ impl<BackendData: Backend> XdgActivationHandler for dreemurrState<BackendData> {
         token_data: XdgActivationTokenData,
         surface: WlSurface,
     ) {
-        if token_data.timestamp.elapsed().as_secs() < 10 {
+        if token_data.timestamp.elapsed().as_secs() < 10
+            && self.seat.get_keyboard().is_some_and(|keyboard| !keyboard.is_grabbed())
+        {
             // Just grant the wish
             let w = self
                 .space
@@ -482,7 +512,7 @@ impl<BackendData: Backend> XdgActivationHandler for dreemurrState<BackendData> {
                 .find(|window| window.wl_surface().map(|s| *s == surface).unwrap_or(false))
                 .cloned();
             if let Some(window) = w {
-                self.space.raise_element(&window, true);
+                self.focus_window(&window, SERIAL_COUNTER.next_serial());
             }
         }
     }
@@ -491,9 +521,8 @@ impl<BackendData: Backend> XdgActivationHandler for dreemurrState<BackendData> {
 impl<BackendData: Backend> XdgDecorationHandler for dreemurrState<BackendData> {
     fn new_decoration(&mut self, toplevel: ToplevelSurface) {
         use xdg_decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
-        // Set the default to client side
         toplevel.with_pending_state(|state| {
-            state.decoration_mode = Some(Mode::ClientSide);
+            state.decoration_mode = Some(Mode::ServerSide);
         });
     }
     fn request_mode(&mut self, toplevel: ToplevelSurface, mode: DecorationMode) {
@@ -513,7 +542,7 @@ impl<BackendData: Backend> XdgDecorationHandler for dreemurrState<BackendData> {
     fn unset_mode(&mut self, toplevel: ToplevelSurface) {
         use xdg_decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
         toplevel.with_pending_state(|state| {
-            state.decoration_mode = Some(Mode::ClientSide);
+            state.decoration_mode = Some(Mode::ServerSide);
         });
 
         if toplevel.is_initial_configure_sent() {

@@ -1,7 +1,7 @@
 use std::{cell::RefCell, os::unix::io::OwnedFd};
 
 use smithay::{
-    desktop::{Window, space::SpaceElement},
+    desktop::{Window, layer_map_for_output, space::SpaceElement},
     input::pointer::Focus,
     utils::{Logical, Rectangle, SERIAL_COUNTER},
     wayland::{
@@ -62,7 +62,7 @@ impl<BackendData: Backend> XwmHandler for dreemurrState<BackendData> {
     fn map_window_request(&mut self, _xwm: XwmId, window: X11Surface) {
         window.set_mapped(true).unwrap();
         let window = WindowElement(Window::new_x11_window(window));
-        place_new_window(&mut self.space, self.pointer.current_location(), &window, true);
+        place_new_window(&mut self.space, self.pointer.current_location(), &window);
         let bbox = self.space.element_bbox(&window).unwrap();
         let Some(xsurface) = window.0.x11_surface() else {
             unreachable!()
@@ -74,7 +74,7 @@ impl<BackendData: Backend> XwmHandler for dreemurrState<BackendData> {
     fn mapped_override_redirect_window(&mut self, _xwm: XwmId, window: X11Surface) {
         let location = window.last_configure().loc;
         let window = WindowElement(Window::new_x11_window(window));
-        self.space.map_element(window, location, true);
+        self.space.map_element(window, location, false);
     }
 
     fn unmapped_window(&mut self, _xwm: XwmId, window: X11Surface) {
@@ -132,6 +132,15 @@ impl<BackendData: Backend> XwmHandler for dreemurrState<BackendData> {
         self.space.map_element(elem, geometry.loc, false);
         // TODO: We don't properly handle the order of override-redirect windows here,
         //       they are always mapped top and then never reordered.
+    }
+
+    fn minimize_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        let element = self.space.elements()
+            .find(|element| element.0.x11_surface() == Some(&window))
+            .cloned();
+        if let Some(element) = element {
+            self.minimize_window(&element);
+        }
     }
 
     fn maximize_request(&mut self, _xwm: XwmId, window: X11Surface) {
@@ -331,15 +340,25 @@ impl<BackendData: Backend> dreemurrState<BackendData> {
             return;
         };
 
-        let old_geo = self.space.element_bbox(&elem).unwrap();
+        let Some(location) = self.space.element_location(&elem) else {
+            return;
+        };
+        let old_geo = Rectangle::new(location, window.geometry().size);
         let outputs_for_window = self.space.outputs_for_element(&elem);
         let output = outputs_for_window
             .first()
             // The window hasn't been mapped yet, use the primary output instead
-            .or_else(|| self.space.outputs().next())
-            // Assumes that at least one output exists
-            .expect("No outputs found");
-        let geometry = self.space.output_geometry(output).unwrap();
+            .or_else(|| self.space.outputs().next());
+        let Some(output) = output else {
+            return;
+        };
+        let mut geometry = self.space.output_geometry(output).unwrap();
+        let zone = layer_map_for_output(output).non_exclusive_zone();
+        geometry.loc += zone.loc;
+        geometry.size = zone.size;
+        if elem.decoration_state().is_ssd {
+            geometry.size.h = (geometry.size.h - super::ssd::HEADER_BAR_HEIGHT).max(1);
+        }
 
         window.set_maximized(true).unwrap();
         window.configure(geometry).unwrap();

@@ -2,7 +2,7 @@ use std::{borrow::Cow, time::Duration};
 
 use smithay::{
     backend::{
-        input::InputTime,
+        input::{ButtonState, InputTime},
         renderer::{
             ImportAll, ImportMem, Renderer, Texture,
             element::{
@@ -199,9 +199,12 @@ impl<BackendData: Backend> PointerTarget<dreemurrState<BackendData>> for SSD {
         data: &mut dreemurrState<BackendData>,
         event: &ButtonEvent,
     ) {
-        let mut state = self.0.decoration_state();
-        if state.is_ssd {
-            state.header_bar.clicked(seat, data, &self.0, event.serial);
+        const BTN_LEFT: u32 = 0x110;
+        if event.button == BTN_LEFT && event.state == ButtonState::Pressed {
+            let state = self.0.decoration_state();
+            if state.is_ssd {
+                state.header_bar.clicked(seat, data, &self.0, event.serial);
+            }
         }
     }
     fn axis(
@@ -302,7 +305,7 @@ impl<BackendData: Backend> TouchTarget<dreemurrState<BackendData>> for SSD {
         data: &mut dreemurrState<BackendData>,
         _event: &smithay::input::touch::UpEvent,
     ) {
-        let mut state = self.0.decoration_state();
+        let state = self.0.decoration_state();
         if state.is_ssd {
             state.header_bar.touch_up(seat, data, &self.0);
         }
@@ -393,7 +396,7 @@ impl<BackendData: Backend> TabletToolTarget<dreemurrState<BackendData>> for SSD 
         _tool_descriptor: &smithay::backend::input::TabletToolDescriptor,
         event: &smithay::input::tablet::tool::DownEvent,
     ) {
-        let mut state = self.0.decoration_state();
+        let state = self.0.decoration_state();
         if state.is_ssd {
             state.header_bar.touch_down(seat, data, &self.0, event.serial);
         }
@@ -406,7 +409,7 @@ impl<BackendData: Backend> TabletToolTarget<dreemurrState<BackendData>> for SSD 
         _tool_descriptor: &smithay::backend::input::TabletToolDescriptor,
         _event: &smithay::input::tablet::tool::UpEvent,
     ) {
-        let mut state = self.0.decoration_state();
+        let state = self.0.decoration_state();
         if state.is_ssd {
             state.header_bar.touch_up(seat, data, &self.0);
         }
@@ -432,7 +435,7 @@ impl<BackendData: Backend> TabletToolTarget<dreemurrState<BackendData>> for SSD 
         _tool_descriptor: &smithay::backend::input::TabletToolDescriptor,
         event: &smithay::input::tablet::tool::ButtonEvent,
     ) {
-        let mut state = self.0.decoration_state();
+        let state = self.0.decoration_state();
         if state.is_ssd {
             state.header_bar.clicked(seat, data, &self.0, event.serial);
         }
@@ -539,7 +542,7 @@ where
 
             let mut state = self.decoration_state();
             let width = window_geo.size.w;
-            state.header_bar.redraw(width as u32);
+            state.header_bar.redraw(width);
             let mut vec = AsRenderElements::<R>::render_elements::<WindowRenderElement<R>>(
                 &state.header_bar,
                 renderer,
