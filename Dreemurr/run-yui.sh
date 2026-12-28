@@ -24,8 +24,8 @@ if [[ -n ${DREEMURR_BIN:-} ]]; then
     compositor=$DREEMURR_BIN
 else
     # Use a known target directory so the binary path matches the build.
-    cargo build --manifest-path "$dreemurr_dir/Cargo.toml" --target-dir "$dreemurr_dir/target"
-    compositor="$dreemurr_dir/target/debug/dreemurr"
+    cargo build --release --manifest-path "$dreemurr_dir/Cargo.toml" --target-dir "$dreemurr_dir/target"
+    compositor="$dreemurr_dir/target/release/dreemurr"
 fi
 
 socket_dir=$(mktemp -d "$XDG_RUNTIME_DIR/dreemurr.XXXXXX")
@@ -46,7 +46,12 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-DREEMURR_WAYLAND_SOCKET="$socket" "$compositor" "$backend" &
+# The host session may force software GL for apps. Let Mesa choose a GPU for Dreemurr.
+compositor_env=(env -u LIBGL_ALWAYS_SOFTWARE)
+if [[ ${DREEMURR_SOFTWARE_RENDERING:-} == 1 ]]; then
+    compositor_env=(env LIBGL_ALWAYS_SOFTWARE=1)
+fi
+"${compositor_env[@]}" DREEMURR_WAYLAND_SOCKET="$socket" "$compositor" "$backend" &
 compositor_pid=$!
 for ((attempt = 0; attempt < 300; attempt++)); do
     if [[ -S $socket ]]; then break; fi

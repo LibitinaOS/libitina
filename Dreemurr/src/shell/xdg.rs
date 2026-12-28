@@ -4,7 +4,6 @@ use smithay::{
     desktop::{
         PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Space, Window,
         WindowSurfaceType, find_popup_root_surface, get_popup_toplevel_coords, layer_map_for_output,
-        space::SpaceElement,
     },
     input::{Seat, pointer::Focus},
     output::Output,
@@ -123,7 +122,7 @@ impl<BackendData: Backend> XdgShellHandler for dreemurrState<BackendData> {
                 tracing::info!("different surface");
                 return;
             }
-            let geometry = window.geometry();
+            let geometry = window.0.geometry();
             let loc = self.space.element_location(&window).unwrap();
             let (initial_window_location, initial_window_size) = (loc, geometry.size);
 
@@ -185,7 +184,7 @@ impl<BackendData: Backend> XdgShellHandler for dreemurrState<BackendData> {
             return;
         }
 
-        let geometry = window.geometry();
+        let geometry = window.0.geometry();
         let loc = self.space.element_location(&window).unwrap();
         let (initial_window_location, initial_window_size) = (loc, geometry.size);
 
@@ -595,16 +594,11 @@ impl<BackendData: Backend> dreemurrState<BackendData> {
 }
 
 /// Should be called on `WlSurface::commit` of xdg toplevel
-pub(super) fn handle_toplevel_commit(space: &mut Space<WindowElement>, surface: &WlSurface) -> Option<()> {
-    let window = space
-        .elements()
-        .find(|window| window.0.toplevel().is_some_and(|toplevel| toplevel.wl_surface() == surface))
-        .cloned()?;
-
-    let mut window_loc = space.element_location(&window)?;
-    let geometry = window.geometry();
-
-    let new_loc: Point<Option<i32>, Logical> = with_states(surface, |states| {
+pub(super) fn handle_toplevel_commit(space: &mut Space<WindowElement>, window: WindowElement, surface: &WlSurface) -> Option<()> {
+    if window.0.toplevel().is_none() {
+        return None;
+    }
+    let resize_data = with_states(surface, |states| {
         let mut data = states.data_map.get::<RefCell<SurfaceData>>()?.borrow_mut();
         let resize_data = match data.resize_state {
             ResizeState::Resizing(resize_data) | ResizeState::WaitingForFinalAck(resize_data, _) => resize_data,
@@ -615,36 +609,25 @@ pub(super) fn handle_toplevel_commit(space: &mut Space<WindowElement>, surface: 
             ResizeState::NotResizing => return None,
         };
 
-        let edges = resize_data.edges;
-        let loc = resize_data.initial_window_location;
-        let size = resize_data.initial_window_size;
-
-        // If the window is being resized by top or left, its location must be adjusted
-        // accordingly.
-        edges.intersects(ResizeEdge::TOP_LEFT).then(|| {
-            let new_x = edges
-                .intersects(ResizeEdge::LEFT)
-                .then_some(loc.x + (size.w - geometry.size.w));
-
-            let new_y = edges
-                .intersects(ResizeEdge::TOP)
-                .then_some(loc.y + (size.h - geometry.size.h));
-
-            (new_x, new_y).into()
-        })
+        Some(resize_data)
     })?;
-
-    if let Some(new_x) = new_loc.x {
-        window_loc.x = new_x;
-    }
-    if let Some(new_y) = new_loc.y {
-        window_loc.y = new_y;
+    let edges = resize_data.edges;
+    if !edges.intersects(ResizeEdge::TOP_LEFT) {
+        return Some(());
     }
 
-    if new_loc.x.is_some() || new_loc.y.is_some() {
-        // If TOP or LEFT side of the window got resized, we have to move it
-        space.map_element(window, window_loc, false);
+    let mut location = space.element_location(&window)?;
+    let previous = location;
+    let requested = resize_data.initial_window_location;
+    let delta = resize_data.initial_window_size - window.0.geometry().size;
+    if edges.intersects(ResizeEdge::LEFT) {
+        location.x = requested.x + delta.w;
     }
-
+    if edges.intersects(ResizeEdge::TOP) {
+        location.y = requested.y + delta.h;
+    }
+    if location != previous {
+        space.map_element(window, location, false);
+    }
     Some(())
 }

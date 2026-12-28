@@ -49,11 +49,13 @@ From the repository root, run:
 ./Dreemurr/run-yui.sh
 ```
 
-The launcher builds Dreemurr, starts it with the nested Winit backend, and opens
+The launcher builds Dreemurr in release mode, starts it with the nested Winit backend, and opens
 YuiHirasawa on the new Wayland socket. Closing either program stops the other.
 Pass `--x11` for the nested X11 backend or `--tty-udev` from a TTY for the native
 DRM backend. Set `DREEMURR_BIN` to an existing Dreemurr executable to skip the
-build.
+build. The launcher lets Mesa select the compositor renderer even if the host session
+sets `LIBGL_ALWAYS_SOFTWARE`. Set `DREEMURR_SOFTWARE_RENDERING=1` to
+force software rendering for Dreemurr.
 
 ### Supported Environment Variables
 

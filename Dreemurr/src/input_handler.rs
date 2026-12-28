@@ -1090,7 +1090,7 @@ impl dreemurrState<UdevData> {
 
         pointer.motion(
             self,
-            under,
+            new_under.clone(),
             &MotionEvent {
                 location: pointer_location,
                 serial,

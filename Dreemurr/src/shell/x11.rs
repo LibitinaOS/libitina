@@ -1,7 +1,7 @@
 use std::{cell::RefCell, os::unix::io::OwnedFd};
 
 use smithay::{
-    desktop::{Window, layer_map_for_output, space::SpaceElement},
+    desktop::{Window, layer_map_for_output},
     input::pointer::Focus,
     utils::{Logical, Rectangle, SERIAL_COUNTER},
     wayland::{
@@ -231,7 +231,7 @@ impl<BackendData: Backend> XwmHandler for dreemurrState<BackendData> {
             return;
         };
 
-        let geometry = element.geometry();
+        let geometry = element.0.geometry();
         let loc = self.space.element_location(element).unwrap();
         let (initial_window_location, initial_window_size) = (loc, geometry.size);
 

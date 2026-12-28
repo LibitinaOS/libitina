@@ -642,6 +642,7 @@ struct SurfaceData {
     fps_element: Option<FpsElement<MultiTexture>>,
     dmabuf_feedback: Option<SurfaceDmabufFeedback>,
     last_presentation_time: Option<Time<Monotonic>>,
+    repaint_cost: Duration,
     vblank_throttle_timer: Option<RegistrationToken>,
 }
 
@@ -1063,6 +1064,7 @@ impl dreemurrState<UdevData> {
                 fps_element,
                 dmabuf_feedback,
                 last_presentation_time: None,
+                repaint_cost: Duration::ZERO,
                 vblank_throttle_timer: None,
             };
 
@@ -1320,35 +1322,12 @@ impl dreemurrState<UdevData> {
         if schedule_render {
             let next_frame_target = clock + frame_duration;
 
-            // What are we trying to solve by introducing a delay here:
-            //
-            // Basically it is all about latency of client provided buffers.
-            // A client driven by frame callbacks will wait for a frame callback
-            // to repaint and submit a new buffer. As we send frame callbacks
-            // as part of the repaint in the compositor the latency would always
-            // be approx. 2 frames. By introducing a delay before we repaint in
-            // the compositor we can reduce the latency to approx. 1 frame + the
-            // remaining duration from the repaint to the next VBlank.
-            //
-            // With the delay it is also possible to further reduce latency if
-            // the client is driven by presentation feedback. As the presentation
-            // feedback is directly sent after a VBlank the client can submit a
-            // new buffer during the repaint delay that can hit the very next
-            // VBlank, thus reducing the potential latency to below one frame.
-            //
-            // Choosing a good delay is a topic on its own so we just implement
-            // a simple strategy here. We just split the duration between two
-            // VBlanks into two steps, one for the client repaint and one for the
-            // compositor repaint. Theoretically the repaint in the compositor should
-            // be faster so we give the client a bit more time to repaint. On a typical
-            // modern system the repaint in the compositor should not take more than 2ms
-            // so this should be safe for refresh rates up to at least 120 Hz. For 120 Hz
-            // this results in approx. 3.33ms time for repainting in the compositor.
-            // A too big delay could result in missing the next VBlank in the compositor.
-            //
-            // A more complete solution could work on a sliding window analyzing past repaints
-            // and do some prediction for the next repaint.
-            let repaint_delay = frame_duration.mul_f64(0.6)
+            // Give clients time to submit their next buffers, while leaving enough of
+            // the frame for the compositor's recent repaint cost and KMS submission.
+            let repaint_budget = surface.repaint_cost + Duration::from_millis(1);
+            let repaint_delay = frame_duration
+                .saturating_sub(repaint_budget)
+                .min(frame_duration.mul_f64(0.6))
                 .saturating_sub(Time::elapsed(&clock, self.clock.now()));
 
             let timer = if surface
@@ -1414,6 +1393,7 @@ impl dreemurrState<UdevData> {
             return;
         };
 
+        let start = Instant::now();
         self.pre_repaint(&output, frame_target);
 
         let device = if let Some(device) = self.backend_data.backends.get_mut(&node) {
@@ -1427,8 +1407,6 @@ impl dreemurrState<UdevData> {
         } else {
             return;
         };
-
-        let start = Instant::now();
 
         // TODO get scale from the rendersurface when supporting HiDPI
         let frame = self
@@ -1483,6 +1461,9 @@ impl dreemurrState<UdevData> {
             &mut self.cursor_status,
             self.show_window_preview,
         );
+        if let Ok((true, _)) = &result {
+            surface.repaint_cost = surface.repaint_cost.mul_f64(0.9).max(start.elapsed());
+        }
         let reschedule = match result {
             Ok((has_rendered, states)) => {
                 let dmabuf_feedback = surface.dmabuf_feedback.clone();

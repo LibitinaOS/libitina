@@ -45,7 +45,7 @@ use smithay::{
             protocol::wl_surface::WlSurface,
         },
     },
-    utils::{Clock, Logical, Monotonic, Point, Rectangle, SERIAL_COUNTER, Serial, Time},
+    utils::{Clock, Logical, Monotonic, Point, Rectangle, SERIAL_COUNTER, Serial, Size, Time},
     wayland::{
         commit_timing::{CommitTimerBarrierStateUserData, CommitTimingManagerState},
         compositor::{CompositorClientState, CompositorHandler, CompositorState, get_parent, with_states},
@@ -111,7 +111,6 @@ use crate::{
 };
 #[cfg(feature = "xwayland")]
 use smithay::{
-    utils::Size,
     wayland::selection::{SelectionSource, SelectionTarget},
     wayland::xwayland_keyboard_grab::{XWaylandKeyboardGrabHandler, XWaylandKeyboardGrabState},
     wayland::xwayland_shell,
@@ -140,6 +139,8 @@ pub struct dreemurrState<BackendData: Backend + 'static> {
 
     // desktop
     pub space: Space<WindowElement>,
+    pub(crate) pending_moves: Vec<(WindowElement, Point<i32, Logical>)>,
+    pub(crate) pending_resizes: Vec<(WindowElement, Size<i32, Logical>)>,
     pub popups: PopupManager,
 
     // smithay state
@@ -816,6 +817,8 @@ impl<BackendData: Backend + 'static> dreemurrState<BackendData> {
             running: Arc::new(AtomicBool::new(true)),
             handle: handle.clone(),
             space: Space::default(),
+            pending_moves: Vec::new(),
+            pending_resizes: Vec::new(),
             popups: PopupManager::default(),
             compositor_state,
             data_device_state,
@@ -922,6 +925,7 @@ impl<BackendData: Backend + 'static> dreemurrState<BackendData> {
 
 impl<BackendData: Backend + 'static> dreemurrState<BackendData> {
     pub fn pre_repaint(&mut self, output: &Output, frame_target: impl Into<Time<Monotonic>>) {
+        self.apply_pending_window_geometry();
         let frame_target = frame_target.into();
 
         #[allow(clippy::mutable_key_type)]

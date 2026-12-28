@@ -194,12 +194,12 @@ impl<BackendData: Backend> CompositorHandler for dreemurrState<BackendData> {
 
                     if let Some(buffer_offset) = buffer_offset {
                         let current_loc = self.space.element_location(&window).unwrap();
-                        self.space.map_element(window, current_loc + buffer_offset, false);
+                        self.space.map_element(window.clone(), current_loc + buffer_offset, false);
                     }
+                    xdg::handle_toplevel_commit(&mut self.space, window, surface);
                 }
             }
         }
-        xdg::handle_toplevel_commit(&mut self.space, surface);
         self.popups.commit(surface);
 
         if matches!(&self.cursor_status, CursorImageStatus::Surface(cursor_surface) if cursor_surface == surface)

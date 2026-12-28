@@ -194,7 +194,8 @@ pub fn run_winit() {
             backend,
             damage_tracker,
             dmabuf_state,
-            full_redraw: 0,
+            // EGL buffer age is undefined until the window has a bound back buffer.
+            full_redraw: 4,
             #[cfg(feature = "debug")]
             fps: fps_ticker::Fps::default(),
         }

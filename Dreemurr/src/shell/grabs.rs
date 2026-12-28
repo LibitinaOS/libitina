@@ -1,6 +1,3 @@
-#[cfg(feature = "xwayland")]
-use smithay::desktop::space::SpaceElement;
-
 use std::cell::RefCell;
 
 use smithay::{
@@ -27,6 +24,80 @@ use crate::{
     state::{dreemurrState, Backend},
 };
 
+impl<B: Backend> dreemurrState<B> {
+    fn queue_move(&mut self, window: &WindowElement, location: Point<i32, Logical>) {
+        if let Some((_, pending)) = self.pending_moves.iter_mut().find(|(candidate, _)| candidate == window) {
+            *pending = location;
+        } else {
+            self.pending_moves.push((window.clone(), location));
+        }
+    }
+
+    fn apply_move(space: &mut smithay::desktop::Space<WindowElement>, window: &WindowElement, location: Point<i32, Logical>) -> bool {
+        if window.alive()
+            && space.element_location(window).is_some_and(|previous| previous != location)
+        {
+            space.map_element(window.clone(), location, false);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn finish_move(&mut self, window: &WindowElement) {
+        if let Some(index) = self.pending_moves.iter().position(|(candidate, _)| candidate == window) {
+            let (_, location) = self.pending_moves.swap_remove(index);
+            Self::apply_move(&mut self.space, window, location);
+        }
+    }
+
+    fn queue_resize(&mut self, window: &WindowElement, size: Size<i32, Logical>) {
+        if let Some((_, pending)) = self.pending_resizes.iter_mut().find(|(candidate, _)| candidate == window) {
+            *pending = size;
+        } else {
+            self.pending_resizes.push((window.clone(), size));
+        }
+    }
+
+    fn discard_pending_resize(&mut self, window: &WindowElement) {
+        self.pending_resizes.retain(|(candidate, _)| candidate != window);
+    }
+
+    pub(crate) fn apply_pending_window_geometry(&mut self) {
+        let mut moved = false;
+        for (window, location) in self.pending_moves.drain(..) {
+            moved |= Self::apply_move(&mut self.space, &window, location);
+        }
+        if moved {
+            self.space.refresh();
+        }
+
+        for (window, size) in self.pending_resizes.drain(..) {
+            if !window.alive() {
+                continue;
+            }
+            let Some(location) = self.space.element_location(&window) else {
+                continue;
+            };
+            match window.0.underlying_surface() {
+                WindowSurface::Wayland(surface) => {
+                    surface.with_pending_state(|state| {
+                        state.states.set(xdg_toplevel::State::Resizing);
+                        state.size = Some(size);
+                    });
+                    surface.send_pending_configure();
+                }
+                #[cfg(feature = "xwayland")]
+                WindowSurface::X11(surface) => {
+                    let _ = surface.configure_with_sync(Rectangle::new(location, size), None);
+                }
+            }
+            #[cfg(not(feature = "xwayland"))]
+            let _ = location;
+        }
+    }
+}
+
 pub struct PointerMoveSurfaceGrab<BackendData: Backend + 'static> {
     pub start_data: PointerGrabStartData<dreemurrState<BackendData>>,
     pub window: WindowElement,
@@ -47,8 +118,7 @@ impl<BackendData: Backend> PointerGrab<dreemurrState<BackendData>> for PointerMo
         let delta = event.location - self.start_data.location;
         let new_location = self.initial_window_location.to_f64() + delta;
 
-        data.space
-            .map_element(self.window.clone(), new_location.to_i32_round(), false);
+        data.queue_move(&self.window, new_location.to_i32_round());
     }
 
     fn relative_motion(
@@ -167,7 +237,9 @@ impl<BackendData: Backend> PointerGrab<dreemurrState<BackendData>> for PointerMo
         &self.start_data
     }
 
-    fn unset(&mut self, _data: &mut dreemurrState<BackendData>) {}
+    fn unset(&mut self, data: &mut dreemurrState<BackendData>) {
+        data.finish_move(&self.window);
+    }
 }
 
 pub struct TouchMoveSurfaceGrab<BackendData: Backend + 'static> {
@@ -219,8 +291,7 @@ impl<BackendData: Backend> TouchGrab<dreemurrState<BackendData>> for TouchMoveSu
 
         let delta = event.location - self.start_data.location;
         let new_location = self.initial_window_location.to_f64() + delta;
-        data.space
-            .map_element(self.window.clone(), new_location.to_i32_round(), false);
+        data.queue_move(&self.window, new_location.to_i32_round());
     }
 
     fn frame(
@@ -261,7 +332,9 @@ impl<BackendData: Backend> TouchGrab<dreemurrState<BackendData>> for TouchMoveSu
         &self.start_data
     }
 
-    fn unset(&mut self, _data: &mut dreemurrState<BackendData>) {}
+    fn unset(&mut self, data: &mut dreemurrState<BackendData>) {
+        data.finish_move(&self.window);
+    }
 }
 
 bitflags::bitflags! {
@@ -374,7 +447,7 @@ impl<BackendData: Backend> PointerGrab<dreemurrState<BackendData>> for PointerRe
                 dx = -dx;
             }
 
-            new_window_width = (self.initial_window_size.w as f64 + dx) as i32;
+            new_window_width = (self.initial_window_size.w as f64 + dx).round() as i32;
         }
 
         if self.edges.intersects(top_bottom) {
@@ -382,7 +455,7 @@ impl<BackendData: Backend> PointerGrab<dreemurrState<BackendData>> for PointerRe
                 dy = -dy;
             }
 
-            new_window_height = (self.initial_window_size.h as f64 + dy) as i32;
+            new_window_height = (self.initial_window_size.h as f64 + dy).round() as i32;
         }
 
         let (min_size, max_size) = if let Some(surface) = self.window.wl_surface() {
@@ -403,22 +476,10 @@ impl<BackendData: Backend> PointerGrab<dreemurrState<BackendData>> for PointerRe
         new_window_width = new_window_width.max(min_width).min(max_width);
         new_window_height = new_window_height.max(min_height).min(max_height);
 
-        self.last_window_size = (new_window_width, new_window_height).into();
-
-        match &self.window.0.underlying_surface() {
-            WindowSurface::Wayland(xdg) => {
-                xdg.with_pending_state(|state| {
-                    state.states.set(xdg_toplevel::State::Resizing);
-                    state.size = Some(self.last_window_size);
-                });
-                xdg.send_pending_configure();
-            }
-            #[cfg(feature = "xwayland")]
-            WindowSurface::X11(x11) => {
-                let location = data.space.element_location(&self.window).unwrap();
-                x11.configure_with_sync(Rectangle::new(location, self.last_window_size), None)
-                    .unwrap();
-            }
+        let size = (new_window_width, new_window_height).into();
+        if size != self.last_window_size {
+            self.last_window_size = size;
+            data.queue_resize(&self.window, size);
         }
     }
 
@@ -444,7 +505,7 @@ impl<BackendData: Backend> PointerGrab<dreemurrState<BackendData>> for PointerRe
             handle.unset_grab(self, data, event.serial, event.time, true);
 
             // If toplevel is dead, we can't resize it, so we return early.
-            if !self.window.alive() {
+            if !self.window.alive() || data.space.element_location(&self.window).is_none() {
                 return;
             }
 
@@ -473,7 +534,7 @@ impl<BackendData: Backend> PointerGrab<dreemurrState<BackendData>> for PointerRe
                 WindowSurface::X11(x11) => {
                     let mut location = data.space.element_location(&self.window).unwrap();
                     if self.edges.intersects(ResizeEdge::TOP_LEFT) {
-                        let geometry = self.window.geometry();
+                        let geometry = self.window.0.geometry();
 
                         if self.edges.intersects(ResizeEdge::LEFT) {
                             location.x = self.initial_window_location.x
@@ -603,7 +664,9 @@ impl<BackendData: Backend> PointerGrab<dreemurrState<BackendData>> for PointerRe
         &self.start_data
     }
 
-    fn unset(&mut self, _data: &mut dreemurrState<BackendData>) {}
+    fn unset(&mut self, data: &mut dreemurrState<BackendData>) {
+        data.discard_pending_resize(&self.window);
+    }
 }
 
 pub struct TouchResizeSurfaceGrab<BackendData: Backend + 'static> {
@@ -640,7 +703,7 @@ impl<BackendData: Backend> TouchGrab<dreemurrState<BackendData>> for TouchResize
         handle.unset_grab(self, data);
 
         // If toplevel is dead, we can't resize it, so we return early.
-        if !self.window.alive() {
+        if !self.window.alive() || data.space.element_location(&self.window).is_none() {
             return;
         }
 
@@ -669,7 +732,7 @@ impl<BackendData: Backend> TouchGrab<dreemurrState<BackendData>> for TouchResize
             WindowSurface::X11(x11) => {
                 let mut location = data.space.element_location(&self.window).unwrap();
                 if self.edges.intersects(ResizeEdge::TOP_LEFT) {
-                    let geometry = self.window.geometry();
+                    let geometry = self.window.0.geometry();
 
                     if self.edges.intersects(ResizeEdge::LEFT) {
                         location.x =
@@ -738,7 +801,7 @@ impl<BackendData: Backend> TouchGrab<dreemurrState<BackendData>> for TouchResize
                 dx = -dx;
             }
 
-            new_window_width = (self.initial_window_size.w as f64 + dx) as i32;
+            new_window_width = (self.initial_window_size.w as f64 + dx).round() as i32;
         }
 
         if self.edges.intersects(top_bottom) {
@@ -746,7 +809,7 @@ impl<BackendData: Backend> TouchGrab<dreemurrState<BackendData>> for TouchResize
                 dy = -dy;
             }
 
-            new_window_height = (self.initial_window_size.h as f64 + dy) as i32;
+            new_window_height = (self.initial_window_size.h as f64 + dy).round() as i32;
         }
 
         let (min_size, max_size) = if let Some(surface) = self.window.wl_surface() {
@@ -767,22 +830,10 @@ impl<BackendData: Backend> TouchGrab<dreemurrState<BackendData>> for TouchResize
         new_window_width = new_window_width.max(min_width).min(max_width);
         new_window_height = new_window_height.max(min_height).min(max_height);
 
-        self.last_window_size = (new_window_width, new_window_height).into();
-
-        match self.window.0.underlying_surface() {
-            WindowSurface::Wayland(xdg) => {
-                xdg.with_pending_state(|state| {
-                    state.states.set(xdg_toplevel::State::Resizing);
-                    state.size = Some(self.last_window_size);
-                });
-                xdg.send_pending_configure();
-            }
-            #[cfg(feature = "xwayland")]
-            WindowSurface::X11(x11) => {
-                let location = data.space.element_location(&self.window).unwrap();
-                x11.configure_with_sync(Rectangle::new(location, self.last_window_size), None)
-                    .unwrap();
-            }
+        let size = (new_window_width, new_window_height).into();
+        if size != self.last_window_size {
+            self.last_window_size = size;
+            data.queue_resize(&self.window, size);
         }
     }
 
@@ -824,5 +875,7 @@ impl<BackendData: Backend> TouchGrab<dreemurrState<BackendData>> for TouchResize
         &self.start_data
     }
 
-    fn unset(&mut self, _data: &mut dreemurrState<BackendData>) {}
+    fn unset(&mut self, data: &mut dreemurrState<BackendData>) {
+        data.discard_pending_resize(&self.window);
+    }
 }
