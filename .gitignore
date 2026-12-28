@@ -22,3 +22,37 @@ OpenWidgets/userfeedconfig.json
 *.fd
 # Bundled weather client source
 !/OpenWidgets/nws-ez/nws_ez/errors.py
+
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Debugging artifacts
+*.pdb
+*.core
+core
+core.*
+
+# Profiling
+*.profraw
+*.profdata
+
+# Local environment
+.env
+.env.local
+
+# IDEs and editors
+/.idea/
+*.swp
+*.swo
+*~
+
+# OS-generated files
+.DS_Store
+Thumbs.db
+
+# Rust build artifacts
+target/
+**/*.rs.bk
+*.profraw
+*.profdata
