@@ -50,7 +50,7 @@ from legal import add_legal_section
 from settings import (
     load_config, set_shell, set_software_rendering_apps, set_wallpaper_enabled,
     wallpaper_enabled, set_wallpaper,
-    save_config, MOBILE_LAYOUT_DEFAULTS, SHELL_OPTIONS,
+    save_config, LAUNCHER_LAYOUTS, MOBILE_LAYOUT_DEFAULTS, SHELL_OPTIONS,
 )
 from velocity import get_choice
 
@@ -593,7 +593,39 @@ class SettingsWindow(Handy.ApplicationWindow):
             style_group, tr("Accent color"), "", suffix=self._accent_button
         )
         accent_row.set_activatable_widget(self._accent_button)
+        if get_choice("yui_rejuv_applaunch") == "enabled":
+            self._add_launcher_appearance(page.body)
         self._stack.add_titled(page, "appearance", tr("Appearance"))
+
+    def _add_launcher_appearance(self, page):
+        config = load_config()
+        launcher = group(page, tr("App launcher"))
+        self._saved_launcher_layout = config["launcher_layout"]
+        self._launcher_layout_row = choice_row(
+            launcher, tr("App layout"), [("grid", tr("Grid")), ("list", tr("List"))],
+            active=self._saved_launcher_layout, changed=self._on_launcher_layout_changed,
+        )
+        usage = switch_row(
+            launcher, tr("Track frequently used apps"), config["launcher_track_usage"],
+            subtitle=tr("Show the apps you open most often at the top of the launcher."),
+        )
+        usage.connect("notify::active", self._on_advanced_switch, "launcher_track_usage",
+                      tr("Could not save the launcher setting."))
+
+    def _on_launcher_layout_changed(self, layout):
+        if layout == self._saved_launcher_layout:
+            return
+        try:
+            config = load_config()
+            config["launcher_layout"] = layout
+            save_config(config)
+        except (OSError, ValueError) as exc:
+            self._launcher_layout_row.set_selected_index(
+                LAUNCHER_LAYOUTS.index(self._saved_launcher_layout)
+            )
+            self._show_appearance_error(tr("Could not save the launcher setting."), exc)
+        else:
+            self._saved_launcher_layout = layout
 
     def _on_shell_mode_changed(self, shell: str) -> None:
         if shell == self._saved_shell_mode:
