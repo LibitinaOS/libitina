@@ -1,5 +1,22 @@
 
 #!/usr/bin/env python3
+# Sherlock - search indexer
+# Copyright (C) 2026 Pixel Prowler
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+
 
 import asyncio
 import configparser
@@ -7,7 +24,7 @@ import logging
 import os
 import re
 from pathlib import Path
-
+import mimetypes
 from dbus_next import Variant
 from dbus_next.aio import MessageBus
 from dbus_next.service import ServiceInterface, method
@@ -40,7 +57,7 @@ XDG_DATA_DIRS = [
 ]
 
 logging.basicConfig(
-    level=logging.INFO,
+    level=logging.DEBUG,
     format="%(asctime)s [%(levelname)s] %(message)s"
 )
 
@@ -197,12 +214,26 @@ def index_files():
 
             for filename in filenames:
                 if filename.startswith("."):
+                    log.debug(f"{filename} is hidden, ignoring")
                     continue
+                else:
+                    log.debug(f"{filename} is not hidden, continue")
 
                 path = Path(root) / filename
                 path_string = str(path)
 
+
+                # Ignore files without a recognized MIME type.
+                mime_type, _ = mimetypes.guess_type(path_string)
+
+                if mime_type is None:
+                    log.debug(f"{path_string} mime type is empty, ignoring")
+                    continue
+                else:
+                    log.debug(f"{path_string} mime type is {mime_type}, contining")
+
                 if path_string in seen:
+                    log.debug(f"we already have {path_string}, won't add again")
                     continue
 
                 seen.add(path_string)
@@ -219,12 +250,13 @@ def index_files():
 
     return files
 
-
 def score_result(result, query):
     """Calculate a basic relevance score."""
 
     name = result["name"].casefold()
     query = query.casefold()
+
+    log.debug(f"score_result: result name is {name}, query is {query}, asked to score")
 
     if name == query:
         return 100
