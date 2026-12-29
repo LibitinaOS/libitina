@@ -260,10 +260,11 @@ def score_result(result, query):
     log.debug(f"score_result: result name is {name}, query is {query}, asked to score")
 
     if name == query:
+        log.debug(f"score_result: {query} matches {name}, returning a 100")
         return 100
 
     if result["type"] == "application":
-        log.debug(f"score_result: {name} is an application, so doing app specific checks")
+        log.debug(f"score_result: {name} is an application, so doing app specific checks (p1)")
         keywords = result.get("keywords", "").casefold()
         description = result.get("description", "").casefold()
 
@@ -284,8 +285,10 @@ def score_result(result, query):
         return 70
 
     if result["type"] == "application":
+        log.debug(f"score_result: {name} is an application, so doing app specific checks (p2)")
         fields = (name, keywords, description)
         if all(any(word in field for field in fields) for word in query.split()):
+            log.debug(f"score_result: {query} word in {fields}, returning a 45")
             return 45
 
     log.debug(f"score_result: all checks for q={query} n={name} did not return, returning a 0")
