@@ -113,6 +113,7 @@ def get_application_folders():
 
     return [
         XDG_DATA_HOME / "applications",
+        HOME / ".local" / "share" / "applications",
         *[
             directory / "applications"
             for directory in XDG_DATA_DIRS
@@ -258,6 +259,9 @@ def score_result(result, query):
 
     log.debug(f"score_result: result name is {name}, query is {query}, asked to score")
 
+    if name == query:
+        return 100
+
     if result["type"] == "application":
         log.debug(f"score_result: {name} is an application, so doing app specific checks")
         keywords = result.get("keywords", "").casefold()
@@ -270,26 +274,19 @@ def score_result(result, query):
         if query in description:
             log.debug(f"score_result: {query} is in {description}, returning a 75")
             return 75
-        
-    if not query in name:
-        log.debug(f"score_result: {query} is not in {name}, instantly a 0")
-        return 0
-    
-    if name == query:
-        log.debug(f"score_result: {name} matches {query}, returning a full 100")
-        return 100
 
     if name.startswith(query):
         log.debug(f"score_result: {name} starts with {query}, returning a 80")
         return 80
 
-    if all(word in name for word in query.split()):
-        log.debug(f"score_result: word from {query} is in {name}, returning a 70")
-        return 70
- 
     if query in name:
-        log.debug(f"score_result: {query} is in {name}, returning a 45")
-        return 45
+        log.debug(f"score_result: {query} is in {name}, returning a 70")
+        return 70
+
+    if result["type"] == "application":
+        fields = (name, keywords, description)
+        if all(any(word in field for field in fields) for word in query.split()):
+            return 45
 
     log.debug(f"score_result: all checks for q={query} n={name} did not return, returning a 0")
     return 0
@@ -357,7 +354,7 @@ class SearchEngine:
         for entry in entries:
             score = score_result(entry, query)
 
-            if score:
+            if score and score > 0:
                 results.append((score, entry))
 
         results.sort(
