@@ -286,6 +286,7 @@ def score_result(result, query):
             log.debug(f"score_result: {query} is in {description}, returning a 20")
             return 20
 
+    log.debug(f"score_result: {query} is not in {name}, returning a 0")
     return 0
 
 
