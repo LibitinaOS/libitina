@@ -58,7 +58,7 @@ XDG_DATA_DIRS = [
 
 logging.basicConfig(
     level=logging.DEBUG,
-    format="%(asctime)s [%(levelname)s] %(message)s"
+    format="(%(filename)s:%(lineno)d) %(asctime)s [%(levelname)s] %(funcName)s: %(message)s"
 )
 
 log = logging.getLogger("sherlock")
@@ -257,41 +257,41 @@ def score_result(result, query):
     name = result["name"].casefold()
     query = query.casefold()
 
-    log.debug(f"score_result: result name is {name}, query is {query}, asked to score")
+    # log.debug(f"result name is {name}, query is {query}, asked to score")
 
     if name == query:
-        log.debug(f"score_result: {query} matches {name}, returning a 100")
+        log.debug(f"{query} matches {name}, returning a 100")
         return 100
 
     if result["type"] == "application":
-        log.debug(f"score_result: {name} is an application, so doing app specific checks (p1)")
+        log.debug(f"{name} is an application, so doing app specific checks (p1)")
         keywords = result.get("keywords", "").casefold()
         description = result.get("description", "").casefold()
 
         if query in keywords:
-            log.debug(f"score_result: {query} is in {keywords}, returning a 90")
+            log.debug(f"{query} is in {keywords}, returning a 90")
             return 90
 
         if query in description:
-            log.debug(f"score_result: {query} is in {description}, returning a 75")
+            log.debug(f"{query} is in {description}, returning a 75")
             return 75
 
     if name.startswith(query):
-        log.debug(f"score_result: {name} starts with {query}, returning a 80")
+        log.debug(f"{name} starts with {query}, returning a 80")
         return 80
 
     if query in name:
-        log.debug(f"score_result: {query} is in {name}, returning a 70")
+        log.debug(f"{query} is in {name}, returning a 70")
         return 70
 
     if result["type"] == "application":
-        log.debug(f"score_result: {name} is an application, so doing app specific checks (p2)")
+        log.debug(f"{name} is an application, so doing app specific checks (p2)")
         fields = (name, keywords, description)
         if all(any(word in field for field in fields) for word in query.split()):
-            log.debug(f"score_result: {query} word in {fields}, returning a 45")
+            log.debug(f"{query} word in {fields}, returning a 45")
             return 45
 
-    log.debug(f"score_result: all checks for q={query} n={name} did not return, returning a 0")
+    # log.debug(f"all checks for q={query} n={name} did not return, returning a 0")
     return 0
 
 
