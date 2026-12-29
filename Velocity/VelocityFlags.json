@@ -92,8 +92,19 @@
     {
       "id": "yui_integrate_sherlock",
       "name": "Integrate Sherlock with Yui",
-      "description": "Starts Sherlock at session startup and enables app and file search in Yui.",
+      "description": "Enables app and file search in Yui.",
       "default": "disabled",
+      "choices": [
+        {"id": "default", "name": "Default"},
+        {"id": "enabled", "name": "Enabled"},
+        {"id": "disabled", "name": "Disabled"}
+      ]
+    },
+    {
+      "id": "yui_autostart_sherlock",
+      "name": "Autostart sherlock on yui startup",
+      "description": "Starts Sherlock at session startup. Disable if you need to run sherlock standalone for debugging. Requires yui_integrate_sherlock to also be enabled.",
+      "default": "enabled",
       "choices": [
         {"id": "default", "name": "Default"},
         {"id": "enabled", "name": "Enabled"},
@@ -105,6 +116,17 @@
       "name": "Integrate OpenWidgets with Yui",
       "description": "Starts the OpenWidgets server and adds a desktop taskbar button for the widgets pane.",
       "default": "disabled",
+      "choices": [
+        {"id": "default", "name": "Default"},
+        {"id": "enabled", "name": "Enabled"},
+        {"id": "disabled", "name": "Disabled"}
+      ]
+    },
+    {
+      "id": "yui_autostart_openwidgets",
+      "name": "Autostart OpenWidgets with Yui",
+      "description": "Starts the OpenWidgets server along with Yui. Useful to disable if you need to run OW standalone for debugging. yui_integrate_openwidgets needs to be enabled to function.",
+      "default": "enabled",
       "choices": [
         {"id": "default", "name": "Default"},
         {"id": "enabled", "name": "Enabled"},
