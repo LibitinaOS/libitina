@@ -391,6 +391,7 @@ class UnifiedLauncher(SearchPane, ApplicationCatalog):
             )
 
             icon.set_pixel_size(36)
+            icon.set_size_request(36, 36)
             content.pack_start(icon, False, False, 0)
 
             label = Gtk.Label(
@@ -400,7 +401,14 @@ class UnifiedLauncher(SearchPane, ApplicationCatalog):
                 lines=2,
                 ellipsize=Pango.EllipsizeMode.END,
                 justify=Gtk.Justification.CENTER,
+                xalign=0.5,
+                yalign=0.0
             )
+
+            # Reserve enough space for two lines of text.
+            layout = label.create_pango_layout("Ag\nAg")
+            _, height = layout.get_pixel_size()
+            label.set_size_request(-1, height)
 
             content.pack_start(label, False, False, 0)
         else:
