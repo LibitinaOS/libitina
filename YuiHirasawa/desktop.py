@@ -369,7 +369,7 @@ class UnifiedLauncher(SearchPane, ApplicationCatalog):
         if grid:
             items = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
                                 min_children_per_line=5, max_children_per_line=5,
-                                row_spacing=6, column_spacing=6)
+                                row_spacing=0, column_spacing=0)
         else:
             items = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
             items.get_style_context().add_class("application-list")
@@ -383,11 +383,26 @@ class UnifiedLauncher(SearchPane, ApplicationCatalog):
         name = app.get_display_name()
         if grid:
             button.get_style_context().add_class("launcher-tile")
-            content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+
+            content = Gtk.Box(
+                orientation=Gtk.Orientation.VERTICAL,
+                spacing=6,
+                valign=Gtk.Align.CENTER
+            )
+
             icon.set_pixel_size(36)
             content.pack_start(icon, False, False, 0)
-            content.pack_start(Gtk.Label(label=name, ellipsize=Pango.EllipsizeMode.END),
-                               False, False, 0)
+
+            label = Gtk.Label(
+                label=name,
+                wrap=True,
+                wrap_mode=Pango.WrapMode.WORD_CHAR,
+                lines=2,
+                ellipsize=Pango.EllipsizeMode.END,
+                justify=Gtk.Justification.CENTER,
+            )
+
+            content.pack_start(label, False, False, 0)
         else:
             button.get_style_context().add_class("application-button")
             button.get_style_context().add_class("search-result")
