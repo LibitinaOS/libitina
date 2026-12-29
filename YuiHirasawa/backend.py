@@ -522,6 +522,11 @@ class WaylandWindowCollector:
 class ApplicationCatalog:
     """Desktop application metadata shared by launchers and window lists."""
 
+    def _watch_applications(self, callback):
+        monitor = Gio.AppInfoMonitor.get()
+        handler = monitor.connect("changed", lambda *_: callback())
+        self.connect("destroy", lambda *_: monitor.disconnect(handler))
+
     def _desktop_icon_spec(self, app_id: str, title: str) -> tuple[str, str]:
         key = (app_id, title)
         if key in self._desktop_icon_cache:
@@ -590,11 +595,10 @@ class ApplicationCatalog:
 
     @staticmethod
     def _desktop_files() -> list[Path]:
-        roots = [Path.home() / ".local/share"]
-        roots += [Path(p) for p in os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":") if p]
+        roots = dict.fromkeys((GLib.get_user_data_dir(), *GLib.get_system_data_dirs()))
         result = []
         for root in roots:
-            try: result.extend((root / "applications").rglob("*.desktop"))
+            try: result.extend((Path(root) / "applications").rglob("*.desktop"))
             except Exception: pass
         return result
 

@@ -128,14 +128,22 @@ class ApplicationLauncher(LauncherPane, ApplicationCatalog):
 
         scroller = Gtk.ScrolledWindow()
         scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        app_list = Gtk.ListBox()
-        app_list.set_selection_mode(Gtk.SelectionMode.NONE)
-        app_list.get_style_context().add_class("application-list")
-        for app in self._applications():
-            app_list.add(self._app_row(app))
-        scroller.add(app_list)
+        self._app_list = Gtk.ListBox()
+        self._app_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        self._app_list.get_style_context().add_class("application-list")
+        self._reload_app_list()
+        self._watch_applications(self._reload_app_list)
+        scroller.add(self._app_list)
         outer.pack_start(scroller, True, True, 0)
         return outer
+
+    def _reload_app_list(self):
+        for row in self._app_list.get_children():
+            row.destroy()
+        for app in self._applications():
+            row = self._app_row(app)
+            self._app_list.add(row)
+            row.show_all()
 
     def _app_row(self, app: Gio.DesktopAppInfo) -> Gtk.Widget:
         row = Gtk.ListBoxRow()
@@ -358,9 +366,20 @@ class UnifiedLauncher(SearchPane, ApplicationCatalog):
         self._browse_scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         outer.pack_start(self._browse_scroller, True, True, 0)
         self._results_scroller.set_no_show_all(True)
+        self._watch_applications(self._reload_visible_apps)
         return outer
 
+    def _reload_visible_apps(self):
+        if self.get_visible() and not getattr(self, "_shell_panel_closing", False):
+            self._reload_apps()
+            self._queue_search()
+
     def open(self):
+        self._reload_apps()
+        self._entry.set_text("")
+        super().open()
+
+    def _reload_apps(self):
         self._apps = self._applications()
         all_apps, other_apps = [], []
         for app in self._apps:
@@ -391,8 +410,6 @@ class UnifiedLauncher(SearchPane, ApplicationCatalog):
         self._browse_scroller.get_child().show_all()
         # Reveal the results scroller's children even though this pane controls its visibility.
         self._results_scroller.get_child().show_all()
-        self._entry.set_text("")
-        super().open()
 
     def _add_section(self, sections, title, apps, grid):
         heading = Gtk.Label(label=title, xalign=0)
@@ -502,6 +519,7 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         self._groups: dict[str, list[WindowInfo]] = {}
         self._buttons: dict[str, Gtk.Button] = {}
         self._desktop_icon_cache: dict[tuple[str, str], tuple[str, str]] = {}
+        self._watch_applications(self._desktop_icon_cache.clear)
         unified = get_choice("yui_rejuv_applaunch") == "enabled"
         sherlock = get_choice("yui_integrate_sherlock") == "enabled"
         self._launcher = UnifiedLauncher(sherlock) if unified else ApplicationLauncher()

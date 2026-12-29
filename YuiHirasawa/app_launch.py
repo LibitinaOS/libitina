@@ -24,6 +24,7 @@ import time
 from gi.repository import Gio, GLib
 
 from settings import load_config
+from backend import ApplicationCatalog
 
 
 STARTUP_SECONDS = 10
@@ -220,3 +221,45 @@ def application_details(app) -> str:
             contents = f"Could not read desktop file: {exc}"
         details += "\n\nDesktop file contents:\n\n" + contents
     return details
+
+
+
+def is_forum_web_app(app) -> bool:
+    filename = app.get_filename()
+    if not filename or not app.get_boolean("X-LibitinaOS-ForumPWA"):
+        return False
+    path = Path(filename)
+    applications = Path(GLib.get_user_data_dir()) / "applications"
+    return path.parent == applications and not path.is_symlink()
+
+
+def uninstall_forum_web_app(app) -> None:
+    filename = app.get_filename()
+    current = Gio.DesktopAppInfo.new_from_filename(filename) if filename else None
+    if current is None or not is_forum_web_app(current):
+        raise ValueError("The Forum web app launcher is no longer available.")
+
+    desktop_file = Path(filename)
+    icon = Path(current.get_string("Icon") or "")
+    icon_directory = Path(GLib.get_user_data_dir()) / "icons/hicolor/256x256/apps"
+    if icon.parent == icon_directory and icon.suffix == ".png":
+        for other in ApplicationCatalog._desktop_files():
+            if other == desktop_file:
+                continue
+            entry = GLib.KeyFile()
+            try:
+                entry.load_from_file(str(other), GLib.KeyFileFlags.NONE)
+            except GLib.Error:
+                continue
+            for group in entry.get_groups()[0]:
+                try:
+                    reference = entry.get_string(group, "Icon")
+                except GLib.Error:
+                    continue
+                path = Path(reference).expanduser()
+                if reference in (icon.stem, icon.name) or (
+                        path.is_absolute() and path.resolve() == icon.resolve()):
+                    desktop_file.unlink()
+                    return
+        icon.unlink(missing_ok=True)
+    desktop_file.unlink()

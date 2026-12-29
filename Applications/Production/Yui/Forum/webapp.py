@@ -59,8 +59,56 @@ for (const entry of candidates.slice(0, 8)) {
         break;
     } catch {}
 }
-return JSON.stringify({name, url, id: id.href, icon});
+return JSON.stringify({
+    name, url, id: id.href, icon,
+    description: typeof manifest.description === 'string' ? manifest.description : '',
+    categories: Array.isArray(manifest.categories) ? manifest.categories : [],
+});
 """
+
+
+
+# The first item is the main freedesktop category. A second item refines it.
+MANIFEST_CATEGORIES = {
+    'books': ('Office', 'Viewer'),
+    'business': ('Office',),
+    'communication': ('Network',),
+    'developer': ('Development',),
+    'education': ('Education',),
+    'entertainment': ('AudioVideo',),
+    'finance': ('Office', 'Finance'),
+    'food': ('Utility',),
+    'games': ('Game',),
+    'government': ('Network',),
+    'health': ('Education', 'MedicalSoftware'),
+    'kids': ('Education',),
+    'lifestyle': ('Utility',),
+    'magazines': ('Office', 'Viewer'),
+    'medical': ('Education', 'MedicalSoftware'),
+    'music': ('AudioVideo', 'Audio'),
+    'navigation': ('Education', 'Geography'),
+    'news': ('Network', 'News'),
+    'personalization': ('Settings',),
+    'photo': ('Graphics', 'Photography'),
+    'politics': ('Network',),
+    'productivity': ('Office',),
+    'security': ('System', 'Security'),
+    'shopping': ('Network',),
+    'social': ('Network',),
+    'sports': ('Utility',),
+    'travel': ('Utility',),
+    'utilities': ('Utility',),
+    'video': ('AudioVideo', 'Video'),
+    'weather': ('Education', 'Science'),
+}
+
+
+def desktop_categories(categories):
+    mapped = {}
+    for category in categories:
+        if isinstance(category, str):
+            mapped.update(dict.fromkeys(MANIFEST_CATEGORIES.get(category.strip().lower(), ())))
+    return list(mapped) or ['Network']
 
 
 def is_web_url(uri):
@@ -110,8 +158,12 @@ def install_web_app(metadata, launcher):
         'Exec': ' '.join(map(desktop_argument, arguments)),
         'Icon': str(icon_path),
         'StartupWMClass': app_id,
-        'Categories': 'Network;',
     }.items():
         entry.set_string(group, key, value)
+    entry.set_boolean(group, 'X-LibitinaOS-ForumPWA', True)
+    entry.set_string_list(group, 'Categories', desktop_categories(metadata.get('categories', [])))
+    description = metadata.get('description', '').strip()
+    if description:
+        entry.set_string(group, 'Comment', description)
     entry.save_to_file(str(applications / f'{app_id}.desktop'))
     return name

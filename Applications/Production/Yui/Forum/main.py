@@ -633,6 +633,7 @@ class BrowserApplication(Gtk.Application):
         self.initial_url = initial_url
 
     def do_startup(self):
+        # GDK uses the program name as its Wayland toplevel app ID.
         GLib.set_prgname(self.window_id)
         Gdk.set_program_class(self.window_id)
         Gtk.Application.do_startup(self)

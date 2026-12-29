@@ -30,7 +30,10 @@ gi.require_version("GtkLayerShell", "0.1")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, GtkLayerShell
 
 from trayback import StatusNotifierHost, TRAY_ICON_SIZE, TrayItem
-from app_launch import application_details, launch_application, launch_in_foot
+from app_launch import (
+    application_details, is_forum_web_app, launch_application, launch_in_foot,
+    uninstall_forum_web_app,
+)
 from panel_animation import sliding_stack
 from settings import system_clock_time
 
@@ -177,7 +180,7 @@ def open_animated_panel(window: Gtk.Window) -> None:
 
 
 def attach_application_menu(button: Gtk.Button, parent: Gtk.Window, app, on_open) -> None:
-    """Offer Open and Details actions on an application button."""
+    """Attach the launcher actions available for this application."""
     menu = Gtk.Menu()
     menu.attach_to_widget(button, None)
     open_item = Gtk.MenuItem(label="Open")
@@ -186,6 +189,10 @@ def attach_application_menu(button: Gtk.Button, parent: Gtk.Window, app, on_open
     details_item = Gtk.MenuItem(label="Details")
     details_item.connect("activate", lambda *_: show_application_details(parent, app))
     menu.append(details_item)
+    if is_forum_web_app(app):
+        uninstall_item = Gtk.MenuItem(label="Uninstall")
+        uninstall_item.connect("activate", lambda *_: confirm_forum_uninstall(parent, app))
+        menu.append(uninstall_item)
     menu.show_all()
 
     def button_press(_button, event):
@@ -217,6 +224,31 @@ def _prepare_launcher_dialog(dialog: Gtk.Window, parent: Gtk.Window, namespace: 
     if parent.get_window() is not None:
         monitor = parent.get_display().get_monitor_at_window(parent.get_window())
         GtkLayerShell.set_monitor(dialog, monitor)
+
+
+
+def confirm_forum_uninstall(parent: Gtk.Window, app) -> None:
+    name = app.get_display_name()
+    dialog = Gtk.MessageDialog(
+        transient_for=parent, modal=True, destroy_with_parent=True,
+        message_type=Gtk.MessageType.QUESTION, text=f"Uninstall {name}?",
+    )
+    dialog.format_secondary_text("This removes the web app from your application launcher.")
+    dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+    dialog.add_button("Uninstall", Gtk.ResponseType.ACCEPT)
+    dialog.set_default_response(Gtk.ResponseType.CANCEL)
+    _prepare_launcher_dialog(dialog, parent, "yui-uninstall")
+    try:
+        confirmed = dialog.run() == Gtk.ResponseType.ACCEPT
+    finally:
+        dialog.destroy()
+    if confirmed:
+        try:
+            uninstall_forum_web_app(app)
+        except (GLib.Error, OSError, ValueError, RuntimeError) as exc:
+            show_error_dialog(parent, f"Could not uninstall {name}", str(exc))
+    if parent.get_visible():
+        parent.present()
 
 
 def show_application_details(parent: Gtk.Window, app) -> None:

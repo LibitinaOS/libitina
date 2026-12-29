@@ -270,6 +270,7 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
         self._tiles = self._app_tiles()
         self._layout_tiles(self.MAX_COLUMNS)
         self._options.set_sensitive(bool(self._tiles))
+        self._watch_applications(self._reload_apps)
         header.pack_start(self._options, False, False, 0)
         self.set_focus(self._home)
         self._update_selection(self, self._home)
@@ -287,6 +288,17 @@ class TVLauncher(Gtk.Window, ApplicationCatalog):
         self._running_timer = GLib.timeout_add(250, self._refresh_running_if_visible)
         self._screensaver = ScreenSaver()
         self._lock_watch = LockStateMonitor(self._set_locked)
+
+    def _reload_apps(self):
+        self._desktop_icon_cache.clear()
+        if self.get_focus() in self._tiles:
+            self._home.grab_focus()
+        for tile in self._tiles:
+            tile.destroy()
+        self._tiles = self._app_tiles()
+        columns, self._columns = self._columns, 0
+        self._layout_tiles(columns)
+        self._options.set_sensitive(bool(self._tiles))
 
     def _app_tiles(self):
         tiles = []

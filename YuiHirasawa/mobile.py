@@ -263,6 +263,7 @@ class ApplicationLauncher(Gtk.Window, ApplicationCatalog):
         outer.set_margin_end(layout["safe_inset_right"])
 
         self._apps = self._applications()
+        self._watch_applications(self._reload_apps)
         self._tile_width = None
         self._tile_height = None
         self._grid_shape = None
@@ -337,6 +338,11 @@ class ApplicationLauncher(Gtk.Window, ApplicationCatalog):
             return
         self._grid_shape = shape
         if self._rebuild_source is None:
+            self._rebuild_source = GLib.idle_add(self._rebuild_pages)
+
+    def _reload_apps(self):
+        self._apps = self._applications()
+        if self._grid_shape is not None and self._rebuild_source is None:
             self._rebuild_source = GLib.idle_add(self._rebuild_pages)
 
     def _rebuild_pages(self) -> bool:
@@ -644,6 +650,7 @@ class RunningWindow(Gtk.Window, ApplicationCatalog):
         self._pending_long_presses: set[str] = set()
         self._active_window_menu: Gtk.Menu | None = None
         self._desktop_icon_cache: dict[tuple[str, str], tuple[str, str]] = {}
+        self._watch_applications(self._desktop_icon_cache.clear)
         self._has_running: bool | None = None
         self._on_running_changed = on_running_changed
 
