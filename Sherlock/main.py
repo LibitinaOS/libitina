@@ -258,6 +258,23 @@ def score_result(result, query):
 
     log.debug(f"score_result: result name is {name}, query is {query}, asked to score")
 
+    if result["type"] == "application":
+        log.debug(f"score_result: {name} is an application, so doing app specific checks")
+        keywords = result.get("keywords", "").casefold()
+        description = result.get("description", "").casefold()
+
+        if query in keywords:
+            log.debug(f"score_result: {query} is in {keywords}, returning a 90")
+            return 90
+
+        if query in description:
+            log.debug(f"score_result: {query} is in {description}, returning a 75")
+            return 75
+        
+    if not query in name:
+        log.debug(f"score_result: {query} is not in {name}, instantly a 0")
+        return 0
+    
     if name == query:
         log.debug(f"score_result: {name} matches {query}, returning a full 100")
         return 100
@@ -266,27 +283,15 @@ def score_result(result, query):
         log.debug(f"score_result: {name} starts with {query}, returning a 80")
         return 80
 
-    if query in name:
-        log.debug(f"score_result: {query} is in {name}, returning a 60")
-        return 60
-
     if all(word in name for word in query.split()):
-        log.debug(f"score_result: word from {query} is in {name}, returning a 50")
-        return 50
+        log.debug(f"score_result: word from {query} is in {name}, returning a 70")
+        return 70
+ 
+    if query in name:
+        log.debug(f"score_result: {query} is in {name}, returning a 45")
+        return 45
 
-    if result["type"] == "application":
-        keywords = result.get("keywords", "").casefold()
-        description = result.get("description", "").casefold()
-
-        if query in keywords:
-            log.debug(f"score_result: {query} is in {keywords}, returning a 30")
-            return 30
-
-        if query in description:
-            log.debug(f"score_result: {query} is in {description}, returning a 20")
-            return 20
-
-    log.debug(f"score_result: {query} is not in {name}, returning a 0")
+    log.debug(f"score_result: all checks for q={query} n={name} did not return, returning a 0")
     return 0
 
 
