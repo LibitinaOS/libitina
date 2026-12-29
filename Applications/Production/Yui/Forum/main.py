@@ -31,6 +31,8 @@ gi.require_version('Handy', '1')
 gi.require_version('WebKit2', '4.1')
 from gi.repository import Gtk, Gdk, Gio, GLib, Handy, WebKit2
 
+from webapp import READ_MANIFEST, install_web_app, is_web_url
+
 APP_ID = 'org.libitina.Forum'
 APP_NAME = 'Forum'
 HOME_PAGE = 'https://dansalva.to/'
@@ -80,11 +82,20 @@ class BrowserWindow(Handy.ApplicationWindow):
         self.keyboard_shift = False
         self.keyboard_symbols = False
         self.keyboard_target = 'address'
-        self.set_title(APP_NAME)
+        self.set_title(application.web_app_name or APP_NAME)
+        self.set_wmclass(application.window_id, application.window_id)
         self.set_default_size(1100, 720)
         self.set_size_request(280, 240)
         self.install_css()
         self.create_webview()
+        if application.web_app_name:
+            self.add(self.webview)
+            self.show_all()
+            if self.tv:
+                self.fullscreen()
+            self.webview.load_uri(initial_url)
+            self.webview.grab_focus()
+            return
         self.build_interface()
         self.connect('key-press-event', self.on_key_press)
         if self.tv:
@@ -129,7 +140,11 @@ class BrowserWindow(Handy.ApplicationWindow):
         self.webview.get_settings().set_property('enable-developer-extras', not self.tv)
         if self.tv:
             self.webview.set_zoom_level(1.0)
-        for signal, callback in [('notify::uri', self.on_uri_changed), ('notify::title', self.on_title_changed), ('notify::estimated-load-progress', self.on_progress_changed), ('load-changed', self.on_load_changed), ('load-failed', self.on_load_failed), ('decide-policy', self.on_decide_policy), ('create', self.on_create_webview)]:
+        self.webview.connect('decide-policy', self.on_decide_policy)
+        self.webview.connect('create', self.on_create_webview)
+        if self.get_application().web_app_name:
+            return
+        for signal, callback in [('notify::uri', self.on_uri_changed), ('notify::title', self.on_title_changed), ('notify::estimated-load-progress', self.on_progress_changed), ('load-changed', self.on_load_changed), ('load-failed', self.on_load_failed)]:
             self.webview.connect(signal, callback)
 
     def make_button(self, icon, tooltip, callback):
@@ -192,12 +207,40 @@ class BrowserWindow(Handy.ApplicationWindow):
 
     def build_menu(self):
         menu = Gtk.Menu()
-        for label, callback in [('Home', lambda *_: self.navigate(HOME_PAGE)), ('Reload', lambda *_: self.webview.reload()), ('Zoom in', lambda *_: self.change_zoom(.1)), ('Zoom out', lambda *_: self.change_zoom(-.1)), ('Reset zoom', lambda *_: self.reset_zoom()), ('Fullscreen', lambda *_: self.toggle_fullscreen()), ('Quit', lambda *_: self.get_application().quit())]:
+        for label, callback in [('Home', lambda *_: self.navigate(HOME_PAGE)), ('Reload', lambda *_: self.webview.reload()), ('Zoom in', lambda *_: self.change_zoom(.1)), ('Zoom out', lambda *_: self.change_zoom(-.1)), ('Reset zoom', lambda *_: self.reset_zoom()), ('Fullscreen', lambda *_: self.toggle_fullscreen()), ('Install as app', self.on_install_web_app), ('Quit', lambda *_: self.get_application().quit())]:
             item = Gtk.MenuItem(label=label)
             item.connect('activate', callback)
             menu.append(item)
+            if callback == self.on_install_web_app:
+                self.install_item = item
         menu.show_all()
         self.menu_button.set_popup(menu)
+
+    def on_install_web_app(self, *_):
+        uri = self.webview.get_uri()
+        self.install_item.set_sensitive(False)
+
+        def finished(webview, result, *_):
+            self.update_navigation()
+            try:
+                metadata = json.loads(webview.call_async_javascript_function_finish(result).to_string())
+                if uri != webview.get_uri():
+                    return
+                name = install_web_app(metadata, Path(__file__).resolve().with_name('launch.sh'))
+                self.show_install_message(Gtk.MessageType.INFO, f'Installed {name}')
+            except (GLib.Error, OSError, ValueError) as error:
+                self.show_install_message(Gtk.MessageType.ERROR, 'Could not install this web app', str(error))
+
+        self.webview.call_async_javascript_function(
+            READ_MANIFEST, -1, None, APP_ID, None, None, finished, None)
+
+    def show_install_message(self, message_type, message, detail=None):
+        dialog = Gtk.MessageDialog(transient_for=self, modal=True, destroy_with_parent=True,
+                                   message_type=message_type, buttons=Gtk.ButtonsType.OK, text=message)
+        if detail:
+            dialog.format_secondary_text(detail)
+        dialog.connect('response', lambda widget, *_: widget.destroy())
+        dialog.show()
 
     def on_resize(self, widget, allocation):
         if self.tv or not hasattr(self, 'mobile_toolbar'):
@@ -264,6 +307,7 @@ class BrowserWindow(Handy.ApplicationWindow):
         return False
 
     def update_navigation(self):
+        self.install_item.set_sensitive(not self.loading and is_web_url(self.webview.get_uri()))
         for button in (self.back_button, self.mobile_back):
             button.set_sensitive(self.webview.can_go_back())
         for button in (self.forward_button, self.mobile_forward):
@@ -580,14 +624,17 @@ class BrowserWindow(Handy.ApplicationWindow):
         return True
 
 class BrowserApplication(Gtk.Application):
-    def __init__(self, tv=False, initial_url=None):
-        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.NON_UNIQUE)
+    def __init__(self, tv=False, initial_url=None, web_app_name=None, window_id=APP_ID):
+        super().__init__(application_id=window_id if Gio.Application.id_is_valid(window_id) else None,
+                         flags=Gio.ApplicationFlags.NON_UNIQUE)
+        self.web_app_name = web_app_name
+        self.window_id = window_id
         self.tv = tv
         self.initial_url = initial_url
 
     def do_startup(self):
-        GLib.set_prgname(APP_ID)
-        Gdk.set_program_class(APP_ID)
+        GLib.set_prgname(self.window_id)
+        Gdk.set_program_class(self.window_id)
         Gtk.Application.do_startup(self)
         Handy.init()
 
@@ -601,9 +648,20 @@ def main():
     parser = argparse.ArgumentParser(description='Adaptive GTK 3 web browser')
     parser.add_argument('--tv', action='store_true', help='Enable fullscreen television interface')
     parser.add_argument('url', nargs='?', help='Initial URL or search query')
+    parser.add_argument('--application-name', help='Standalone web app window title')
+    parser.add_argument('--application-url', help='Standalone web app start URL')
+    parser.add_argument('--application-id', help='Standalone web app window manager ID')
     args = parser.parse_args()
+    app_options = (args.application_name, args.application_url, args.application_id)
+    if any(option is not None for option in app_options):
+        if not all(option and option.strip() for option in app_options):
+            parser.error('--application-name, --application-url and --application-id are required together')
+        if args.url is not None or not is_web_url(args.application_url):
+            parser.error('standalone web apps require an HTTP(S) --application-url and no positional URL')
     tv = args.tv or os.environ.get('YUI_INTERFACE') == 'tv'
-    return BrowserApplication(tv=tv, initial_url=args.url).run([])
+    return BrowserApplication(tv=tv, initial_url=args.application_url or args.url,
+                              web_app_name=args.application_name,
+                              window_id=args.application_id or APP_ID).run([])
 
 if __name__ == '__main__':
     raise SystemExit(main())

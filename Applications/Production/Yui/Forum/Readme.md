@@ -28,3 +28,22 @@ The launcher also accepts an optional initial URL or search query.
 
 With the [Raspberry Pi HDMI-CEC service](../../../../Control/CEC/README.md),
 the blue and red remote buttons send F1 and F2 respectively.
+
+## Install a web app
+
+Open the site in Forum and choose **Install as app** from the browser menu.
+Forum reads the site's linked web app manifest, or tries `/manifest.json` if
+the page doesn't link one. It adds the app to your application launcher using
+the manifest's name and start URL, and saves its icon in your user icon
+directory. If Forum can't load a manifest icon, it uses the system browser
+icon. Installing the same manifest ID again updates its launcher entry.
+
+The launcher opens a separate Forum instance without the browser toolbar.
+You can also start one directly.
+
+```sh
+Applications/Production/Yui/Forum/launch.sh \
+  --application-name "Example" \
+  --application-url https://example.org/ \
+  --application-id org.example.WebApp
+```
