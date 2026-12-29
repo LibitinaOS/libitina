@@ -17,6 +17,7 @@
 
 """Desktop shell layout and interactions."""
 
+from fnmatch import fnmatchcase
 import getpass
 import os
 from pathlib import Path
@@ -309,6 +310,25 @@ class UnifiedLauncher(SearchPane, ApplicationCatalog):
     WIDTH = 580
     HEIGHT = 610
     FREQUENT_LIMIT = 5
+    OTHER_APP_PATTERNS = (
+        "bssh.desktop",
+        "bvnc.desktop",
+        "avahi-discover.desktop",
+        "cmake-gui.desktop",
+        "footclient.desktop",
+        "foot-server.desktop",
+        "lstopo.desktop",
+        "htop.desktop",
+        "dev.noctalia.Noctalia.desktop",
+        "jconsole-java*-openjdk.desktop",
+        "jshell-java*-openjdk.desktop",
+        "qv4l2.desktop",
+        "qvidcap.desktop",
+        "vkcube.desktop",
+        "vkcubepp.desktop",
+        "scrcpy-console.desktop",
+        "vim.desktop",
+    )
 
     def __init__(self, sherlock_enabled):
         self._sherlock_enabled = sherlock_enabled
@@ -342,10 +362,17 @@ class UnifiedLauncher(SearchPane, ApplicationCatalog):
 
     def open(self):
         self._apps = self._applications()
+        all_apps, other_apps = [], []
+        for app in self._apps:
+            app_id = app.get_id() or ""
+            if any(fnmatchcase(app_id, pattern) for pattern in self.OTHER_APP_PATTERNS):
+                other_apps.append(app)
+            else:
+                all_apps.append(app)
         config = load_config()
         grid = config["launcher_layout"] == "grid"
         counts = launch_counts() if config["launcher_track_usage"] else {}
-        frequent = sorted((app for app in self._apps if counts.get(app.get_id(), 0) > 0),
+        frequent = sorted((app for app in all_apps if counts.get(app.get_id(), 0) > 0),
                           key=lambda app: -counts[app.get_id()])[:self.FREQUENT_LIMIT]
 
         previous = self._browse_scroller.get_child()
@@ -354,7 +381,12 @@ class UnifiedLauncher(SearchPane, ApplicationCatalog):
         sections = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         if frequent:
             self._add_section(sections, tr("Frequently used"), frequent, grid)
-        self._add_section(sections, tr("All apps"), self._apps, grid)
+        self._add_section(sections, tr("All apps"), all_apps, grid)
+        if other_apps:
+            other_section = Gtk.Expander(label=tr("Other apps"), expanded=False)
+            other_section.get_label_widget().get_style_context().add_class("launcher-section")
+            other_section.add(self._app_items(other_apps, grid))
+            sections.pack_start(other_section, False, False, 0)
         self._browse_scroller.add(sections)
         self._browse_scroller.get_child().show_all()
         # Reveal the results scroller's children even though this pane controls its visibility.
@@ -366,6 +398,9 @@ class UnifiedLauncher(SearchPane, ApplicationCatalog):
         heading = Gtk.Label(label=title, xalign=0)
         heading.get_style_context().add_class("launcher-section")
         sections.pack_start(heading, False, False, 0)
+        sections.pack_start(self._app_items(apps, grid), False, False, 0)
+
+    def _app_items(self, apps, grid):
         if grid:
             items = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
                                 min_children_per_line=5, max_children_per_line=5,
@@ -375,7 +410,7 @@ class UnifiedLauncher(SearchPane, ApplicationCatalog):
             items.get_style_context().add_class("application-list")
         for app in apps:
             items.add(self._app_button(app, grid))
-        sections.pack_start(items, False, False, 0)
+        return items
 
     def _app_button(self, app, grid=False):
         button = Gtk.Button()
