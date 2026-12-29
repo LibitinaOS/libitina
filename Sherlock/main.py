@@ -259,15 +259,19 @@ def score_result(result, query):
     log.debug(f"score_result: result name is {name}, query is {query}, asked to score")
 
     if name == query:
+        log.debug(f"score_result: {name} matches {query}, returning a full 100")
         return 100
 
     if name.startswith(query):
+        log.debug(f"score_result: {name} starts with {query}, returning a 80")
         return 80
 
     if query in name:
+        log.debug(f"score_result: {query} is in {name}, returning a 60")
         return 60
 
     if all(word in name for word in query.split()):
+        log.debug(f"score_result: word from {query} is in {name}, returning a 50")
         return 50
 
     if result["type"] == "application":
@@ -275,9 +279,11 @@ def score_result(result, query):
         description = result.get("description", "").casefold()
 
         if query in keywords:
+            log.debug(f"score_result: {query} is in {keywords}, returning a 30")
             return 30
 
         if query in description:
+            log.debug(f"score_result: {query} is in {description}, returning a 20")
             return 20
 
     return 0
