@@ -5,7 +5,6 @@ use smithay::{
     input::pointer::Focus,
     utils::{Logical, Rectangle, SERIAL_COUNTER},
     wayland::{
-        compositor::with_states,
         selection::{
             SelectionTarget,
             data_device::{
@@ -29,8 +28,8 @@ use tracing::{error, trace};
 use crate::{dreemurrState, focus::KeyboardFocusTarget, state::Backend};
 
 use super::{
-    FullscreenSurface, PointerMoveSurfaceGrab, PointerResizeSurfaceGrab, ResizeData, ResizeState,
-    SurfaceData, TouchMoveSurfaceGrab, WindowElement, place_new_window,
+    FullscreenSurface, PointerMoveSurfaceGrab,
+    TouchMoveSurfaceGrab, WindowElement, place_new_window,
 };
 
 #[derive(Debug, Default)]
@@ -220,45 +219,20 @@ impl<BackendData: Backend> XwmHandler for dreemurrState<BackendData> {
     }
 
     fn resize_request(&mut self, _xwm: XwmId, window: X11Surface, _button: u32, edges: X11ResizeEdge) {
-        // luckily dreemurr only supports one seat anyway...
-        let start_data = self.pointer.grab_start_data().unwrap();
+        use crate::focus::PointerFocusTarget;
 
-        let Some(element) = self
-            .space
-            .elements()
-            .find(|e| matches!(e.0.x11_surface(), Some(w) if w == &window))
-        else {
+        let Some(serial) = self.pointer.with_grab(|serial, grab| {
+            matches!(&grab.start_data().focus, Some((PointerFocusTarget::X11Surface(focus), _))
+                if focus == &window).then_some(serial)
+        }).flatten() else {
             return;
         };
-
-        let geometry = element.0.geometry();
-        let loc = self.space.element_location(element).unwrap();
-        let (initial_window_location, initial_window_size) = (loc, geometry.size);
-
-        with_states(&element.wl_surface().unwrap(), move |states| {
-            states
-                .data_map
-                .get::<RefCell<SurfaceData>>()
-                .unwrap()
-                .borrow_mut()
-                .resize_state = ResizeState::Resizing(ResizeData {
-                edges: edges.into(),
-                initial_window_location,
-                initial_window_size,
-            });
-        });
-
-        let grab = PointerResizeSurfaceGrab {
-            start_data,
-            window: element.clone(),
-            edges: edges.into(),
-            initial_window_location,
-            initial_window_size,
-            last_window_size: initial_window_size,
-        };
-
-        let pointer = self.pointer.clone();
-        pointer.set_grab(self, grab, SERIAL_COUNTER.next_serial(), Focus::Clear);
+        let element = self.space.elements()
+            .find(|element| element.0.x11_surface() == Some(&window))
+            .cloned();
+        if let Some(element) = element {
+            self.start_pointer_resize(element, &self.seat.clone(), serial, edges.into());
+        }
     }
 
     fn move_request(&mut self, _xwm: XwmId, window: X11Surface, _button: u32) {

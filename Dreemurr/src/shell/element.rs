@@ -17,7 +17,7 @@ use smithay::{
     input::{
         Seat,
         pointer::{
-            AxisFrame, ButtonEvent, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
+            AxisFrame, ButtonEvent, CursorImageStatus, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
             GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
             GestureSwipeUpdateEvent, MotionEvent, PointerTarget, RelativeMotionEvent,
         },
@@ -37,6 +37,7 @@ use smithay::{
 use super::{
     corners::{CornerHistory, RoundedElement, RoundedRect},
     ssd::HEADER_BAR_HEIGHT,
+    ResizeEdge,
 };
 use crate::{dreemurrState, focus::PointerFocusTarget, state::Backend};
 
@@ -44,7 +45,7 @@ use crate::{dreemurrState, focus::PointerFocusTarget, state::Backend};
 pub struct WindowElement(pub Window);
 
 impl WindowElement {
-    fn round_corners(&self) -> bool {
+    pub(super) fn round_corners(&self) -> bool {
         use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State;
 
         match self.0.underlying_surface() {
@@ -77,14 +78,28 @@ impl WindowElement {
             return Some((PointerFocusTarget::WlSurface(surface), loc + offset));
         }
         let bounds = SpaceElement::geometry(self);
-        if self.round_corners() && !RoundedRect::contains(bounds, location) {
+        if window_type.contains(WindowSurfaceType::TOPLEVEL) {
+            let edges = Self::resize_border(bounds, location);
+            // Leave client-side grip areas to clients that supply an outer frame.
+            if !edges.is_empty() && (decorated || self.0.bbox() == self.0.geometry()) {
+                let edges = edges & self.resizable_edges();
+                if !edges.is_empty() {
+                    return Some((PointerFocusTarget::SSD(SSD(self.clone(), edges)), bounds.loc));
+                }
+            }
+        }
+        // Client-side decorations can place their invisible resize grips outside the XDG geometry.
+        if bounds.to_f64().contains(location)
+            && !RoundedRect::contains(bounds, location)
+            && self.round_corners()
+        {
             return None;
         }
         if decorated && window_type.contains(WindowSurfaceType::TOPLEVEL)
             && Rectangle::new(bounds.loc, (bounds.size.w, HEADER_BAR_HEIGHT).into())
                 .to_f64().contains(location)
         {
-            return Some((PointerFocusTarget::SSD(SSD(self.clone())), bounds.loc));
+            return Some((PointerFocusTarget::SSD(SSD(self.clone(), ResizeEdge::NONE)), bounds.loc));
         }
 
         let surface_under = self.0.surface_under(client_location, window_type - WindowSurfaceType::POPUP);
@@ -98,6 +113,30 @@ impl WindowElement {
             }
         }?;
         Some((under, loc + offset))
+    }
+
+    fn resize_border(bounds: Rectangle<i32, Logical>, point: Point<f64, Logical>) -> ResizeEdge {
+        const BORDER: f64 = 5.0;
+        if !bounds.to_f64().contains(point) {
+            return ResizeEdge::NONE;
+        }
+        let local = point - bounds.loc.to_f64();
+        let size = bounds.size.to_f64();
+        let horizontal = if local.x < BORDER.min(size.w / 2.0) {
+            ResizeEdge::LEFT
+        } else if size.w - local.x <= BORDER.min(size.w / 2.0) {
+            ResizeEdge::RIGHT
+        } else {
+            ResizeEdge::NONE
+        };
+        let vertical = if local.y < BORDER.min(size.h / 2.0) {
+            ResizeEdge::TOP
+        } else if size.h - local.y <= BORDER.min(size.h / 2.0) {
+            ResizeEdge::BOTTOM
+        } else {
+            ResizeEdge::NONE
+        };
+        horizontal | vertical
     }
 
     pub fn with_surfaces<F>(&self, processor: F)
@@ -179,7 +218,7 @@ impl IsAlive for WindowElement {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct SSD(WindowElement);
+pub struct SSD(WindowElement, ResizeEdge);
 
 impl IsAlive for SSD {
     #[inline]
@@ -199,9 +238,13 @@ impl<BackendData: Backend> PointerTarget<dreemurrState<BackendData>> for SSD {
     fn enter(
         &self,
         _seat: &Seat<dreemurrState<BackendData>>,
-        _data: &mut dreemurrState<BackendData>,
+        data: &mut dreemurrState<BackendData>,
         event: &MotionEvent,
     ) {
+        if !self.1.is_empty() {
+            data.cursor_status = CursorImageStatus::Named(self.1.cursor());
+            return;
+        }
         let mut state = self.0.decoration_state();
         if state.is_ssd {
             state.header_bar.pointer_enter(event.location);
@@ -210,9 +253,13 @@ impl<BackendData: Backend> PointerTarget<dreemurrState<BackendData>> for SSD {
     fn motion(
         &self,
         _seat: &Seat<dreemurrState<BackendData>>,
-        _data: &mut dreemurrState<BackendData>,
+        data: &mut dreemurrState<BackendData>,
         event: &MotionEvent,
     ) {
+        if !self.1.is_empty() {
+            data.cursor_status = CursorImageStatus::Named(self.1.cursor());
+            return;
+        }
         let mut state = self.0.decoration_state();
         if state.is_ssd {
             state.header_bar.pointer_enter(event.location);
@@ -233,6 +280,14 @@ impl<BackendData: Backend> PointerTarget<dreemurrState<BackendData>> for SSD {
     ) {
         const BTN_LEFT: u32 = 0x110;
         if event.button == BTN_LEFT && event.state == ButtonState::Pressed {
+            if !self.1.is_empty() {
+                let window = self.0.clone();
+                let edges = self.1;
+                let seat = seat.clone();
+                let serial = event.serial;
+                data.handle.insert_idle(move |data| data.start_pointer_resize(window, &seat, serial, edges));
+                return;
+            }
             let state = self.0.decoration_state();
             if state.is_ssd {
                 state.header_bar.clicked(seat, data, &self.0, event.serial);
@@ -250,10 +305,14 @@ impl<BackendData: Backend> PointerTarget<dreemurrState<BackendData>> for SSD {
     fn leave(
         &self,
         _seat: &Seat<dreemurrState<BackendData>>,
-        _data: &mut dreemurrState<BackendData>,
+        data: &mut dreemurrState<BackendData>,
         _serial: Serial,
         _time: InputTime,
     ) {
+        if !self.1.is_empty() {
+            data.cursor_status = CursorImageStatus::default_named();
+            return;
+        }
         let mut state = self.0.decoration_state();
         if state.is_ssd {
             state.header_bar.pointer_leave();
@@ -324,8 +383,16 @@ impl<BackendData: Backend> TouchTarget<dreemurrState<BackendData>> for SSD {
         data: &mut dreemurrState<BackendData>,
         event: &smithay::input::touch::DownEvent,
     ) {
+        if !self.1.is_empty() {
+            let window = self.0.clone();
+            let edges = self.1;
+            let seat = seat.clone();
+            let serial = event.serial;
+            data.handle.insert_idle(move |data| data.start_touch_resize(window, &seat, serial, edges));
+            return;
+        }
         let mut state = self.0.decoration_state();
-        if state.is_ssd {
+        if state.is_ssd && self.1.is_empty() {
             state.header_bar.pointer_enter(event.location);
             state.header_bar.touch_down(seat, data, &self.0, event.serial);
         }
@@ -338,7 +405,7 @@ impl<BackendData: Backend> TouchTarget<dreemurrState<BackendData>> for SSD {
         _event: &smithay::input::touch::UpEvent,
     ) {
         let state = self.0.decoration_state();
-        if state.is_ssd {
+        if state.is_ssd && self.1.is_empty() {
             state.header_bar.touch_up(seat, data, &self.0);
         }
     }
@@ -350,7 +417,7 @@ impl<BackendData: Backend> TouchTarget<dreemurrState<BackendData>> for SSD {
         event: &smithay::input::touch::MotionEvent,
     ) {
         let mut state = self.0.decoration_state();
-        if state.is_ssd {
+        if state.is_ssd && self.1.is_empty() {
             state.header_bar.pointer_enter(event.location);
         }
     }
@@ -416,7 +483,7 @@ impl<BackendData: Backend> TabletToolTarget<dreemurrState<BackendData>> for SSD 
         _tool_descriptor: &smithay::backend::input::TabletToolDescriptor,
     ) {
         let mut state = self.0.decoration_state();
-        if state.is_ssd {
+        if state.is_ssd && self.1.is_empty() {
             state.header_bar.pointer_leave();
         }
     }
@@ -429,7 +496,7 @@ impl<BackendData: Backend> TabletToolTarget<dreemurrState<BackendData>> for SSD 
         event: &smithay::input::tablet::tool::DownEvent,
     ) {
         let state = self.0.decoration_state();
-        if state.is_ssd {
+        if state.is_ssd && self.1.is_empty() {
             state.header_bar.touch_down(seat, data, &self.0, event.serial);
         }
     }
@@ -442,7 +509,7 @@ impl<BackendData: Backend> TabletToolTarget<dreemurrState<BackendData>> for SSD 
         _event: &smithay::input::tablet::tool::UpEvent,
     ) {
         let state = self.0.decoration_state();
-        if state.is_ssd {
+        if state.is_ssd && self.1.is_empty() {
             state.header_bar.touch_up(seat, data, &self.0);
         }
     }
@@ -455,7 +522,7 @@ impl<BackendData: Backend> TabletToolTarget<dreemurrState<BackendData>> for SSD 
         event: &smithay::input::tablet::tool::MotionEvent,
     ) {
         let mut state = self.0.decoration_state();
-        if state.is_ssd {
+        if state.is_ssd && self.1.is_empty() {
             state.header_bar.pointer_enter(event.location);
         }
     }
@@ -468,7 +535,7 @@ impl<BackendData: Backend> TabletToolTarget<dreemurrState<BackendData>> for SSD 
         event: &smithay::input::tablet::tool::ButtonEvent,
     ) {
         let state = self.0.decoration_state();
-        if state.is_ssd {
+        if state.is_ssd && self.1.is_empty() {
             state.header_bar.clicked(seat, data, &self.0, event.serial);
         }
     }

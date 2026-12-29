@@ -212,6 +212,7 @@ pub fn run_winit() {
     info!("Initialization completed, starting the main loop.");
 
     let mut pointer_element = PointerElement::default();
+    let mut cursor_icon = None;
 
     event_loop.handle().insert_source(winit, |event, _, state| match event {
         WinitEvent::Resized { size, .. } if !size.is_empty() => {
@@ -399,6 +400,12 @@ pub fn run_winit() {
                         );
                     }
 
+                    if let CursorImageStatus::Named(icon) = state.cursor_status
+                        && cursor_icon != Some(icon)
+                    {
+                        backend.window().set_cursor(icon.into());
+                        cursor_icon = Some(icon);
+                    }
                     backend.window().set_cursor_visible(cursor_visible);
 
                     let states = render_output_result.states;

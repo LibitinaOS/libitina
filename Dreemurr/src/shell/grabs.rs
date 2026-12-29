@@ -4,12 +4,13 @@ use smithay::{
     desktop::WindowSurface,
     input::{
         pointer::{
-            AxisFrame, ButtonEvent, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
+            AxisFrame, ButtonEvent, CursorIcon, CursorImageStatus, Focus, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
             GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
             GestureSwipeUpdateEvent, GrabStartData as PointerGrabStartData, MotionEvent, PointerGrab,
             PointerInnerHandle, RelativeMotionEvent,
         },
         touch::{GrabStartData as TouchGrabStartData, TouchGrab},
+        Seat,
     },
     reexports::wayland_protocols::xdg::shell::server::xdg_toplevel,
     utils::{IsAlive, Logical, Point, Serial, Size},
@@ -25,6 +26,81 @@ use crate::{
 };
 
 impl<B: Backend> dreemurrState<B> {
+    fn begin_resize(&mut self, window: &WindowElement, edges: ResizeEdge) -> Option<ResizeData> {
+        let edges = edges & window.resizable_edges();
+        if edges.is_empty() {
+            return None;
+        }
+        let resize = ResizeData {
+            edges,
+            initial_window_location: self.space.element_location(window)?,
+            initial_window_size: window.0.geometry().size,
+        };
+        let surface = window.wl_surface()?;
+        with_states(&surface, |states| {
+            states.data_map.insert_if_missing(|| RefCell::new(SurfaceData::default()));
+            states.data_map.get::<RefCell<SurfaceData>>().unwrap().borrow_mut().resize_state =
+                ResizeState::Resizing(resize);
+        });
+        if let Some(toplevel) = window.0.toplevel() {
+            toplevel.with_pending_state(|state| {
+                state.states.set(xdg_toplevel::State::Resizing);
+            });
+            toplevel.send_pending_configure();
+        }
+        Some(resize)
+    }
+
+    pub(super) fn start_pointer_resize(
+        &mut self, window: WindowElement, seat: &Seat<Self>, serial: Serial, edges: ResizeEdge,
+    ) {
+        let Some(pointer) = seat.get_pointer().filter(|pointer| pointer.has_grab(serial)) else {
+            return;
+        };
+        let Some(start_data) = pointer.grab_start_data() else {
+            return;
+        };
+        let Some(resize) = self.begin_resize(&window, edges) else {
+            return;
+        };
+        let from_border = matches!(start_data.focus, Some((PointerFocusTarget::SSD(_), _)));
+        let grab = PointerResizeSurfaceGrab {
+            start_data,
+            window,
+            edges: resize.edges,
+            initial_window_location: resize.initial_window_location,
+            initial_window_size: resize.initial_window_size,
+            last_window_size: resize.initial_window_size,
+        };
+        pointer.set_grab(self, grab, serial, Focus::Clear);
+        if from_border {
+            self.cursor_status = CursorImageStatus::Named(resize.edges.cursor());
+        }
+    }
+
+    pub(super) fn start_touch_resize(
+        &mut self, window: WindowElement, seat: &Seat<Self>, serial: Serial, edges: ResizeEdge,
+    ) {
+        let Some(touch) = seat.get_touch().filter(|touch| touch.has_grab(serial)) else {
+            return;
+        };
+        let Some(start_data) = touch.grab_start_data() else {
+            return;
+        };
+        let Some(resize) = self.begin_resize(&window, edges) else {
+            return;
+        };
+        let grab = TouchResizeSurfaceGrab {
+            start_data,
+            window,
+            edges: resize.edges,
+            initial_window_location: resize.initial_window_location,
+            initial_window_size: resize.initial_window_size,
+            last_window_size: resize.initial_window_size,
+        };
+        touch.set_grab(self, grab, serial);
+    }
+
     fn queue_move(&mut self, window: &WindowElement, location: Point<i32, Logical>) {
         if let Some((_, pending)) = self.pending_moves.iter_mut().find(|(candidate, _)| candidate == window) {
             *pending = location;
@@ -352,6 +428,54 @@ bitflags::bitflags! {
     }
 }
 
+impl ResizeEdge {
+    pub(super) fn cursor(self) -> CursorIcon {
+        match self {
+            Self::TOP => CursorIcon::NResize,
+            Self::BOTTOM => CursorIcon::SResize,
+            Self::LEFT => CursorIcon::WResize,
+            Self::RIGHT => CursorIcon::EResize,
+            Self::TOP_LEFT => CursorIcon::NwResize,
+            Self::TOP_RIGHT => CursorIcon::NeResize,
+            Self::BOTTOM_LEFT => CursorIcon::SwResize,
+            Self::BOTTOM_RIGHT => CursorIcon::SeResize,
+            _ => CursorIcon::Default,
+        }
+    }
+}
+
+impl WindowElement {
+    fn resize_limits(&self) -> (Size<i32, Logical>, Size<i32, Logical>) {
+        match self.0.underlying_surface() {
+            WindowSurface::Wayland(surface) => with_states(surface.wl_surface(), |states| {
+                let mut cache = states.cached_state.get::<SurfaceCachedState>();
+                let current = cache.current();
+                (current.min_size, current.max_size)
+            }),
+            #[cfg(feature = "xwayland")]
+            WindowSurface::X11(surface) => (
+                surface.min_size().unwrap_or_default(),
+                surface.max_size().unwrap_or_default(),
+            ),
+        }
+    }
+
+    pub(super) fn resizable_edges(&self) -> ResizeEdge {
+        if !self.round_corners() {
+            return ResizeEdge::NONE;
+        }
+        let (min, max) = self.resize_limits();
+        let mut edges = ResizeEdge::all();
+        if max.w > 0 && max.w <= min.w {
+            edges.remove(ResizeEdge::LEFT | ResizeEdge::RIGHT);
+        }
+        if max.h > 0 && max.h <= min.h {
+            edges.remove(ResizeEdge::TOP | ResizeEdge::BOTTOM);
+        }
+        edges
+    }
+}
+
 impl From<xdg_toplevel::ResizeEdge> for ResizeEdge {
     #[inline]
     fn from(x: xdg_toplevel::ResizeEdge) -> Self {
@@ -458,15 +582,7 @@ impl<BackendData: Backend> PointerGrab<dreemurrState<BackendData>> for PointerRe
             new_window_height = (self.initial_window_size.h as f64 + dy).round() as i32;
         }
 
-        let (min_size, max_size) = if let Some(surface) = self.window.wl_surface() {
-            with_states(&surface, |states| {
-                let mut guard = states.cached_state.get::<SurfaceCachedState>();
-                let data = guard.current();
-                (data.min_size, data.max_size)
-            })
-        } else {
-            ((0, 0).into(), (0, 0).into())
-        };
+        let (min_size, max_size) = self.window.resize_limits();
 
         let min_width = min_size.w.max(1);
         let min_height = min_size.h.max(1);
@@ -666,6 +782,9 @@ impl<BackendData: Backend> PointerGrab<dreemurrState<BackendData>> for PointerRe
 
     fn unset(&mut self, data: &mut dreemurrState<BackendData>) {
         data.discard_pending_resize(&self.window);
+        if matches!(self.start_data.focus, Some((PointerFocusTarget::SSD(_), _))) {
+            data.cursor_status = CursorImageStatus::default_named();
+        }
     }
 }
 
@@ -812,15 +931,7 @@ impl<BackendData: Backend> TouchGrab<dreemurrState<BackendData>> for TouchResize
             new_window_height = (self.initial_window_size.h as f64 + dy).round() as i32;
         }
 
-        let (min_size, max_size) = if let Some(surface) = self.window.wl_surface() {
-            with_states(&surface, |states| {
-                let mut guard = states.cached_state.get::<SurfaceCachedState>();
-                let data = guard.current();
-                (data.min_size, data.max_size)
-            })
-        } else {
-            ((0, 0).into(), (0, 0).into())
-        };
+        let (min_size, max_size) = self.window.resize_limits();
 
         let min_width = min_size.w.max(1);
         let min_height = min_size.h.max(1);

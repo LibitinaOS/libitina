@@ -28,12 +28,12 @@ use tracing::{trace, warn};
 
 use crate::{
     focus::KeyboardFocusTarget,
-    shell::{TouchMoveSurfaceGrab, TouchResizeSurfaceGrab},
+    shell::TouchMoveSurfaceGrab,
     state::{dreemurrState, Backend},
 };
 
 use super::{
-    FullscreenSurface, PointerMoveSurfaceGrab, PointerResizeSurfaceGrab, ResizeData, ResizeEdge, ResizeState,
+    FullscreenSurface, PointerMoveSurfaceGrab, ResizeEdge, ResizeState,
     SurfaceData, WindowElement, fullscreen_output_geometry, place_new_window,
 };
 
@@ -93,129 +93,24 @@ impl<BackendData: Backend> XdgShellHandler for dreemurrState<BackendData> {
         let Some(seat) = Seat::<Self>::from_resource(&seat) else {
             return;
         };
-        if edges == xdg_toplevel::ResizeEdge::None {
-            return;
-        }
-
-        if let Some(touch) = seat.get_touch()
-            && touch.has_grab(serial)
-        {
-            let start_data = touch.grab_start_data().unwrap();
-            tracing::info!(?start_data);
-
-            // If the client disconnects after requesting a move
-            // we can just ignore the request
-            let Some(window) = self.window_for_surface(surface.wl_surface()) else {
-                tracing::info!("no window");
-                return;
-            };
-
-            // If the focus was for a different surface, ignore the request.
-            if start_data.focus.is_none()
-                || !start_data
-                    .focus
-                    .as_ref()
-                    .unwrap()
-                    .0
-                    .same_client_as(&surface.wl_surface().id())
-            {
-                tracing::info!("different surface");
-                return;
-            }
-            let geometry = window.0.geometry();
-            let loc = self.space.element_location(&window).unwrap();
-            let (initial_window_location, initial_window_size) = (loc, geometry.size);
-
-            with_states(surface.wl_surface(), move |states| {
-                states
-                    .data_map
-                    .get::<RefCell<SurfaceData>>()
-                    .unwrap()
-                    .borrow_mut()
-                    .resize_state = ResizeState::Resizing(ResizeData {
-                    edges: edges.into(),
-                    initial_window_location,
-                    initial_window_size,
-                });
-            });
-
-            surface.with_pending_state(|state| {
-                state.states.set(xdg_toplevel::State::Resizing);
-            });
-            surface.send_pending_configure();
-
-            let grab = TouchResizeSurfaceGrab {
-                start_data,
-                window,
-                edges: edges.into(),
-                initial_window_location,
-                initial_window_size,
-                last_window_size: initial_window_size,
-            };
-
-            touch.set_grab(self, grab, serial);
-            return;
-        }
-
-        let Some(pointer) = seat.get_pointer() else {
-            return;
-        };
-
-        // Check that this surface has a click grab.
-        if !pointer.has_grab(serial) {
-            return;
-        }
-
-        let start_data = pointer.grab_start_data().unwrap();
-
         let Some(window) = self.window_for_surface(surface.wl_surface()) else {
             return;
         };
-
-        // If the focus was for a different surface, ignore the request.
-        if start_data.focus.is_none()
-            || !start_data
-                .focus
-                .as_ref()
-                .unwrap()
-                .0
-                .same_client_as(&surface.wl_surface().id())
-        {
+        let surface_id = surface.wl_surface().id();
+        if let Some(touch) = seat.get_touch().filter(|touch| touch.has_grab(serial)) {
+            if touch.grab_start_data().and_then(|data| data.focus)
+                .is_some_and(|(focus, _)| focus.same_client_as(&surface_id))
+            {
+                self.start_touch_resize(window, &seat, serial, edges.into());
+            }
             return;
         }
-
-        let geometry = window.0.geometry();
-        let loc = self.space.element_location(&window).unwrap();
-        let (initial_window_location, initial_window_size) = (loc, geometry.size);
-
-        with_states(surface.wl_surface(), move |states| {
-            states
-                .data_map
-                .get::<RefCell<SurfaceData>>()
-                .unwrap()
-                .borrow_mut()
-                .resize_state = ResizeState::Resizing(ResizeData {
-                edges: edges.into(),
-                initial_window_location,
-                initial_window_size,
-            });
-        });
-
-        surface.with_pending_state(|state| {
-            state.states.set(xdg_toplevel::State::Resizing);
-        });
-        surface.send_pending_configure();
-
-        let grab = PointerResizeSurfaceGrab {
-            start_data,
-            window,
-            edges: edges.into(),
-            initial_window_location,
-            initial_window_size,
-            last_window_size: initial_window_size,
-        };
-
-        pointer.set_grab(self, grab, serial, Focus::Clear);
+        if let Some(pointer) = seat.get_pointer().filter(|pointer| pointer.has_grab(serial))
+            && pointer.grab_start_data().and_then(|data| data.focus)
+                .is_some_and(|(focus, _)| focus.same_client_as(&surface_id))
+        {
+            self.start_pointer_resize(window, &seat, serial, edges.into());
+        }
     }
 
     fn ack_configure(&mut self, surface: WlSurface, configure: Configure) {
