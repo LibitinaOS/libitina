@@ -17,9 +17,11 @@
 
 """Session-bus command for opening the running shell's existing launcher."""
 
+import os
+
 from gi.repository import Gio, GLib
 
-NAME = "org.libitina.Yui"
+NAME = os.environ.get("YUI_DBUS_NAME", "org.libitina.Yui")
 PATH = "/org/libitina/Yui"
 INTERFACE = "org.libitina.Yui.Launcher"
 

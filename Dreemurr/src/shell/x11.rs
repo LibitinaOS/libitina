@@ -77,13 +77,12 @@ impl<BackendData: Backend> XwmHandler for dreemurrState<BackendData> {
     }
 
     fn unmapped_window(&mut self, _xwm: XwmId, window: X11Surface) {
-        let maybe = self
-            .space
-            .elements()
-            .find(|e| matches!(e.0.x11_surface(), Some(w) if w == &window))
-            .cloned();
-        if let Some(elem) = maybe {
-            self.space.unmap_elem(&elem)
+        for space in std::iter::once(&mut self.space).chain(self.workspaces.hidden_spaces()) {
+            let element = space.elements().find(|element| element.0.x11_surface() == Some(&window)).cloned();
+            if let Some(element) = element {
+                space.unmap_elem(&element);
+                break;
+            }
         }
         if !window.is_override_redirect() {
             window.set_mapped(false).unwrap();
@@ -393,7 +392,9 @@ impl<BackendData: Backend> dreemurrState<BackendData> {
             return;
         };
 
-        let mut initial_window_location = self.space.element_location(element).unwrap();
+        let element = element.clone();
+        let mut initial_window_location = self.restore_snapped(&element, start_data.location)
+            .unwrap_or_else(|| self.space.element_location(&element).unwrap());
 
         // If surface is maximized then unmaximize it
         if window.is_maximized() {

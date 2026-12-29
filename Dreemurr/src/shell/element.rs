@@ -6,7 +6,7 @@ use smithay::{
         renderer::{
             ImportAll, ImportMem, Renderer, Texture,
             element::{
-                AsRenderElements, Kind, solid::SolidColorRenderElement,
+                AsRenderElements, Kind, memory::MemoryRenderBufferRenderElement, solid::SolidColorRenderElement,
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
             },
         },
@@ -36,6 +36,7 @@ use smithay::{
 
 use super::{
     corners::{CornerHistory, RoundedElement, RoundedRect},
+    shadow::WindowShadow,
     ssd::HEADER_BAR_HEIGHT,
     ResizeEdge,
 };
@@ -91,7 +92,7 @@ impl WindowElement {
         // Client-side decorations can place their invisible resize grips outside the XDG geometry.
         if bounds.to_f64().contains(location)
             && !RoundedRect::contains(bounds, location)
-            && self.round_corners()
+            && self.round_corners() && !self.is_snapped()
         {
             return None;
         }
@@ -601,6 +602,7 @@ render_elements!(
     Popup=WaylandSurfaceRenderElement<R>,
     Window=RoundedElement<WaylandSurfaceRenderElement<R>>,
     Decoration=RoundedElement<SolidColorRenderElement>,
+    Shadow=MemoryRenderBufferRenderElement<R>,
 );
 
 impl<R: Renderer> std::fmt::Debug for WindowRenderElement<R> {
@@ -609,6 +611,7 @@ impl<R: Renderer> std::fmt::Debug for WindowRenderElement<R> {
             Self::Popup(element) => f.debug_tuple("Popup").field(element).finish(),
             Self::Window(_) => f.write_str("Window"),
             Self::Decoration(_) => f.write_str("Decoration"),
+            Self::Shadow(_) => f.write_str("Shadow"),
             Self::_GenericCatcher(arg0) => f.debug_tuple("_GenericCatcher").field(arg0).finish(),
         }
     }
@@ -617,7 +620,7 @@ impl<R: Renderer> std::fmt::Debug for WindowRenderElement<R> {
 impl<R> AsRenderElements<R> for WindowElement
 where
     R: Renderer + ImportAll + ImportMem,
-    R::TextureId: Clone + Texture + 'static,
+    R::TextureId: Clone + Send + Texture + 'static,
 {
     type RenderElement = WindowRenderElement<R>;
 
@@ -628,7 +631,7 @@ where
         scale: Scale<f64>,
         alpha: f32,
     ) -> Vec<C> {
-        self.render_window(renderer, location, scale, alpha, self.round_corners())
+        self.render_window(renderer, location, scale, alpha, self.round_corners() && !self.is_snapped())
             .into_iter()
             .map(C::from)
             .collect()
@@ -646,10 +649,11 @@ impl WindowElement {
     ) -> Vec<WindowRenderElement<R>>
     where
         R: Renderer + ImportAll + ImportMem,
-        R::TextureId: Clone + 'static,
+        R::TextureId: Clone + Send + 'static,
     {
         let geometry = self.0.geometry();
-        let mut bounds = SpaceElement::geometry(self).to_physical_precise_round(scale);
+        let shadow_bounds = SpaceElement::geometry(self);
+        let mut bounds = shadow_bounds.to_physical_precise_round(scale);
         bounds.loc += location;
         let rounded = (round_corners && !bounds.is_empty()).then(|| RoundedRect::new(bounds, scale));
         self.user_data().insert_if_missing(|| std::cell::RefCell::new(CornerHistory::default()));
@@ -692,9 +696,15 @@ impl WindowElement {
                 WindowRenderElement::Decoration(frame.wrap(element, rounded.as_ref(), scale))
             }));
         }
+        let has_content = !content.is_empty();
         elements.extend(content.into_iter().map(|element| {
             WindowRenderElement::Window(frame.wrap(element, rounded.as_ref(), scale))
         }));
+        if round_corners && has_content && WindowShadow::fits(shadow_bounds.size) {
+            self.user_data().insert_if_missing(WindowShadow::default);
+            let shadow = self.user_data().get::<WindowShadow>().unwrap();
+            elements.extend(shadow.render(renderer, location, shadow_bounds, scale, alpha).map(WindowRenderElement::Shadow));
+        }
         elements
     }
 }

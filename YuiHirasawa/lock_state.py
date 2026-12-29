@@ -17,9 +17,11 @@
 
 """Share the running locker's lifetime with shell surfaces over the session bus."""
 
+import os
+
 from gi.repository import Gio
 
-LOCK_NAME = "org.libitina.Yui.LockScreen"
+LOCK_NAME = os.environ.get("YUI_DBUS_NAME", "org.libitina.Yui") + ".LockScreen"
 
 
 class LockPresence:

@@ -32,6 +32,7 @@ use smithay::{
     utils::{Logical, Point, SERIAL_COUNTER as SCOUNTER, Serial, Transform},
     wayland::{
         input_method::InputMethodSeat,
+        seat::WaylandFocus,
         keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat,
         shell::wlr_layer::{KeyboardInteractivity, Layer as WlrLayer},
         virtual_keyboard::{VirtualKeyboardBackend, VirtualKeyboardHandler, VirtualKeyboardSpecialEvent},
@@ -58,7 +59,6 @@ use smithay::{
     reexports::wayland_server::DisplayHandle,
     wayland::{
         pointer_constraints::{PointerConstraint, with_pointer_constraint},
-        seat::WaylandFocus,
     },
 };
 
@@ -95,6 +95,28 @@ impl<BackendData: Backend> dreemurrState<BackendData> {
                     error!(cmd, err = %e, "Failed to start program");
                 }
             }
+
+            KeyAction::Yui(action) => {
+                if let Some(directory) = &self.yui_dir {
+                    let (file, argument) = match action {
+                        YuiAction::Launcher => ("main.py", Some("--show-launcher")),
+                        YuiAction::ControlCenter => ("main.py", Some("--control-center")),
+                        YuiAction::Lock => ("locker.py", None),
+                    };
+                    let mut command = Command::new("python3");
+                    command.arg(directory.join(file)).args(argument).env("GDK_BACKEND", "wayland");
+                    self.spawn_wayland_command(command);
+                }
+            }
+
+            KeyAction::Screenshot => {
+                let mut command = Command::new("sh");
+                command.args(["-c", r#"region=$(slurp) || exit
+grim -g "$region" - | wl-copy --type image/png"#]);
+                self.spawn_wayland_command(command);
+            }
+
+            KeyAction::Workspace(index) => self.switch_workspace(index),
 
             KeyAction::TogglePreview => {
                 self.show_window_preview = !self.show_window_preview;
@@ -133,13 +155,23 @@ impl<BackendData: Backend> dreemurrState<BackendData> {
         }
     }
 
-    fn keyboard_key_to_action<B: InputBackend>(&mut self, evt: B::KeyboardKeyEvent) -> KeyAction {
+    fn spawn_wayland_command(&self, mut command: Command) {
+        let Some(socket) = &self.socket_name else { return };
+        command.env_remove("WAYLAND_SOCKET").env_remove("DISPLAY").env("WAYLAND_DISPLAY", socket);
+        match command.spawn() {
+            Ok(mut child) => {
+                std::thread::spawn(move || { let _ = child.wait(); });
+            }
+            Err(err) => warn!(?command, %err, "Failed to start shortcut command"),
+        }
+    }
+
+    fn keyboard_key_to_action<B: InputBackend>(&mut self, evt: B::KeyboardKeyEvent, session_shortcuts: bool) -> KeyAction {
         let keycode = evt.key_code();
         let state = evt.state();
         debug!(?keycode, ?state, "key");
         let serial = SCOUNTER.next_serial();
         let time = Event::time(&evt);
-        let mut suppressed_keys = self.suppressed_keys.clone();
         let keyboard = self.seat.get_keyboard().unwrap();
 
         self.key_repeat.key_event(
@@ -161,76 +193,74 @@ impl<BackendData: Backend> dreemurrState<BackendData> {
                     map.layers().find(|l| l.layer_surface() == &layer).cloned()
                 });
                 if let Some(surface) = surface {
+                    self.pending_super = None;
                     keyboard.set_focus(self, Some(surface.into()), serial);
-                    keyboard.input::<(), _>(self, keycode, state, serial, time, |_, _, _| {
-                        FilterResult::Forward
+                    keyboard.input::<(), _>(self, keycode, state, serial, time, |data, _, _| {
+                        if state == KeyState::Released && data.suppressed_keys.contains(&keycode) {
+                            data.suppressed_keys.retain(|key| *key != keycode);
+                            FilterResult::Intercept(())
+                        } else {
+                            FilterResult::Forward
+                        }
                     });
                     return KeyAction::None;
                 };
             }
         }
 
-        let inhibited = self
-            .space
-            .element_under(self.pointer.current_location())
-            .and_then(|(window, _)| {
-                let surface = window.wl_surface()?;
-                self.seat.keyboard_shortcuts_inhibitor_for_surface(&surface)
-            })
-            .map(|inhibitor| inhibitor.is_active())
-            .unwrap_or(false);
-
-        let action = keyboard
-            .input(self, keycode, state, serial, time, |_, modifiers, handle| {
-                let keysym = handle.modified_sym();
-
-                debug!(
-                    ?state,
-                    mods = ?modifiers,
-                    keysym = ::xkbcommon::xkb::keysym_get_name(keysym),
-                    "keysym"
-                );
-
-                // If the key is pressed and triggered a action
-                // we will not forward the key to the client.
-                // Additionally add the key to the suppressed keys
-                // so that we can decide on a release if the key
-                // should be forwarded to the client or not.
-                if let KeyState::Pressed = state {
-                    if !inhibited {
-                        let action = process_keyboard_shortcut(*modifiers, keysym);
-
-                        if action.is_some() {
-                            suppressed_keys.push(keysym);
-                        }
-
-                        action
-                            .map(FilterResult::Intercept)
-                            .unwrap_or(FilterResult::Forward)
-                    } else {
-                        FilterResult::Forward
+        let inhibited = keyboard.current_focus()
+            .and_then(|target| target.wl_surface().map(|surface| surface.into_owned()))
+            .and_then(|surface| self.seat.keyboard_shortcuts_inhibitor_for_surface(&surface))
+            .is_some_and(|inhibitor| inhibitor.is_active());
+        let has_held_keys = !keyboard.pressed_keys().is_empty();
+        let mut launch_on_release = false;
+        let action = keyboard.input(self, keycode, state, serial, time, |data, modifiers, handle| {
+            let keysym = handle.modified_sym();
+            match state {
+                KeyState::Pressed => {
+                    data.pending_super = None;
+                    if inhibited {
+                        return FilterResult::Forward;
                     }
-                } else {
-                    let suppressed = suppressed_keys.contains(&keysym);
-                    if suppressed {
-                        suppressed_keys.retain(|k| *k != keysym);
-                        FilterResult::Intercept(KeyAction::None)
-                    } else {
-                        FilterResult::Forward
+                    if session_shortcuts && data.yui_dir.is_some() && !has_held_keys
+                        && !modifiers.ctrl && !modifiers.alt && !modifiers.shift
+                        && matches!(keysym, Keysym::Super_L | Keysym::Super_R)
+                    {
+                        data.pending_super = Some(keycode);
+                    }
+                    if let Some(action) = process_keyboard_shortcut(
+                        *modifiers, keysym, session_shortcuts, data.yui_dir.is_some(), data.workspaces.binding_count(),
+                    ) {
+                        data.suppressed_keys.push(keycode);
+                        return FilterResult::Intercept(action);
                     }
                 }
-            })
-            .unwrap_or(KeyAction::None);
+                KeyState::Released => {
+                    if data.pending_super == Some(keycode) {
+                        data.pending_super = None;
+                        launch_on_release = session_shortcuts && !inhibited;
+                    }
+                    if data.suppressed_keys.contains(&keycode) {
+                        data.suppressed_keys.retain(|key| *key != keycode);
+                        return FilterResult::Intercept(KeyAction::None);
+                    }
+                }
+            }
+            FilterResult::Forward
+        });
 
-        self.suppressed_keys = suppressed_keys;
-        action
+        if launch_on_release {
+            KeyAction::Yui(YuiAction::Launcher)
+        } else {
+            action.unwrap_or(KeyAction::None)
+        }
     }
 
     fn on_key_repeat(&mut self, keycode: smithay::input::keyboard::Keycode, time: InputTime) {
         let keyboard = self.seat.get_keyboard().unwrap();
-        keyboard.input_repeat::<(), _>(self, keycode, SCOUNTER.next_serial(), time, |state, _, handle| {
-            // Keys that triggered a compositor shortcut are not forwarded to the client
-            if state.suppressed_keys.contains(&handle.modified_sym()) {
+        keyboard.input_repeat::<(), _>(self, keycode, SCOUNTER.next_serial(), time, |state, _, _| {
+            // Match the physical key even if a modifier changed since it was pressed.
+            if state.suppressed_keys.contains(&keycode) {
                 FilterResult::Intercept(())
             } else {
                 FilterResult::Forward
@@ -669,7 +699,7 @@ impl<BackendData: Backend> dreemurrState<BackendData> {
 impl<BackendData: Backend> dreemurrState<BackendData> {
     pub fn process_input_event_windowed<B: InputBackend>(&mut self, event: InputEvent<B>, output_name: &str) {
         match event {
-            InputEvent::Keyboard { event } => match self.keyboard_key_to_action::<B>(event) {
+            InputEvent::Keyboard { event } => match self.keyboard_key_to_action::<B>(event, true) {
                 KeyAction::ScaleUp => {
                     let output = self
                         .space
@@ -731,6 +761,9 @@ impl<BackendData: Backend> dreemurrState<BackendData> {
                     KeyAction::None
                     | KeyAction::Quit
                     | KeyAction::Run(_)
+                    | KeyAction::Yui(_)
+                    | KeyAction::Screenshot
+                    | KeyAction::Workspace(_)
                     | KeyAction::TogglePreview
                     | KeyAction::ToggleDecorations => self.process_common_key_action(action),
 
@@ -799,6 +832,8 @@ impl<BackendData: Backend> dreemurrState<BackendData> {
     }
 
     pub fn release_all_keys(&mut self) {
+        self.pending_super = None;
+        self.suppressed_keys.clear();
         let keyboard = self.seat.get_keyboard().unwrap();
         self.key_repeat.stop();
         for keycode in keyboard.pressed_keys() {
@@ -818,7 +853,7 @@ impl<BackendData: Backend> dreemurrState<BackendData> {
 impl dreemurrState<UdevData> {
     pub fn process_input_event<B: InputBackend>(&mut self, dh: &DisplayHandle, event: InputEvent<B>) {
         match event {
-            InputEvent::Keyboard { event, .. } => match self.keyboard_key_to_action::<B>(event) {
+            InputEvent::Keyboard { event, .. } => match self.keyboard_key_to_action::<B>(event, true) {
                 #[cfg(feature = "udev")]
                 KeyAction::VtSwitch(vt) => {
                     info!(to = vt, "Trying to switch vt");
@@ -964,6 +999,9 @@ impl dreemurrState<UdevData> {
                     KeyAction::None
                     | KeyAction::Quit
                     | KeyAction::Run(_)
+                    | KeyAction::Yui(_)
+                    | KeyAction::Screenshot
+                    | KeyAction::Workspace(_)
                     | KeyAction::TogglePreview
                     | KeyAction::ToggleDecorations => self.process_common_key_action(action),
 
@@ -1370,6 +1408,9 @@ enum KeyAction {
     VtSwitch(i32),
     /// run a command
     Run(String),
+    Yui(YuiAction),
+    Screenshot,
+    Workspace(usize),
     /// Switch the current screen
     Screen(usize),
     ScaleUp,
@@ -1382,7 +1423,29 @@ enum KeyAction {
     None,
 }
 
-fn process_keyboard_shortcut(modifiers: ModifiersState, keysym: Keysym) -> Option<KeyAction> {
+#[derive(Debug)]
+enum YuiAction {
+    Launcher,
+    ControlCenter,
+    Lock,
+}
+
+fn process_keyboard_shortcut(
+    modifiers: ModifiersState, keysym: Keysym, session_shortcuts: bool, yui: bool, workspaces: Option<usize>,
+) -> Option<KeyAction> {
+    if session_shortcuts && modifiers.logo && !modifiers.ctrl && !modifiers.alt {
+        if modifiers.shift && matches!(keysym, Keysym::s | Keysym::S) {
+            return Some(KeyAction::Screenshot);
+        }
+        if yui && !modifiers.shift {
+            match keysym {
+                Keysym::c | Keysym::C => return Some(KeyAction::Yui(YuiAction::ControlCenter)),
+                Keysym::l | Keysym::L => return Some(KeyAction::Yui(YuiAction::Lock)),
+                _ => {}
+            }
+        }
+    }
+
     if modifiers.ctrl && modifiers.alt && keysym == Keysym::BackSpace || modifiers.logo && keysym == Keysym::q
     {
         // ctrl+alt+backspace = quit
@@ -1397,7 +1460,12 @@ fn process_keyboard_shortcut(modifiers: ModifiersState, keysym: Keysym) -> Optio
         // run terminal
         Some(KeyAction::Run("weston-terminal".into()))
     } else if modifiers.logo && (xkb::KEY_1..=xkb::KEY_9).contains(&keysym.raw()) {
-        Some(KeyAction::Screen((keysym.raw() - xkb::KEY_1) as usize))
+        let index = (keysym.raw() - xkb::KEY_1) as usize;
+        if let Some(count) = workspaces {
+            (session_shortcuts && index < count).then_some(KeyAction::Workspace(index))
+        } else {
+            Some(KeyAction::Screen(index))
+        }
     } else if modifiers.logo && modifiers.shift && keysym == Keysym::M {
         Some(KeyAction::ScaleDown)
     } else if modifiers.logo && modifiers.shift && keysym == Keysym::P {
@@ -1434,10 +1502,13 @@ impl<BackendData: Backend> VirtualKeyboardHandler for dreemurrState<BackendData>
                 }
             }
             InputEvent::Keyboard { event } => {
-                match self.keyboard_key_to_action::<VirtualKeyboardBackend>(event) {
+                match self.keyboard_key_to_action::<VirtualKeyboardBackend>(event, false) {
                     action @ (KeyAction::None
                     | KeyAction::Quit
                     | KeyAction::Run(_)
+                    | KeyAction::Yui(_)
+                    | KeyAction::Screenshot
+                    | KeyAction::Workspace(_)
                     | KeyAction::TogglePreview
                     | KeyAction::ToggleDecorations) => self.process_common_key_action(action),
                     // VT switching and output changes are out-of-scope for virtual keyboards.

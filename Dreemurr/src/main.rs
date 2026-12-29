@@ -44,7 +44,9 @@ fn main() {
         #[cfg(feature = "udev")]
         Some("--tty-udev") => {
             tracing::info!("Starting dreemurr on a tty using udev");
-            dreemurr::udev::run_udev();
+            if !dreemurr::udev::run_udev() {
+                std::process::exit(1);
+            }
         }
         #[cfg(feature = "x11")]
         Some("--x11") => {

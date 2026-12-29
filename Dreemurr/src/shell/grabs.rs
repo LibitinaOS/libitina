@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
 use smithay::{
-    desktop::WindowSurface,
+    desktop::{WindowSurface, layer_map_for_output},
     input::{
         pointer::{
             AxisFrame, ButtonEvent, CursorIcon, CursorImageStatus, Focus, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
@@ -13,11 +13,11 @@ use smithay::{
         Seat,
     },
     reexports::wayland_protocols::xdg::shell::server::xdg_toplevel,
-    utils::{IsAlive, Logical, Point, Serial, Size},
+    utils::{IsAlive, Logical, Point, Rectangle, Serial, Size},
     wayland::{compositor::with_states, shell::xdg::SurfaceCachedState},
 };
 #[cfg(feature = "xwayland")]
-use smithay::{utils::Rectangle, xwayland::xwm::ResizeEdge as X11ResizeEdge};
+use smithay::xwayland::xwm::ResizeEdge as X11ResizeEdge;
 
 use super::{SurfaceData, WindowElement};
 use crate::{
@@ -101,6 +101,87 @@ impl<B: Backend> dreemurrState<B> {
         touch.set_grab(self, grab, serial);
     }
 
+    fn snap_window(&mut self, window: &WindowElement, point: Point<f64, Logical>) {
+        use smithay::wayland::shell::xdg::XdgShellHandler;
+
+        let Some(output) = self.space.output_under(point).next().cloned().or_else(|| {
+            self.space.outputs().find(|output| {
+                self.space.output_geometry(output).is_some_and(|geometry| {
+                    let left = f64::from(geometry.loc.x);
+                    let top = f64::from(geometry.loc.y);
+                    point.x >= left && point.x <= left + f64::from(geometry.size.w)
+                        && point.y >= top && point.y <= top + f64::from(geometry.size.h)
+                })
+            }).cloned()
+        }) else { return };
+        let Some(output_geo) = self.space.output_geometry(&output) else { return };
+        let edge = 12.0;
+        let top = point.y <= f64::from(output_geo.loc.y) + edge;
+        let left = point.x <= f64::from(output_geo.loc.x) + edge;
+        let right = point.x >= f64::from(output_geo.loc.x + output_geo.size.w) - edge;
+        if !top && !left && !right { return; }
+        if top {
+            match window.0.underlying_surface() {
+                WindowSurface::Wayland(surface) => self.maximize_request(surface.clone()),
+                #[cfg(feature = "xwayland")]
+                WindowSurface::X11(surface) => self.maximize_request_x11(surface),
+            }
+            return;
+        }
+        let Some(location) = self.space.element_location(window) else { return };
+        let geometry = window.0.geometry();
+        let restore = window.user_data().get::<SnapRestore>();
+        if restore.is_none() {
+            window.user_data().insert_if_missing(|| SnapRestore(RefCell::new(None)));
+        }
+        let restore = window.user_data().get::<SnapRestore>().unwrap();
+        if restore.0.borrow().is_none() {
+            *restore.0.borrow_mut() = Some(Rectangle::new(location, geometry.size));
+        }
+        let zone = layer_map_for_output(&output).non_exclusive_zone();
+        let mut target = Rectangle::new(output_geo.loc + zone.loc, zone.size);
+        let align_bottom = zone.loc.y == 0
+            && zone.size.h < output_geo.size.h;
+        let half = target.size.w / 2;
+        if right { target.loc.x += half; target.size.w -= half; } else { target.size.w = half; }
+        if window.decoration_state().is_ssd {
+            target.size.h = (target.size.h - super::ssd::HEADER_BAR_HEIGHT).max(1);
+        }
+        window.user_data().insert_if_missing(SnapTarget::default);
+        *window.user_data().get::<SnapTarget>().unwrap().0.borrow_mut() =
+            Some((target, right, align_bottom));
+        match window.0.underlying_surface() {
+            WindowSurface::Wayland(surface) => {
+                surface.with_pending_state(|state| { state.size = Some(target.size); });
+                surface.send_configure();
+            }
+            #[cfg(feature = "xwayland")]
+            WindowSurface::X11(surface) => { let _ = surface.configure(target); }
+        }
+        self.space.map_element(window.clone(), target.loc, false);
+    }
+
+    pub(super) fn restore_snapped(&mut self, window: &WindowElement, point: Point<f64, Logical>) -> Option<Point<i32, Logical>> {
+        let saved = window.user_data().get::<SnapRestore>()?.0.borrow_mut().take()?;
+        if let Some(target) = window.user_data().get::<SnapTarget>() {
+            target.0.borrow_mut().take();
+        }
+        let current = self.space.element_location(window)?;
+        let width = window.0.geometry().size.w.max(1) as f64;
+        let fraction = ((point.x - f64::from(current.x)) / width).clamp(0.0, 1.0);
+        let location = (point.x as i32 - (fraction * f64::from(saved.size.w)) as i32, current.y).into();
+        match window.0.underlying_surface() {
+            WindowSurface::Wayland(surface) => {
+                surface.with_pending_state(|state| state.size = Some(saved.size));
+                surface.send_configure();
+            }
+            #[cfg(feature = "xwayland")]
+            WindowSurface::X11(surface) => { let _ = surface.configure(Rectangle::new(location, saved.size)); }
+        }
+        self.space.map_element(window.clone(), location, false);
+        Some(location)
+    }
+
     fn queue_move(&mut self, window: &WindowElement, location: Point<i32, Logical>) {
         if let Some((_, pending)) = self.pending_moves.iter_mut().find(|(candidate, _)| candidate == window) {
             *pending = location;
@@ -174,6 +255,36 @@ impl<B: Backend> dreemurrState<B> {
     }
 }
 
+struct SnapRestore(RefCell<Option<Rectangle<i32, Logical>>>);
+
+impl WindowElement {
+    pub(super) fn is_snapped(&self) -> bool {
+        self.user_data().get::<SnapTarget>()
+            .is_some_and(|target| target.0.borrow().is_some())
+    }
+}
+
+#[derive(Default)]
+pub(super) struct SnapTarget(RefCell<Option<(Rectangle<i32, Logical>, bool, bool)>>);
+
+pub(super) fn align_snapped_window(
+    space: &mut smithay::desktop::Space<WindowElement>, window: &WindowElement,
+) {
+    let Some((target, align_right, align_bottom)) = window.user_data()
+        .get::<SnapTarget>().and_then(|state| *state.0.borrow()) else { return };
+    let Some(mut location) = space.element_location(window) else { return };
+    let size = window.0.geometry().size;
+    if size.w <= 0 || size.h <= 0 || size.w > target.size.w || size.h > target.size.h {
+        return;
+    }
+    let old = location;
+    location.x = target.loc.x + if align_right { target.size.w - size.w } else { 0 };
+    location.y = target.loc.y + if align_bottom { target.size.h - size.h } else { 0 };
+    if old != location {
+        space.map_element(window.clone(), location, false);
+    }
+}
+
 pub struct PointerMoveSurfaceGrab<BackendData: Backend + 'static> {
     pub start_data: PointerGrabStartData<dreemurrState<BackendData>>,
     pub window: WindowElement,
@@ -216,7 +327,9 @@ impl<BackendData: Backend> PointerGrab<dreemurrState<BackendData>> for PointerMo
         handle.button(data, event);
         if handle.current_pressed().is_empty() {
             // No more buttons are pressed, release the grab.
+            let location = handle.current_location();
             handle.unset_grab(self, data, event.serial, event.time, true);
+            data.snap_window(&self.window, location);
         }
     }
 
@@ -461,7 +574,7 @@ impl WindowElement {
     }
 
     pub(super) fn resizable_edges(&self) -> ResizeEdge {
-        if !self.round_corners() {
+        if !self.round_corners() && !self.is_snapped() {
             return ResizeEdge::NONE;
         }
         let (min, max) = self.resize_limits();
@@ -517,6 +630,9 @@ pub struct ResizeData {
     /// The initial window size (geometry width and height).
     pub initial_window_size: Size<i32, Logical>,
 }
+
+
+
 
 /// State of the resize operation.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Default)]

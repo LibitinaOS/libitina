@@ -46,7 +46,10 @@ use crate::{
 };
 
 mod corners;
+mod shadow;
 mod element;
+mod workspaces;
+pub(crate) use workspaces::Workspaces;
 mod grabs;
 pub(crate) mod ssd;
 #[cfg(feature = "xwayland")]
@@ -180,24 +183,29 @@ impl<BackendData: Backend> CompositorHandler for dreemurrState<BackendData> {
             while let Some(parent) = get_parent(&root) {
                 root = parent;
             }
-            if let Some(window) = self.window_for_surface(&root) {
+            let placement = std::iter::once(&mut self.space)
+                .chain(self.workspaces.hidden_spaces())
+                .find_map(|space| {
+                    let window = space.elements()
+                        .find(|window| window.wl_surface().as_deref() == Some(&root))?
+                        .clone();
+                    Some((space, window))
+                });
+            if let Some((space, window)) = placement {
                 window.0.on_commit();
 
                 if &root == surface {
                     let buffer_offset = with_states(surface, |states| {
-                        states
-                            .cached_state
-                            .get::<SurfaceAttributes>()
-                            .current()
-                            .buffer_delta
-                            .take()
+                        states.cached_state.get::<SurfaceAttributes>().current().buffer_delta.take()
                     });
 
-                    if let Some(buffer_offset) = buffer_offset {
-                        let current_loc = self.space.element_location(&window).unwrap();
-                        self.space.map_element(window.clone(), current_loc + buffer_offset, false);
+                    if let Some(buffer_offset) = buffer_offset
+                        && let Some(current_loc) = space.element_location(&window)
+                    {
+                        space.map_element(window.clone(), current_loc + buffer_offset, false);
                     }
-                    xdg::handle_toplevel_commit(&mut self.space, window, surface);
+                    grabs::align_snapped_window(space, &window);
+                    xdg::handle_toplevel_commit(space, window, surface);
                 }
             }
         }
@@ -240,7 +248,10 @@ impl<BackendData: Backend> CompositorHandler for dreemurrState<BackendData> {
             });
         }
 
-        ensure_initial_configure(surface, &self.space, &mut self.popups)
+        let space = self.workspaces.hidden_spaces()
+            .find(|space| space.elements().any(|window| window.wl_surface().as_deref() == Some(surface)))
+            .unwrap_or(&mut self.space);
+        ensure_initial_configure(surface, space, &mut self.popups)
     }
 }
 

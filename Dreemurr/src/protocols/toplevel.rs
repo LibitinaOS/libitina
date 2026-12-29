@@ -17,7 +17,7 @@ use smithay::{
 #[derive(Debug, Default)]
 pub(crate) struct ForeignToplevel {
     subscriptions: Vec<Subscription>,
-    minimized: Vec<(WindowElement, Point<i32, Logical>)>,
+    minimized: Vec<(WindowElement, Point<i32, Logical>, usize)>,
 }
 
 #[derive(Debug)]
@@ -52,7 +52,7 @@ impl<B: Backend> dreemurrState<B> {
                 toplevel.send_pending_configure();
             }
             self.space.unmap_elem(window);
-            self.foreign_toplevel.minimized.push((window.clone(), location));
+            self.foreign_toplevel.minimized.push((window.clone(), location, self.workspaces.active()));
             if let Some(keyboard) = self.seat.get_keyboard()
                 && keyboard.current_focus() == Some(window.clone().into()) {
                 let next = self.space.elements().next_back().cloned().map(Into::into);
@@ -63,14 +63,16 @@ impl<B: Backend> dreemurrState<B> {
 
     pub(crate) fn refresh_foreign_toplevels(&mut self) {
         let foreign = &mut self.foreign_toplevel;
-        foreign.minimized.retain(|(window, _)| eligible(window));
+        foreign.minimized.retain(|(window, _, _)| eligible(window));
         foreign.subscriptions.retain(|subscription| subscription.manager.is_alive());
         let focus = self.seat.get_keyboard().and_then(|keyboard| keyboard.current_focus());
         for subscription in &mut foreign.subscriptions {
             let Some(client) = subscription.manager.client() else { continue };
             let mut previous = std::mem::take(&mut subscription.windows);
             for (window, minimized) in self.space.elements().map(|w| (w, false))
-                .chain(foreign.minimized.iter().map(|(w, _)| (w, true)))
+                .chain(foreign.minimized.iter().filter_map(|(w, _, workspace)| {
+                    (*workspace == self.workspaces.active()).then_some((w, true))
+                }))
                 .filter(|(window, _)| eligible(window))
             {
                 let (title, app_id, maximized, fullscreen) = match window.0.underlying_surface() {
@@ -147,8 +149,8 @@ impl ForeignToplevel {
     }
 
     fn restore<B: Backend>(state: &mut dreemurrState<B>, window: &WindowElement) {
-        if let Some(index) = state.foreign_toplevel.minimized.iter().position(|(w, _)| w == window) {
-            let (window, location) = state.foreign_toplevel.minimized.swap_remove(index);
+        if let Some(index) = state.foreign_toplevel.minimized.iter().position(|(w, _, workspace)| w == window && *workspace == state.workspaces.active()) {
+            let (window, location, _) = state.foreign_toplevel.minimized.swap_remove(index);
             state.space.map_element(window, location, false);
         }
     }
@@ -176,7 +178,7 @@ impl<B: Backend> Dispatch<ZwlrForeignToplevelManagerV1, ()> for dreemurrState<B>
 impl<B: Backend> Dispatch<ZwlrForeignToplevelHandleV1, WindowElement> for dreemurrState<B> {
     fn request(state: &mut Self, _: &Client, resource: &ZwlrForeignToplevelHandleV1, request: handle::Request, window: &WindowElement, _: &DisplayHandle, _: &mut DataInit<'_, Self>) {
         if !eligible(window) || (!state.space.elements().any(|w| w == window)
-            && !state.foreign_toplevel.minimized.iter().any(|(w, _)| w == window)) {
+            && !state.foreign_toplevel.minimized.iter().any(|(w, _, workspace)| w == window && *workspace == state.workspaces.active())) {
             return;
         }
         match request {

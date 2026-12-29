@@ -29,7 +29,7 @@ use smithay::{
         Seat, SeatHandler, SeatState,
         dnd::{DnDGrab, DndGrabHandler, DndTarget, GrabType, Source},
         keyboard::repeat::KeyRepeat,
-        keyboard::{Keysym, LedState, XkbConfig},
+        keyboard::{Keycode, LedState, XkbConfig},
         pointer::{CursorImageStatus, Focus, PointerHandle},
         tablet::TabletSeatHandler,
     },
@@ -170,11 +170,15 @@ pub struct dreemurrState<BackendData: Backend + 'static> {
     pub image_capture_source_state: ImageCaptureSourceState,
     pub output_capture_source_state: OutputCaptureSourceState,
     pub image_copy_capture_state: ImageCopyCaptureState,
+    pub(crate) capture_sessions: Vec<Session>,
 
     pub dnd_icon: Option<DndIcon>,
 
     // input-related fields
-    pub suppressed_keys: Vec<Keysym>,
+    pub suppressed_keys: Vec<Keycode>,
+    pub(crate) pending_super: Option<Keycode>,
+    pub(crate) yui_dir: Option<std::path::PathBuf>,
+    pub(crate) workspaces: crate::shell::Workspaces,
     pub key_repeat: KeyRepeat<dreemurrState<BackendData>>,
     pub cursor_status: CursorImageStatus,
     pub seat_name: String,
@@ -671,13 +675,8 @@ impl<BackendData: Backend> ImageCopyCaptureHandler for dreemurrState<BackendData
         use smithay::output::WeakOutput;
         let weak_output = source.user_data().get::<WeakOutput>()?;
         let output = weak_output.upgrade()?;
-        let mode = output.current_mode()?;
-
         Some(BufferConstraints {
-            size: mode
-                .size
-                .to_logical(1)
-                .to_buffer(1, smithay::utils::Transform::Normal),
+            size: crate::protocols::capture::size(&output)?,
             shm: vec![
                 smithay::reexports::wayland_server::protocol::wl_shm::Format::Argb8888,
                 smithay::reexports::wayland_server::protocol::wl_shm::Format::Xrgb8888,
@@ -687,13 +686,33 @@ impl<BackendData: Backend> ImageCopyCaptureHandler for dreemurrState<BackendData
         })
     }
 
-    fn new_session(&mut self, _session: Session) {
-        // dreemurr doesn't track sessions; they clean up on drop
+    fn new_session(&mut self, session: Session) {
+        self.capture_sessions.push(session);
     }
 
-    fn frame(&mut self, _session: &SessionRef, frame: Frame) {
-        // dreemurr doesn't implement actual capture
-        frame.fail(smithay::wayland::image_copy_capture::CaptureFailureReason::Unknown);
+    fn session_destroyed(&mut self, session: SessionRef) {
+        self.capture_sessions.retain(|active| active != &session);
+    }
+
+    fn frame(&mut self, session: &SessionRef, frame: Frame) {
+        use smithay::{output::WeakOutput, utils::Transform, wayland::image_copy_capture::CaptureFailureReason};
+
+        let Some(output) = session.source().user_data().get::<WeakOutput>().and_then(WeakOutput::upgrade)
+            .filter(|output| self.space.output_geometry(output).is_some())
+        else {
+            frame.fail(CaptureFailureReason::Stopped);
+            return;
+        };
+        match self.backend_data.capture_output(&self.space, &output, &frame) {
+            Ok(()) => {
+                let damage = crate::protocols::capture::size(&output).map(|size| vec![Rectangle::from_size(size)]);
+                frame.success(Transform::Normal, damage, self.clock.now());
+            }
+            Err(err) => {
+                warn!(%err, "Output capture failed");
+                frame.fail(CaptureFailureReason::Unknown);
+            }
+        }
     }
 }
 
@@ -789,7 +808,8 @@ impl<BackendData: Backend + 'static> dreemurrState<BackendData> {
         // Image capture protocols (screencopy)
         let image_capture_source_state = ImageCaptureSourceState::new();
         let output_capture_source_state = OutputCaptureSourceState::new::<Self>(&dh);
-        let image_copy_capture_state = ImageCopyCaptureState::new::<Self>(&dh);
+        let image_copy_capture_state =
+            ImageCopyCaptureState::new_with_filter::<Self, _>(&dh, crate::protocols::trusted);
 
         // init input
         let seat_name = backend_data.seat_name();
@@ -844,8 +864,12 @@ impl<BackendData: Backend + 'static> dreemurrState<BackendData> {
             image_capture_source_state,
             output_capture_source_state,
             image_copy_capture_state,
+            capture_sessions: Vec::new(),
             dnd_icon: None,
             suppressed_keys: Vec::new(),
+            pending_super: None,
+            yui_dir: std::env::var_os("DREEMURR_YUI_DIR").map(Into::into),
+            workspaces: crate::shell::Workspaces::new(),
             key_repeat: KeyRepeat::new(handle),
             cursor_status: CursorImageStatus::default_named(),
             seat_name,
@@ -1271,6 +1295,9 @@ pub fn take_presentation_feedback(
 pub trait Backend {
     const HAS_RELATIVE_MOTION: bool = false;
     const HAS_GESTURES: bool = false;
+    fn capture_output(
+        &mut self, space: &Space<WindowElement>, output: &Output, frame: &Frame,
+    ) -> Result<(), Box<dyn std::error::Error>>;
     fn seat_name(&self) -> String;
     fn reset_buffers(&mut self, output: &Output);
     fn early_import(&mut self, surface: &WlSurface);

@@ -82,6 +82,15 @@ impl DmabufHandler for dreemurrState<WinitData> {
 impl Backend for WinitData {
     const HAS_GESTURES: bool = true;
 
+    fn capture_output(
+        &mut self,
+        space: &smithay::desktop::Space<crate::shell::WindowElement>,
+        output: &Output,
+        frame: &smithay::wayland::image_copy_capture::Frame,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        crate::protocols::capture::copy_output(self.backend.renderer(), space, output, frame)
+    }
+
     fn seat_name(&self) -> String {
         String::from("winit")
     }

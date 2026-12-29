@@ -9,7 +9,7 @@ use smithay::{
     utils::{Buffer, Logical, Physical, Rectangle, Scale, Size, Transform, user_data::UserDataMap},
 };
 
-const RADIUS: f64 = 10.0;
+pub(super) const RADIUS: f64 = 10.0;
 
 pub(super) struct RoundedRect {
     bands: Vec<Rectangle<i32, Physical>>,

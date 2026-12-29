@@ -55,7 +55,7 @@ use smithay::{
             Event as SessionEvent, Session,
             libseat::{self, LibSeatSession},
         },
-        udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu},
+        udev::{UdevBackend, UdevEvent, primary_gpu},
     },
     desktop::{
         space::{Space, SurfaceTree},
@@ -189,6 +189,15 @@ impl Backend for UdevData {
     const HAS_RELATIVE_MOTION: bool = true;
     const HAS_GESTURES: bool = true;
 
+    fn capture_output(
+        &mut self,
+        space: &smithay::desktop::Space<crate::shell::WindowElement>,
+        output: &Output,
+        frame: &smithay::wayland::image_copy_capture::Frame,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        crate::protocols::capture::copy_output(&mut self.gpus.single_renderer(&self.primary_gpu)?, space, output, frame)
+    }
+
     fn seat_name(&self) -> String {
         self.session.seat()
     }
@@ -215,7 +224,7 @@ impl Backend for UdevData {
     }
 }
 
-pub fn run_udev() {
+pub fn run_udev() -> bool {
     let mut event_loop = EventLoop::try_new().unwrap();
     let display = Display::new().unwrap();
     let mut display_handle = display.handle();
@@ -227,28 +236,54 @@ pub fn run_udev() {
         Ok(ret) => ret,
         Err(err) => {
             error!("Could not initialize a session: {}", err);
-            return;
+            return false;
         }
     };
 
     /*
      * Initialize the compositor
      */
-    let primary_gpu = if let Ok(var) = std::env::var("dreemurr_DRM_DEVICE") {
-        DrmNode::from_path(var).expect("Invalid drm device path")
-    } else {
-        primary_gpu(session.seat())
-            .unwrap()
-            .and_then(|x| DrmNode::from_path(x).ok()?.node_with_type(NodeType::Render)?.ok())
-            .unwrap_or_else(|| {
-                all_gpus(session.seat())
-                    .unwrap()
-                    .into_iter()
-                    .find_map(|x| DrmNode::from_path(x).ok())
-                    .expect("No GPU!")
-            })
+    let seat = session.seat();
+    let udev_backend = match UdevBackend::new(&seat) {
+        Ok(backend) => backend,
+        Err(err) => {
+            error!(error = ?err, "Failed to initialize udev backend");
+            return false;
+        }
     };
-    info!("Using {} as primary gpu.", primary_gpu);
+    let mut devices: Vec<_> = udev_backend.device_list().collect();
+    devices.sort_by(|(_, left), (_, right)| left.cmp(right));
+
+    let override_path = std::env::var_os("dreemurr_DRM_DEVICE");
+    let preferred_node = if let Some(path) = override_path.as_ref() {
+        let node = match DrmNode::from_path(path) {
+            Ok(node) => node,
+            Err(err) => {
+                error!(?path, %err, "Invalid dreemurr_DRM_DEVICE");
+                return false;
+            }
+        };
+        Some(
+            node.node_with_type(NodeType::Primary)
+                .and_then(Result::ok)
+                .unwrap_or(node),
+        )
+    } else {
+        primary_gpu(&seat)
+            .inspect_err(|err| warn!(%err, "Could not determine preferred DRM device"))
+            .ok()
+            .flatten()
+            .and_then(|path| DrmNode::from_path(path).ok())
+    };
+    devices.sort_by_key(|(id, _)| preferred_node.is_none_or(|node| node.dev_id() != *id));
+    let Some(primary_gpu) = devices.first().and_then(|(id, _)| DrmNode::from_dev_id(*id).ok()) else {
+        error!(%seat, "No DRM card devices found");
+        return false;
+    };
+    if override_path.is_some() && preferred_node != Some(primary_gpu) {
+        error!(?override_path, %seat, "Requested DRM device is unavailable on this seat");
+        return false;
+    }
 
     let gpus = GpuManager::new(GbmGlesBackend::with_factory(|display| {
         let context = EGLContext::new_with_priority(display, ContextPriority::RealTime)?;
@@ -277,17 +312,6 @@ pub fn run_udev() {
         keyboards: Vec::new(),
     };
     let mut state = dreemurrState::init(display, event_loop.handle(), data, true);
-
-    /*
-     * Initialize the udev backend
-     */
-    let udev_backend = match UdevBackend::new(&state.seat_name) {
-        Ok(ret) => ret,
-        Err(err) => {
-            error!(error = ?err, "Failed to initialize udev backend");
-            return;
-        }
-    };
 
     /*
      * Initialize libinput backend
@@ -370,49 +394,57 @@ pub fn run_udev() {
         })
         .unwrap();
 
-    // We try to initialize the primary node before others to make sure
-    // any display only node can fall back to the primary node for rendering
-    let primary_node = primary_gpu
-        .node_with_type(NodeType::Primary)
-        .and_then(|node| node.ok());
-    let primary_device = udev_backend.device_list().find(|(device_id, _)| {
-        primary_node
-            .map(|primary_node| *device_id == primary_node.dev_id())
-            .unwrap_or(false)
-            || *device_id == primary_gpu.dev_id()
-    });
-
-    if let Some((device_id, path)) = primary_device {
-        let node = DrmNode::from_dev_id(device_id).expect("failed to get primary node");
-        state
-            .device_added(node, path)
-            .expect("failed to initialize primary node");
+    // Initialize a renderer before adding display-only cards that may depend on it.
+    let mut primary = None;
+    let mut display_only_devices = Vec::new();
+    for (device_id, path) in devices {
+        if primary.is_none() && override_path.is_some() && device_id != primary_gpu.dev_id() {
+            break;
+        }
+        let result = DrmNode::from_dev_id(device_id)
+            .map_err(DeviceAddError::DrmNode)
+            .and_then(|node| {
+                state.device_added(node, path)?;
+                if primary.is_none() {
+                    let render_node = state.backend_data.backends[&node]
+                        .render_node
+                        .ok_or(DeviceAddError::PrimaryGpuMissing)?;
+                    state.backend_data.primary_gpu = render_node;
+                    primary = Some(render_node);
+                }
+                Ok(())
+            });
+        if let Err(err) = result {
+            warn!(?path, %err, "Skipping DRM device");
+            if matches!(err, DeviceAddError::PrimaryGpuMissing) {
+                display_only_devices.push((device_id, path));
+            }
+        }
     }
 
-    let primary_device_id = primary_device.map(|(device_id, _)| device_id);
-    for (device_id, path) in udev_backend.device_list() {
-        if Some(device_id) == primary_device_id {
-            continue;
-        }
-
+    let Some(primary_gpu) = primary else {
+        error!(%seat, "Could not initialize a DRM card and renderer");
+        return false;
+    };
+    info!("Using {} as primary gpu.", primary_gpu);
+    for (device_id, path) in display_only_devices {
         if let Err(err) = DrmNode::from_dev_id(device_id)
             .map_err(DeviceAddError::DrmNode)
             .and_then(|node| state.device_added(node, path))
         {
-            error!("Skipping device {device_id}: {err}");
+            warn!(?path, %err, "Skipping DRM device");
         }
     }
-    state.shm_state.update_formats(
-        state
-            .backend_data
-            .gpus
-            .single_renderer(&primary_gpu)
-            .unwrap()
-            .shm_formats(),
-    );
 
     #[cfg_attr(not(feature = "egl"), allow(unused_mut))]
-    let mut renderer = state.backend_data.gpus.single_renderer(&primary_gpu).unwrap();
+    let mut renderer = match state.backend_data.gpus.single_renderer(&primary_gpu) {
+        Ok(renderer) => renderer,
+        Err(err) => {
+            error!(%err, "Could not access the primary DRM renderer");
+            return false;
+        }
+    };
+    state.shm_state.update_formats(renderer.shm_formats());
 
     #[cfg(feature = "debug")]
     {
@@ -542,6 +574,7 @@ pub fn run_udev() {
             display_handle.flush_clients().unwrap();
         }
     }
+    true
 }
 
 impl DrmLeaseHandler for dreemurrState<UdevData> {
@@ -685,6 +718,8 @@ enum DeviceAddError {
     AddNode(egl::Error),
     #[error("The device has no render node")]
     NoRenderNode,
+    #[error("Failed to access the DRM renderer: {0}")]
+    Renderer(String),
     #[error("Primary GPU is missing")]
     PrimaryGpuMissing,
 }
@@ -780,22 +815,6 @@ impl dreemurrState<UdevData> {
         let (drm, notifier) = DrmDevice::new(fd.clone(), true).map_err(DeviceAddError::DrmDevice)?;
         let gbm = GbmDevice::new(fd).map_err(DeviceAddError::GbmDevice)?;
 
-        let registration_token = self
-            .handle
-            .insert_source(
-                notifier,
-                move |event, metadata, data: &mut dreemurrState<_>| match event {
-                    DrmEvent::VBlank(crtc) => {
-                        profiling::scope!("vblank", &format!("{crtc:?}"));
-                        data.frame_finish(node, crtc, metadata);
-                    }
-                    DrmEvent::Error(error) => {
-                        error!("{:?}", error);
-                    }
-                },
-            )
-            .unwrap();
-
         let mut try_initialize_gpu = || {
             let display = unsafe { EGLDisplay::new(gbm.clone()).map_err(DeviceAddError::AddNode)? };
             let egl_device = EGLDevice::device_for_display(&display).map_err(DeviceAddError::AddNode)?;
@@ -848,7 +867,7 @@ impl dreemurrState<UdevData> {
             .backend_data
             .gpus
             .single_renderer(&render_node.unwrap_or(self.backend_data.primary_gpu))
-            .unwrap();
+            .map_err(|err| DeviceAddError::Renderer(err.to_string()))?;
         let render_formats = renderer
             .as_mut()
             .egl_context()
@@ -866,6 +885,22 @@ impl dreemurrState<UdevData> {
             color_formats.iter().copied(),
             render_formats,
         );
+
+        let registration_token = self
+            .handle
+            .insert_source(
+                notifier,
+                move |event, metadata, data: &mut dreemurrState<_>| match event {
+                    DrmEvent::VBlank(crtc) => {
+                        profiling::scope!("vblank", &format!("{crtc:?}"));
+                        data.frame_finish(node, crtc, metadata);
+                    }
+                    DrmEvent::Error(error) => {
+                        error!("{:?}", error);
+                    }
+                },
+            )
+            .unwrap();
 
         self.backend_data.backends.insert(
             node,

@@ -344,7 +344,8 @@ impl<BackendData: Backend> dreemurrState<BackendData> {
                 return;
             }
 
-            let mut initial_window_location = self.space.element_location(&window).unwrap();
+            let mut initial_window_location = self.restore_snapped(&window, start_data.location)
+                .unwrap_or_else(|| self.space.element_location(&window).unwrap());
 
             // If surface is maximized then unmaximize it
             let changed = surface.with_pending_state(|state| {
@@ -411,7 +412,8 @@ impl<BackendData: Backend> dreemurrState<BackendData> {
             return;
         }
 
-        let mut initial_window_location = self.space.element_location(&window).unwrap();
+        let mut initial_window_location = self.restore_snapped(&window, start_data.location)
+                .unwrap_or_else(|| self.space.element_location(&window).unwrap());
 
         // If surface is maximized then unmaximize it
         let changed = surface.with_pending_state(|state| {

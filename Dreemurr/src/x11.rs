@@ -84,6 +84,15 @@ impl DmabufHandler for dreemurrState<X11Data> {
 }
 
 impl Backend for X11Data {
+    fn capture_output(
+        &mut self,
+        space: &smithay::desktop::Space<crate::shell::WindowElement>,
+        output: &Output,
+        frame: &smithay::wayland::image_copy_capture::Frame,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        crate::protocols::capture::copy_output(&mut self.renderer, space, output, frame)
+    }
+
     fn seat_name(&self) -> String {
         "x11".to_owned()
     }

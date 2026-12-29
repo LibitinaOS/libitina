@@ -57,6 +57,14 @@ build. The launcher lets Mesa select the compositor renderer even if the host se
 sets `LIBGL_ALWAYS_SOFTWARE`. Set `DREEMURR_SOFTWARE_RENDERING=1` to
 force software rendering for Dreemurr.
 
+With Yui running in Dreemurr:
+
+- Tap **Super** to open the launcher.
+- Press **Super+C** for Control Center or **Super+L** for Yui's lock screen.
+- Press **Super+number** to switch among the workspaces configured for the desktop shell.
+- Press **Super+Shift+S** to select a region and copy it as a PNG. This shortcut uses
+  `slurp`, `grim`, and `wl-copy`.
+
 ### Supported Environment Variables
 
 | Variable                      | Example         | Backends  |
