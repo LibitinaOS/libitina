@@ -354,10 +354,17 @@ class SearchEngine:
 
         results = []
 
+        lowScoreLimitCount = 0
+
         for entry in entries:
             score = score_result(entry, query)
 
             if score and score > 0:
+                if score <= 70:
+                    if lowScoreLimitCount > 44:
+                        continue
+                    else:
+                        lowScoreLimitCount += 1
                 results.append((score, entry))
 
         results.sort(
