@@ -89,7 +89,7 @@ class BrowserWindow(Handy.ApplicationWindow):
         self.install_css()
         self.create_webview()
         if application.web_app_name:
-            self.add(self.webview)
+            self.build_web_app_interface()
             self.show_all()
             if self.tv:
                 self.fullscreen()
@@ -157,6 +157,16 @@ class BrowserWindow(Handy.ApplicationWindow):
 
     def navigation_buttons(self):
         return [self.make_button('go-previous-symbolic', 'Back', lambda *_: self.webview.go_back()), self.make_button('go-next-symbolic', 'Forward', lambda *_: self.webview.go_forward()), self.make_button('view-refresh-symbolic', 'Reload', self.reload_or_stop), self.make_button('go-home-symbolic', 'Home', lambda *_: self.navigate(HOME_PAGE))]
+
+    def build_web_app_interface(self):
+        self.root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.add(self.root)
+        if not self.tv:
+            self.header = Handy.HeaderBar()
+            self.header.set_title(self.get_title())
+            self.header.set_show_close_button(True)
+            self.root.pack_start(self.header, False, False, 0)
+        self.root.pack_start(self.webview, True, True, 0)
 
     def build_interface(self):
         self.root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
