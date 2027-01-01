@@ -73,6 +73,7 @@ class CalendarPaneTests(unittest.TestCase):
         self.pane.calendar.mark_day.assert_called_once_with(31)
         self.clock.now.return_value = datetime(2027, 1, 1, 0, 0)
         self.pane.calendar.reset_mock()
+        self.pane.calendar.get_date.return_value = (2026, 10, 15)
         self.pane._update()
         self.pane.time_label.set_text.assert_called_with("00:00")
         self.pane.date_label.set_text.assert_called_with("Friday, January 1, 2027")
@@ -80,6 +81,33 @@ class CalendarPaneTests(unittest.TestCase):
         self.pane.calendar.mark_day.assert_not_called()
         self.pane.calendar.select_month.assert_not_called()
         self.pane.calendar.select_day.assert_not_called()
+
+    def test_open_calendar_follows_today_across_day_month_and_year_boundaries(self):
+        for previous, current, date_label in (
+            (datetime(2026, 12, 30, 23, 59), datetime(2026, 12, 31),
+             "Thursday, December 31, 2026"),
+            (datetime(2026, 11, 30, 23, 59), datetime(2026, 12, 1),
+             "Tuesday, December 1, 2026"),
+            (datetime(2026, 12, 31, 23, 59), datetime(2027, 1, 1),
+             "Friday, January 1, 2027"),
+        ):
+            with self.subTest(current=current):
+                calendar = self.pane.calendar
+                old_selection = (previous.year, previous.month - 1, previous.day)
+                new_selection = (current.year, current.month - 1, current.day)
+                self.pane._date = previous.date()
+                calendar.reset_mock()
+                calendar.get_date.side_effect = [old_selection, new_selection]
+                self.clock.now.return_value = current
+
+                self.assertTrue(self.pane._update())
+
+                self.pane.time_label.set_text.assert_called_with("00:00")
+                self.pane.date_label.set_text.assert_called_with(date_label)
+                calendar.select_month.assert_called_once_with(current.month - 1, current.year)
+                calendar.select_day.assert_called_once_with(current.day)
+                calendar.clear_marks.assert_called_once()
+                calendar.mark_day.assert_called_once_with(current.day)
 
     def test_today_returns_to_current_month_and_day(self):
         self.pane._today()

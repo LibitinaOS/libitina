@@ -125,7 +125,6 @@ class CalendarPane:
             provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self._date = None
         self._update()
-        self._today()
         self._timer = GLib.timeout_add_seconds(1, self._update)
         slide_panel_from_right(self.dialog)
         self.dialog.show_all()
@@ -135,10 +134,16 @@ class CalendarPane:
         now = datetime.now()
         self.time_label.set_text(system_clock_time(now))
         self.date_label.set_text(now.strftime("%A, %B %-d, %Y"))
-        if now.date() != self._date:
-            # Mark today without interrupting a month the user is browsing.
-            self._date = now.date()
-            self._mark_today()
+        current_date = now.date()
+        if current_date != self._date:
+            previous_date = self._date
+            self._date = current_date
+            if previous_date is None or self.calendar.get_date() == (
+                previous_date.year, previous_date.month - 1, previous_date.day
+            ):
+                self._select_date(current_date)
+            else:
+                self._mark_today()
         return GLib.SOURCE_CONTINUE
 
     def _mark_today(self, *_args):
@@ -148,9 +153,11 @@ class CalendarPane:
             self.calendar.mark_day(self._date.day)
 
     def _today(self, *_args):
-        now = datetime.now()
-        self.calendar.select_month(now.month - 1, now.year)
-        self.calendar.select_day(now.day)
+        self._select_date(datetime.now().date())
+
+    def _select_date(self, date):
+        self.calendar.select_month(date.month - 1, date.year)
+        self.calendar.select_day(date.day)
         self._mark_today()
 
     def _key(self, _widget, event):
