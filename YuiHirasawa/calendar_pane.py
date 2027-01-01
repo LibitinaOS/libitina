@@ -62,7 +62,7 @@ class CalendarPane:
             for edge in (GtkLayerShell.Edge.RIGHT, GtkLayerShell.Edge.BOTTOM):
                 GtkLayerShell.set_anchor(self.dialog, edge, True)
                 GtkLayerShell.set_margin(self.dialog, edge, 8)
-        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=16)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         header = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self.time_label = Gtk.Label(xalign=0)
         self.time_label.set_single_line_mode(True)
