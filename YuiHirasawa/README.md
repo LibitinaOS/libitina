@@ -125,6 +125,11 @@ In **Yui Settings → Date & Time → Time format**, choose **12-hour** or
 update automatically. The preference is stored as `"clock_format": "12h"` or
 `"clock_format": "24h"` in `~/.config/yui/config.json`.
 
+Click the desktop taskbar clock to open a date and time pane with a live clock,
+the full date, and a calendar. Use the calendar arrows to browse months and
+**Today** to return to the current date. Click the clock again, choose **Close**,
+or press **Escape** to dismiss the pane. It uses the same time format as the taskbar.
+
 Two independent Velocity flags control seconds. Both default to disabled.
 `yuisettings_enable_timedate_seconds` adds a **Show seconds** switch to Time and Date
 that saves `clock_show_seconds` (default `false`) in the same file.

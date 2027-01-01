@@ -22,6 +22,7 @@ allocation, drawing, frame-clock transitions and control signals use real GTK.
 """
 
 import ast
+from datetime import datetime
 import os
 from pathlib import Path
 import threading
@@ -61,6 +62,13 @@ class ControlCenterGtkTests(unittest.TestCase):
                          create_power_menu=Mock(side_effect=lambda *args: Gtk.Menu()),
                          _prepare_launcher_dialog=lambda *args, **kwargs: None)
         exec(compile(ast.Module(body=[control], type_ignores=[]), 'control_center.py', 'exec'), namespace)
+        calendar_tree = ast.parse((root / 'calendar_pane.py').read_text())
+        calendar = next(node for node in calendar_tree.body if isinstance(node, ast.ClassDef))
+        namespace.update(datetime=datetime, ClockLabel=Gtk.Label,
+                         system_clock_time=lambda now: now.strftime('%H:%M'))
+        exec(compile(ast.Module(body=[calendar], type_ignores=[]),
+                     'calendar_pane.py', 'exec'), namespace)
+        cls.CalendarPane = namespace['CalendarPane']
         cls.Controls = namespace['StatusControls']
         cls.backend = namespace['backend']
         cls.launch_settings = namespace['launch_settings']
@@ -147,6 +155,39 @@ class ControlCenterGtkTests(unittest.TestCase):
         # GtkStack marks the transition running before the first layout frame.
         self.settle(lambda: self.stack.get_transition_running()
                     and self.stack.get_child_by_name('open').get_allocated_width() > 1)
+
+    def test_calendar_clock_toggle_browsing_today_and_cleanup(self):
+        pane = self.CalendarPane(self.parent)
+        self.parent.add(pane.button)
+        self.parent.show_all()
+        pane.button.clicked()
+        self.assertTrue(pane.dialog.get_visible())
+        now = datetime.now()
+        self.assertEqual(pane.time_label.get_text(), now.strftime('%H:%M'))
+        self.assertEqual(pane.date_label.get_text(), now.strftime('%A, %B %-d, %Y'))
+        self.assertEqual(pane.calendar.get_date(), (now.year, now.month - 1, now.day))
+        self.assertTrue(pane.calendar.get_day_is_marked(now.day))
+        pane.calendar.select_month((now.month + 5) % 12, now.year)
+        browsed = pane.calendar.get_date()
+        pane._update()
+        self.assertEqual(pane.calendar.get_date(), browsed)
+        self.assertFalse(pane.calendar.get_day_is_marked(now.day))
+        pane._today()
+        self.assertEqual(pane.calendar.get_date(), (now.year, now.month - 1, now.day))
+        self.assertTrue(pane.calendar.get_day_is_marked(now.day))
+        self.settle(lambda: not pane.dialog.get_child().get_transition_running())
+        pane.button.clicked()
+        self.settle(lambda: pane.dialog is None)
+        self.assertIsNone(pane._timer)
+        pane.button.clicked()
+        self.settle(lambda: not pane.dialog.get_child().get_transition_running())
+        from gi.repository import Gdk
+        self.assertTrue(pane._key(None, SimpleNamespace(keyval=Gdk.KEY_Escape)))
+        self.settle(lambda: pane.dialog is None)
+        pane.button.clicked()
+        pane.dialog.destroy()
+        self.assertIsNone(pane._timer)
+        self.assertIsNone(pane.dialog)
 
     def test_media_between_levels_and_tiles_tracks_playback(self):
         controls = self.controls

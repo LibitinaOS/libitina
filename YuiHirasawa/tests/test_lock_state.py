@@ -155,7 +155,7 @@ class DesktopTaskbarLockTests(unittest.TestCase):
                          ApplicationCatalog=type('Catalog', (), {}), WindowInfo=object,
                          WaylandWindowCollector=Mock(), ApplicationLauncher=Mock(),
                          LauncherControl=Mock(), SystemTray=Mock(), StatusControls=Mock(),
-                         ClockLabel=Mock(), LockStateMonitor=Mock(), get_choice=lambda _: "disabled")
+                         CalendarPane=Mock(), LockStateMonitor=Mock(), get_choice=lambda _: "disabled")
         exec(compile(ast.Module(body=[node], type_ignores=[]), 'desktop.py', 'exec'), namespace)
         bar = namespace['Taskbar']()
         self.assertTrue(bar._screen_locked)
@@ -167,6 +167,7 @@ class DesktopTaskbarLockTests(unittest.TestCase):
         bar._set_screen_locked(True)
         bar.hide.assert_called_once()
         bar._launcher.hide.assert_called_once()
+        bar._calendar_pane.close.assert_called_once()
         bar.set_no_show_all.assert_called_with(True)
         layers.set_exclusive_zone.assert_called_with(bar, 0)
         # Window polling used to show the taskbar every 100ms.

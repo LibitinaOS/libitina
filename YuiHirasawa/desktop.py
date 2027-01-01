@@ -39,6 +39,7 @@ from backend import (
     WindowInfo,
 )
 from control_center import StatusControls
+from calendar_pane import CalendarPane
 from power_menu import create_power_menu
 from launcher_control import LauncherControl
 from launcher_usage import launch_counts, record_launch
@@ -47,7 +48,7 @@ from user_display import display_name
 from settings import load_config, save_config
 from velocity import get_choice
 from shell_widgets import (
-    ClockLabel, SystemTray, _fixed_icon_image, animate_window_from_edge, application_icon,
+    SystemTray, _fixed_icon_image, animate_window_from_edge, application_icon,
     attach_application_menu, close_animated_panel, launch_from_launcher, open_animated_panel,
     round_window_corners,
 )
@@ -586,7 +587,8 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
             status_buttons.pack_start(self._status_controls.button(kind), False, False, 0)
         tray_area.pack_start(status_buttons, False, False, 0)
         status_box.pack_start(tray_area, False, False, 0)
-        clock = ClockLabel()
+        self._calendar_pane = CalendarPane(self)
+        clock = self._calendar_pane.button
         status_box.pack_start(clock, False, False, 0)
         bar.pack_end(status_box, False, False, 0)
         self.add(bar)
@@ -662,6 +664,7 @@ class Taskbar(Gtk.Window, ApplicationCatalog):
         GtkLayerShell.set_exclusive_zone(self, 0 if locked else self.HEIGHT)
         if locked:
             self._close_openwidgets()
+            self._calendar_pane.close()
             if self._taskbar_menu is not None:
                 self._taskbar_menu.popdown()
             self._workspace_picker.popdown()
