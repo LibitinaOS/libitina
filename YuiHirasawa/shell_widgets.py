@@ -31,8 +31,8 @@ from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, GtkLayerShell
 
 from trayback import StatusNotifierHost, TRAY_ICON_SIZE, TrayItem
 from app_launch import (
-    application_details, is_forum_web_app, launch_application, launch_in_foot,
-    uninstall_forum_web_app,
+    application_details, can_uninstall, is_pkg_app, launch_application, launch_in_foot,
+    pkg_data_directory, uninstall_application,
 )
 from panel_animation import sliding_stack
 from settings import system_clock_time
@@ -189,9 +189,9 @@ def attach_application_menu(button: Gtk.Button, parent: Gtk.Window, app, on_open
     details_item = Gtk.MenuItem(label="Details")
     details_item.connect("activate", lambda *_: show_application_details(parent, app))
     menu.append(details_item)
-    if is_forum_web_app(app):
+    if can_uninstall(app):
         uninstall_item = Gtk.MenuItem(label="Uninstall")
-        uninstall_item.connect("activate", lambda *_: confirm_forum_uninstall(parent, app))
+        uninstall_item.connect("activate", lambda *_: confirm_uninstall(parent, app))
         menu.append(uninstall_item)
     menu.show_all()
 
@@ -227,13 +227,22 @@ def _prepare_launcher_dialog(dialog: Gtk.Window, parent: Gtk.Window, namespace: 
 
 
 
-def confirm_forum_uninstall(parent: Gtk.Window, app) -> None:
+def confirm_uninstall(parent: Gtk.Window, app) -> None:
     name = app.get_display_name()
     dialog = Gtk.MessageDialog(
         transient_for=parent, modal=True, destroy_with_parent=True,
         message_type=Gtk.MessageType.QUESTION, text=f"Uninstall {name}?",
     )
-    dialog.format_secondary_text("This removes the web app from your application launcher.")
+    try:
+        directory = pkg_data_directory(app) if is_pkg_app(app) else None
+    except (OSError, ValueError, RuntimeError) as exc:
+        dialog.destroy()
+        show_error_dialog(parent, f"Could not uninstall {name}", str(exc))
+        return
+    if directory is not None:
+        dialog.format_secondary_text(f"This deletes the package directory and all its contents.\n\n{directory}")
+    else:
+        dialog.format_secondary_text("This removes the web app from your application launcher.")
     dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
     dialog.add_button("Uninstall", Gtk.ResponseType.ACCEPT)
     dialog.set_default_response(Gtk.ResponseType.CANCEL)
@@ -244,7 +253,7 @@ def confirm_forum_uninstall(parent: Gtk.Window, app) -> None:
         dialog.destroy()
     if confirmed:
         try:
-            uninstall_forum_web_app(app)
+            uninstall_application(app, directory)
         except (GLib.Error, OSError, ValueError, RuntimeError) as exc:
             show_error_dialog(parent, f"Could not uninstall {name}", str(exc))
     if parent.get_visible():

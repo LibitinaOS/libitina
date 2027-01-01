@@ -19,6 +19,7 @@
 
 from pathlib import Path
 import re
+import shutil
 import time
 
 from gi.repository import Gio, GLib
@@ -224,25 +225,60 @@ def application_details(app) -> str:
 
 
 
-def is_forum_web_app(app) -> bool:
+def is_pkg_app(app) -> bool:
+    return app.get_boolean("X-LibitinaOS-InstalledFromPkg")
+
+
+def can_uninstall(app) -> bool:
     filename = app.get_filename()
-    if not filename or not app.get_boolean("X-LibitinaOS-ForumPWA"):
+    if not filename or not (is_pkg_app(app) or app.get_boolean("X-LibitinaOS-ForumPWA")):
         return False
     path = Path(filename)
     applications = Path(GLib.get_user_data_dir()) / "applications"
     return path.parent == applications and not path.is_symlink()
 
 
-def uninstall_forum_web_app(app) -> None:
+def pkg_data_directory(app) -> Path:
+    path = Path(app.get_string("X-LibitinaOS-PkgDataDir") or "")
+    if not path.is_absolute() or path.is_symlink():
+        raise ValueError("The package data directory must be an absolute directory path.")
+    directory = path.resolve()
+    data = Path(GLib.get_user_data_dir()).resolve()
+    home = Path.home().resolve()
+    protected = (home, home / ".local", data, data / "applications", data / "icons",
+                 Path(GLib.get_user_cache_dir()).resolve(), Path(GLib.get_user_config_dir()).resolve())
+    if not any(directory.is_relative_to(root) for root in (home, data)) or any(
+            root.is_relative_to(directory) or directory.is_relative_to(root)
+            for root in (data / "applications", data / "icons")) or any(
+            root.is_relative_to(directory) for root in protected):
+        raise ValueError("The package data directory must point to a dedicated user app directory.")
+    return directory
+
+
+def uninstall_application(app, confirmed_directory: Path | None = None) -> None:
     filename = app.get_filename()
     current = Gio.DesktopAppInfo.new_from_filename(filename) if filename else None
-    if current is None or not is_forum_web_app(current):
-        raise ValueError("The Forum web app launcher is no longer available.")
+    if current is None or not can_uninstall(current):
+        raise ValueError("The application launcher is no longer available.")
+    directory = pkg_data_directory(current) if is_pkg_app(current) else None
+    if directory != confirmed_directory:
+        raise ValueError("The package data directory changed. Reopen the uninstall dialog.")
+    if directory is not None:
+        try:
+            shutil.rmtree(directory)
+        except FileNotFoundError:
+            if directory.exists():
+                raise
 
     desktop_file = Path(filename)
     icon = Path(current.get_string("Icon") or "")
     icon_directory = Path(GLib.get_user_data_dir()) / "icons/hicolor/256x256/apps"
-    if icon.parent == icon_directory and icon.suffix == ".png":
+    user_icons = icon_directory.parents[2]
+    managed_icon = icon.parent == icon_directory and icon.suffix == ".png"
+    if directory is not None and icon.is_absolute():
+        managed_icon = icon.parent.resolve().is_relative_to(user_icons.resolve()) and (
+            icon.is_file() or icon.is_symlink())
+    if managed_icon:
         for other in ApplicationCatalog._desktop_files():
             if other == desktop_file:
                 continue

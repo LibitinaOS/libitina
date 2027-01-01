@@ -19,6 +19,7 @@
 # the following code was grabbed from a prototype on my Raspberry Pi 5
 # this is most likely a bad way to do stuff but anyway!!! :3
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -126,8 +127,14 @@ class BrowserWindow(Handy.ApplicationWindow):
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
     def create_webview(self):
-        data = Path(GLib.get_user_data_dir()) / 'pixel-browser'
-        cache = Path(GLib.get_user_cache_dir()) / 'pixel-browser'
+        application = self.get_application()
+        if application.web_app_name:
+            profile = hashlib.sha256(application.window_id.encode('utf-8')).hexdigest()
+            data = Path(GLib.get_user_data_dir()) / 'pixel-browser' / 'profiles' / profile
+            cache = Path(GLib.get_user_cache_dir()) / 'pixel-browser' / 'profiles' / profile
+        else:
+            data = Path(GLib.get_user_data_dir()) / 'pixel-browser'
+            cache = Path(GLib.get_user_cache_dir()) / 'pixel-browser'
         for path in (data, cache):
             path.mkdir(parents=True, exist_ok=True)
         self.manager = WebKit2.WebsiteDataManager(base_data_directory=str(data), base_cache_directory=str(cache))
